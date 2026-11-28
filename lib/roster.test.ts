@@ -29,14 +29,23 @@ describe('filterRoster', () => {
     expect(filterRoster(ROWS, { ...EMPTY_FILTERS, search: 'RED' }).map((r) => r.name)).toEqual(['Redtape']);
     expect(filterRoster(ROWS, { ...EMPTY_FILTERS, search: 'bindermain' }).map((r) => r.name)).toEqual(['Binder']);
     expect(filterRoster(ROWS, { ...EMPTY_FILTERS, classes: ['mage'] }).map((r) => r.name)).toEqual(['Binder', 'Addendum']);
-    expect(filterRoster(ROWS, { ...EMPTY_FILTERS, classes: ['mage'], rank: 'trial' }).map((r) => r.name)).toEqual(['Addendum']);
+    expect(filterRoster(ROWS, { ...EMPTY_FILTERS, classes: ['mage'], ranks: ['trial'] }).map((r) => r.name)).toEqual(['Addendum']);
     expect(filterRoster(ROWS, { ...EMPTY_FILTERS, roles: ['healer', 'tank'] }).length).toBe(3);
     expect(filterRoster(ROWS, EMPTY_FILTERS).length).toBe(5);
   });
 
+  it('filters by any of several ranks, and by none as all', () => {
+    expect(filterRoster(ROWS, { ...EMPTY_FILTERS, ranks: [] }).length).toBe(5);
+    expect(filterRoster(ROWS, { ...EMPTY_FILTERS, ranks: ['social'] }).map((r) => r.name)).toEqual(['Quorum']);
+    expect(filterRoster(ROWS, { ...EMPTY_FILTERS, ranks: ['trial', 'social'] }).map((r) => r.name)).toEqual(['Addendum', 'Quorum']);
+    expect(filterRoster(ROWS, { ...EMPTY_FILTERS, ranks: ['officer', 'trial'], roles: ['healer'] }).map((r) => r.name)).toEqual(['Redtape']);
+    expect(filterRoster(ROWS, { ...EMPTY_FILTERS, ranks: ['officer', 'trial'], search: 'add' }).map((r) => r.name)).toEqual(['Addendum']);
+  });
+
   it('counts active filters, ignoring whitespace-only search', () => {
     expect(countActiveFilters(EMPTY_FILTERS)).toBe(0);
-    expect(countActiveFilters({ search: '  ', classes: ['mage'], roles: [], rank: 'trial' })).toBe(2);
+    expect(countActiveFilters({ search: '  ', classes: ['mage'], roles: [], ranks: ['trial'] })).toBe(2);
+    expect(countActiveFilters({ ...EMPTY_FILTERS, ranks: ['trial', 'social'] })).toBe(1);
   });
 });
 
@@ -60,8 +69,8 @@ describe('alts', () => {
   });
 
   it('keeps class, role and rank filters on members and their mains', () => {
-    for (const filters of [{ ...EMPTY_FILTERS, classes: ['mage'] as const }, { ...EMPTY_FILTERS, roles: ['healer'] as const }, { ...EMPTY_FILTERS, rank: 'trial' as const }]) {
-      const f = { ...filters, classes: [...filters.classes], roles: [...filters.roles] };
+    for (const filters of [{ ...EMPTY_FILTERS, classes: ['mage'] as const }, { ...EMPTY_FILTERS, roles: ['healer'] as const }, { ...EMPTY_FILTERS, ranks: ['trial'] as const }]) {
+      const f = { ...filters, classes: [...filters.classes], roles: [...filters.roles], ranks: [...filters.ranks] };
       expect(ids(filterRoster(expanded, f))).toEqual(ids(filterRoster(ROWS, f)));
     }
   });
@@ -134,7 +143,7 @@ describe('members without a main', () => {
   it('are left out of class and role filters but kept otherwise', () => {
     expect(filterRoster([...ROWS, bare], { ...EMPTY_FILTERS, classes: ['warrior'] }).map((r) => r.name)).toEqual(['Ledgerline']);
     expect(filterRoster([...ROWS, bare], { ...EMPTY_FILTERS, roles: ['tank'] }).map((r) => r.name)).toEqual(['Ledgerline']);
-    expect(filterRoster([...ROWS, bare], { ...EMPTY_FILTERS, rank: 'raider' }).map((r) => r.name)).toEqual(['Binder', 'Konvett']);
+    expect(filterRoster([...ROWS, bare], { ...EMPTY_FILTERS, ranks: ['raider'] }).map((r) => r.name)).toEqual(['Binder', 'Konvett']);
   });
   it('gather in a last group under by-role and by-class', () => {
     const label = (x: string) => x.toUpperCase();

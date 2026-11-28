@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { Button, ClassAvatar, CONTROL, DataTable, EmptyState, FilterBar, MultiSelect, RankBadge, SegmentedControl, type Column } from '@/components/ui';
+import type { Rank } from '@/components/ui/Badges';
 import { cn } from '@/lib/cn';
 import { CLASS_COLORS, CLASSES, ROLE_LABELS, ROLES, type Role, type WowClass } from '@/lib/design/class-colors';
 import {
@@ -143,19 +144,7 @@ export function RosterTable({ rows, viewer }: Props) {
         />
         <MultiSelect label="Class" plural="classes" options={CLASSES.map((c) => ({ value: c, label: CLASS_COLORS[c].label }))} values={filters.classes} onChange={(classes: WowClass[]) => setFilters({ ...filters, classes })} className="md:w-[176px]" />
         <MultiSelect label="Role" options={ROLES.map((r) => ({ value: r, label: ROLE_LABELS[r] }))} values={filters.roles} onChange={(roles: Role[]) => setFilters({ ...filters, roles })} className="md:w-[176px]" />
-        <select
-          aria-label="Rank"
-          value={filters.rank}
-          onChange={(e) => setFilters({ ...filters, rank: e.target.value as RosterFilters['rank'] })}
-          className={cn(CONTROL, 'h-11 px-3 md:w-[150px]', filters.rank && 'border-teal-dim')}
-        >
-          <option value="">Any rank</option>
-          {RANK_ORDER.map((r) => (
-            <option key={r} value={r}>
-              {RANK_LABEL[r]}
-            </option>
-          ))}
-        </select>
+        <MultiSelect label="Rank" options={RANK_ORDER.map((r) => ({ value: r, label: RANK_LABEL[r] }))} values={filters.ranks} onChange={(ranks: Rank[]) => setFilters({ ...filters, ranks })} className="md:w-[176px]" />
         <SegmentedControl
           label="Row density"
           size="sm"
