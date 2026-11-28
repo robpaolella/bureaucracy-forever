@@ -276,19 +276,28 @@ describe.skipIf(process.env.CHARACTERS_INTEGRATION !== '1')('character rules on 
     await changeMain(user.characters[0].id);
     await removeCharacter(user.id, user.characters[0].id);
     expect(await classJobs('Classer')).toHaveLength(1);
-    // A main's spec edit keeping its raid role, and an alt's raid-role edit, queue nothing.
-    await editCharacter(user.id, user.characters[0].id, { name: 'Classer Main', wowClass: 'paladin', spec: 'Retribution', role: 'tank' });
-    await editCharacter(user.id, mage.character.id, { name: 'Renamed Mage', wowClass: 'mage', spec: 'Fire', role: 'melee' });
-    expect(await classJobs('Classer')).toHaveLength(1);
-    // A main's raid-role change on the same class queues the main alone.
-    await editCharacter(user.id, user.characters[0].id, { name: 'Classer Main', wowClass: 'paladin', spec: 'Holy', role: 'healer' });
+    const mainId = user.characters[0].id;
+    const edited = (id: string, edit: Parameters<typeof editCharacter>[2]) => editCharacter(user.id, id, edit);
     // A class and raid-role change together queue one job.
-    await editCharacter(user.id, user.characters[0].id, { name: 'Classer Main', wowClass: 'warrior', spec: 'Arms', role: 'melee' });
+    expect(await edited(mainId, { name: 'Classer Main', wowClass: 'warrior', spec: 'Arms', role: 'melee' })).toMatchObject({ status: 200 });
+    // A main's spec edit keeping its raid role queues nothing.
+    expect(await edited(mainId, { name: 'Classer Main', wowClass: 'warrior', spec: 'Fury', role: 'melee' })).toMatchObject({ status: 200 });
+    expect(await classJobs('Classer')).toHaveLength(2);
+    // An alt's raid-role edit queues nothing beyond its own add.
+    const druid = await addAlt(user.id, { name: 'Druid Alt', wowClass: 'druid', spec: 'Feral', role: 'tank' });
+    if (!('character' in druid)) throw new Error('Expected alt');
+    expect(await edited(druid.character.id, { name: 'Druid Alt', wowClass: 'druid', spec: 'Feral', role: 'melee' })).toMatchObject({ status: 200 });
+    expect(await db.character.findUniqueOrThrow({ where: { id: druid.character.id } })).toMatchObject({ raidRole: 'MELEE' });
+    expect(await classJobs('Classer')).toHaveLength(3);
+    // A main's raid-role change on the same class queues the main alone.
+    expect(await edited(mainId, { name: 'Classer Main', wowClass: 'warrior', spec: 'Protection', role: 'tank' })).toMatchObject({ status: 200 });
+    expect(await db.character.findUniqueOrThrow({ where: { id: mainId } })).toMatchObject({ spec: 'Protection', raidRole: 'TANK' });
     await changeMain(mage.character.id);
-    await removeCharacter(user.id, user.characters[0].id);
+    await removeCharacter(user.id, mainId);
     expect((await classJobs('Classer')).slice(1)).toEqual([
-      { discordId: 'Classer', classes: [], main: true },
       { discordId: 'Classer', classes: ['paladin', 'warrior'], main: true },
+      { discordId: 'Classer', classes: ['druid'], main: false },
+      { discordId: 'Classer', classes: [], main: true },
       { discordId: 'Classer', classes: ['mage', 'warrior'], main: true },
       { discordId: 'Classer', classes: ['warrior'], main: false },
     ]);
