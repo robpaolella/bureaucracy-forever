@@ -71,8 +71,15 @@ describe('PUT /api/bot/members/:discordId/main', () => {
       expect(queued()).toEqual([{ discordId, classes: ['warrior'], main: true }]);
     });
 
-    it('queues nothing when the main keeps its class', async () => {
+    it('queues the main alone, with no classes, when it keeps its class and changes raid role', async () => {
       tx.character.findFirst.mockResolvedValue({ id: 'main', name: 'Red Tape', class: 'MAGE', raidRole: 'MELEE' });
+      tx.character.update.mockResolvedValue(mage);
+      expect((await call(input)).status).toBe(200);
+      expect(queued()).toEqual([{ discordId, classes: [], main: true }]);
+    });
+
+    it('queues nothing when the main keeps its class and raid role', async () => {
+      tx.character.findFirst.mockResolvedValue({ id: 'main', name: 'Red Tape', class: 'MAGE', raidRole: 'RANGED' });
       tx.character.update.mockResolvedValue(mage);
       expect((await call(input)).status).toBe(200);
       expect(tx.outboxJob.create).not.toHaveBeenCalled();

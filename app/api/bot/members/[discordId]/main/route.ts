@@ -45,6 +45,8 @@ export async function PUT(request: Request, { params }: { params: Promise<{ disc
             : await tx.character.create({ data: { userId: user.id, isMain: true, ...data }, select: { id: true, name: true, class: true, spec: true, raidRole: true } });
           // Only the new class: the panel chose to leave the old class tag in place (SYNC-SPEC §5).
           if (current?.class !== main.class) await queueClassSync(tx, user.id, [main.class], true);
+          // Same class, new raid role: the main's group role moves, so ask for the main alone.
+          else if (current.raidRole !== main.raidRole) await queueClassSync(tx, user.id, [], true);
           return { taken: false as const, main, lookUp, roleChanged: current?.raidRole !== main.raidRole };
         },
         { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },

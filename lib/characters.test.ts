@@ -122,10 +122,26 @@ describe('member.classes.sync', () => {
     expect(await removeCharacter('member', 'main')).toMatchObject({ status: 200 });
     expect(queued()).toEqual([{ discordId, classes: ['druid'], main: isMain }]);
   });
-  it('queues nothing for a name, spec or raid-role edit, a repeat or a refused change', async () => {
+  it('a main\'s raid-role change on the same class queues the main alone, with no classes', async () => {
     tx.character.findFirst.mockResolvedValueOnce(druidMain).mockResolvedValueOnce(null);
-    tx.character.update.mockResolvedValue({ ...druidMain, name: 'Fresh Name', raidRole: 'HEALER' });
-    expect(await editCharacter('member', 'main', { ...valid, name: 'Fresh Name', wowClass: 'druid', spec: 'Restoration', role: 'healer' })).toMatchObject({ status: 200 });
+    tx.character.update.mockResolvedValue({ ...druidMain, raidRole: 'HEALER' });
+    expect(await editCharacter('member', 'main', { ...valid, wowClass: 'druid', spec: 'Restoration', role: 'healer' })).toMatchObject({ status: 200 });
+    expect(queued()).toEqual([{ discordId, classes: [], main: true }]);
+  });
+  it('a main\'s class and raid-role change together queue one job', async () => {
+    tx.character.findFirst.mockResolvedValueOnce(druidMain).mockResolvedValueOnce(null);
+    tx.character.update.mockResolvedValue({ ...druidMain, class: 'WARRIOR', raidRole: 'MELEE' });
+    expect(await editCharacter('member', 'main', { ...valid, wowClass: 'warrior', spec: 'Arms', role: 'melee' })).toMatchObject({ status: 200 });
+    expect(queued()).toEqual([{ discordId, classes: ['druid', 'warrior'], main: true }]);
+  });
+  it('queues nothing for a name or spec edit, an alt\'s raid-role edit, a repeat or a refused change', async () => {
+    tx.character.findFirst.mockResolvedValueOnce(druidMain).mockResolvedValueOnce(null);
+    tx.character.update.mockResolvedValue({ ...druidMain, name: 'Fresh Name', spec: 'Feral' });
+    expect(await editCharacter('member', 'main', { ...valid, name: 'Fresh Name', wowClass: 'druid', spec: 'Feral', role: 'tank' })).toMatchObject({ status: 200 });
+    const alt = { ...druidMain, id: 'alt', isMain: false };
+    tx.character.findFirst.mockResolvedValueOnce(alt).mockResolvedValueOnce(null);
+    tx.character.update.mockResolvedValue({ ...alt, raidRole: 'HEALER' });
+    expect(await editCharacter('member', 'alt', { ...valid, wowClass: 'druid', spec: 'Restoration', role: 'healer' })).toMatchObject({ status: 200 });
     // Repeats: the same main made main again, a retried alt add, a retried add-main, an alt already gone.
     tx.character.findUnique.mockResolvedValue(druidMain);
     expect(await changeMain('main')).toMatchObject({ status: 200 });
