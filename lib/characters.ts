@@ -120,8 +120,10 @@ export async function editCharacter(userId: string, characterId: string, input: 
     renamed = isRename(existing.name, parsed.value.name);
     const character = await tx.character.update({ where: { id: characterId }, data: renamed ? { ...parsed.value, ...LEVEL_CLEARED } : parsed.value });
     if (existing.raidRole !== character.raidRole) await refreshPostedRaidsForCharacter(existing, tx);
-    // Name, spec and raid role leave Discord's class roles as they are.
+    // One job covers both: a class change, or a main's raid role change (its group role follows).
+    // Name, spec and an alt's raid role leave Discord as it is.
     if (existing.class !== character.class) await queueClassSync(tx, userId, [existing.class, character.class], existing.isMain);
+    else if (existing.isMain && existing.raidRole !== character.raidRole) await queueClassSync(tx, userId, [], true);
     return { status: 200, character };
   });
   if (renamed && result.status === 200) queueLevelLookup(characterId);

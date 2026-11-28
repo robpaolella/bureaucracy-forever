@@ -120,8 +120,8 @@ it.each(['member', 'officer'])('%s edits their main\'s name, class, spec and rai
   expect(m.update).toHaveBeenCalledWith({ where: { id: 'alt' }, data: { name: 'Fresh Name', class: 'PALADIN', spec: 'Holy', raidRole: 'HEALER', level: null, levelCheckedAt: null, levelAttemptedAt: null } });
   // A raid-role change refreshes posted raids, as for alts.
   expect(m.refresh).toHaveBeenCalledWith(main, tx);
-  // Name, spec and raid role leave Discord's class roles alone.
-  expect(m.job).not.toHaveBeenCalled();
+  // The main's raid role changed on the same class: its group role moves.
+  expect(queued()).toEqual([{ discordId: 'discord-owner', classes: [], main: true }]);
 });
 it.each(['member', 'officer'])('%s changing their Druid main to a Warrior queues both classes with the main', async (role) => {
   m.session.mockResolvedValue({ discordId: 'discord-owner', role });
