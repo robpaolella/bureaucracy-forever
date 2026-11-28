@@ -115,3 +115,37 @@ describe('roster levels', () => {
     expect(host.textContent).toContain('Sealwax · Priest · Holy · Healer · Level unknown');
   });
 });
+
+describe('roster rank filter', () => {
+  const rows: RosterRow[] = [
+    { ...main, id: 'o', name: 'Ledgerline', rank: 'officer' },
+    { ...main, id: 'r', name: 'Redtape', rank: 'raider' },
+    { ...main, id: 't', name: 'Addendum', rank: 'trial' },
+    { ...main, id: 's', name: 'Quorum', rank: 'social' },
+  ];
+  const trigger = () => host.querySelector('button[aria-label^="Rank:"]') as HTMLButtonElement;
+  const pick = async (name: string) => {
+    const box = [...host.querySelectorAll('input[type="checkbox"]')].find((c) => c.closest('label')?.textContent === name) as HTMLInputElement;
+    await act(async () => box.click());
+  };
+
+  it('is a multi-choice control that shows members of any picked rank, and Clear resets it', async () => {
+    await render(rows);
+    expect(trigger().getAttribute('aria-label')).toBe('Rank: Any rank');
+    expect(host.textContent).toContain('4 of 4 shown');
+
+    await act(async () => trigger().click());
+    await pick('Raider');
+    await pick('Trial');
+    expect(trigger().getAttribute('aria-label')).toBe('Rank: 2 ranks');
+    expect(host.textContent).toContain('2 of 4 shown');
+    expect(host.textContent).toContain('Redtape');
+    expect(host.textContent).toContain('Addendum');
+    expect(host.textContent).not.toContain('Quorum');
+
+    const clear = [...host.querySelectorAll('button')].find((b) => b.textContent?.includes('Clear'))!;
+    await act(async () => clear.click());
+    expect(trigger().getAttribute('aria-label')).toBe('Rank: Any rank');
+    expect(host.textContent).toContain('4 of 4 shown');
+  });
+});
