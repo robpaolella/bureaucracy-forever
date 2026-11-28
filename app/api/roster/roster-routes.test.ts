@@ -116,6 +116,14 @@ it('edits an alt, ignoring rank, and queues a refresh through the shared rules',
   expect(mocks.rank).not.toHaveBeenCalled();
   expect(mocks.job).not.toHaveBeenCalled();
 });
+it('edits a main\'s raid role on the same class, queueing the main alone', async () => {
+  const paladin = { ...character, isMain: true };
+  mocks.findUnique.mockResolvedValue({ ...paladin, user: { rank: 'RAIDER' } });
+  mocks.findFirst.mockResolvedValueOnce(paladin).mockResolvedValueOnce(null);
+  mocks.update.mockResolvedValue({ ...paladin, raidRole: 'HEALER' });
+  expect((await PATCH(request('PATCH', { ...body, spec: 'Holy', role: 'healer' }), params)).status).toBe(200);
+  expect(queued()).toEqual([{ discordId: 'discord-member', classes: [], main: true }]);
+});
 it('edits a main\'s class from Druid to Warrior, queueing both classes with the main', async () => {
   const druid = { ...character, class: 'DRUID', isMain: true };
   mocks.findUnique.mockResolvedValue({ ...druid, user: { rank: 'RAIDER' } });

@@ -276,10 +276,18 @@ describe.skipIf(process.env.CHARACTERS_INTEGRATION !== '1')('character rules on 
     await changeMain(user.characters[0].id);
     await removeCharacter(user.id, user.characters[0].id);
     expect(await classJobs('Classer')).toHaveLength(1);
-    await editCharacter(user.id, user.characters[0].id, { name: 'Classer Main', wowClass: 'warrior', spec: 'Protection', role: 'tank' });
+    // A main's spec edit keeping its raid role, and an alt's raid-role edit, queue nothing.
+    await editCharacter(user.id, user.characters[0].id, { name: 'Classer Main', wowClass: 'paladin', spec: 'Retribution', role: 'tank' });
+    await editCharacter(user.id, mage.character.id, { name: 'Renamed Mage', wowClass: 'mage', spec: 'Fire', role: 'melee' });
+    expect(await classJobs('Classer')).toHaveLength(1);
+    // A main's raid-role change on the same class queues the main alone.
+    await editCharacter(user.id, user.characters[0].id, { name: 'Classer Main', wowClass: 'paladin', spec: 'Holy', role: 'healer' });
+    // A class and raid-role change together queue one job.
+    await editCharacter(user.id, user.characters[0].id, { name: 'Classer Main', wowClass: 'warrior', spec: 'Arms', role: 'melee' });
     await changeMain(mage.character.id);
     await removeCharacter(user.id, user.characters[0].id);
     expect((await classJobs('Classer')).slice(1)).toEqual([
+      { discordId: 'Classer', classes: [], main: true },
       { discordId: 'Classer', classes: ['paladin', 'warrior'], main: true },
       { discordId: 'Classer', classes: ['mage', 'warrior'], main: true },
       { discordId: 'Classer', classes: ['warrior'], main: false },
@@ -329,7 +337,7 @@ describe.skipIf(process.env.CHARACTERS_INTEGRATION !== '1')('character rules on 
     const params = Promise.resolve({ discordId });
     try {
       for (let i = 0; i < 2; i++) expect((await botSetMain(bot('/main', 'PUT', 'set-druid', druid), { params })).status).toBe(200);
-      // Same class, new spec: nothing for Discord to change.
+      // Same class, new spec and raid role: the main alone is queued, so its group role moves.
       expect((await botSetMain(bot('/main', 'PUT', 'respec', { ...druid, spec: 'Balance', raidRole: 'ranged' }), { params })).status).toBe(200);
       // "Set my main" from Druid to Warrior lists only the new class, so the Druid tag stays.
       expect((await botSetMain(bot('/main', 'PUT', 'set-warrior', { ...druid, wowClass: 'warrior', spec: 'Protection', raidRole: 'tank' }), { params })).status).toBe(200);
@@ -343,6 +351,7 @@ describe.skipIf(process.env.CHARACTERS_INTEGRATION !== '1')('character rules on 
       expect((await botRemoveAlt(bot(`/characters/${character.id}`, 'DELETE', 'remove-again'), removeParams)).status).toBe(204);
       expect(await classJobs(discordId)).toEqual([
         { discordId, classes: ['druid'], main: true },
+        { discordId, classes: [], main: true },
         { discordId, classes: ['warrior'], main: true },
         { discordId, classes: ['mage'], main: false },
         { discordId, classes: ['mage'], main: false },
