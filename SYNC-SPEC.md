@@ -209,7 +209,7 @@ model RaidCore {
 }
 
 /// New (609). Why a core hold ended. A new enum: no older code reads it.
-enum CoreRelease { DECLINED SWITCHED NO_ANSWER OFFICER LEFT_GUILD }
+enum CoreRelease { DECLINED SWITCHED NO_ANSWER NOT_BROUGHT OFFICER LEFT_GUILD }
 
 /// New (609). A series' core list, copied to each raid the series makes (§6 step 1).
 model RaidSeriesCore {
@@ -569,8 +569,8 @@ mentions: {
 | `raid.cancel` | Edit the message to the compact ❌ line with `payload.reason`, remove buttons, DM everyone who ACCEPTed, archive the thread. **New (609):** the site queues the officers' closing post (`raid.officers.post`, kind `closed`) in the same transaction. | — | — |
 | `raid.close` | Edit the message to the compact ✅ line with the attended count, remove buttons, archive the thread. **New (609):** as for `raid.cancel`, with the closing post. | — | — |
 | `raid.delete` | `{ raidId, threadId, messageId }`: the raid row is already gone, so nothing is fetched. Delete the thread (archive it when the bot lacks Manage Threads), then the message. Quiet: no thread notice, no DMs. Missing objects count as done. **New (609):** the payload adds `officerThreadId` (or `null`); the bot archives that thread too, quietly. A bot from before 609 ignores it, and the thread archives itself after a week. | — | — |
-| `raid.slot.given` | **New (609).** "You're in" (§8, Raid DMs). `{ raidId, discordId, characterName, role, byOfficer }`; `role` is `tank`, `healer` or `dps`; `byOfficer` is true when an officer moved them in, false for an automatic fill (§7). First re-read `GET /raids/:id?discordId=`: unless `viewer.place` is `"roster"`, send nothing and ack `{ skipped: "not on the roster" }`. Otherwise DM the member; a refused DM pings them in the raid's thread instead, in one message that mentions only them. | `{ dmDelivered: true\|false }` (false: pinged in the thread), or `{ skipped }` | — |
-| `raid.standby.moved` | **New (609).** "Moved to stand-by" (§8, Raid DMs). `{ raidId, discordId, characterName, role }`. Re-read as for `raid.slot.given`; unless `viewer.place` is `"standby"`, ack `{ skipped: "not on stand-by" }`. DM, with the same thread fallback. | as `raid.slot.given` | — |
+| `raid.slot.given` | **New (609).** "You're in" (§8, Raid DMs). `{ raidId, discordId, characterName, role, byOfficer }`; `role` is `tank`, `healer` or `dps`, and `characterName` and `role` are `null` only for an officer's move of a sign-up with no character (§8); `byOfficer` is true when an officer moved them in, false for an automatic fill (§7). First re-read `GET /raids/:id?discordId=`: unless `viewer.place` is `"roster"`, send nothing and ack `{ skipped: "not on the roster" }`. Otherwise DM the member; a refused DM pings them in the raid's thread instead, in one message that mentions only them. | `{ dmDelivered: true\|false }` (false: pinged in the thread), or `{ skipped }` | — |
+| `raid.standby.moved` | **New (609).** "Moved to stand-by" (§8, Raid DMs). `{ raidId, discordId, characterName, role }`, both nullable as for `raid.slot.given`. Re-read as for `raid.slot.given`; unless `viewer.place` is `"standby"`, ack `{ skipped: "not on stand-by" }`. DM, with the same thread fallback. | as `raid.slot.given` | — |
 | `raid.core.released` | **New (609).** "Core slot released" at lock-in (§8, Raid DMs). `{ raidId, discordId, characterName, role }`. Re-read as for `raid.slot.given`; when `viewer.response` is no longer `null` (they answered meanwhile), ack `{ skipped: "answered" }`. DM, with the same thread fallback. | as `raid.slot.given` | — |
 | `raid.core.remind` | **New (609).** Core members' sign-up reminder (§8, Raid DMs), scheduled (§6 step 3a) or from **Nudge in Discord**. `{ raidId, members: [{ discordId, characterName }], hours, lockInAt }`: `hours` is 48 or 24 for a scheduled reminder and `null` for Nudge (the wording is the same; `hours` is only for the bot's log); `lockInAt` is ISO. DM each member once, naming their character; refused DMs are pinged in the raid's thread, then one thread line that pings nobody counts both, skip members who left the server, post nothing when none are reachable, and never DM or ping twice, all as for `raid.remind`. | — | — |
 | `raid.officers.post` | **New (609).** A post in the officers' raid thread (§8, Officers' raid threads). `{ raidId, kind, … }`, `kind` one of `core_slot`, `lockin`, `slot_free`, `closed`, with the fields §8 lists for each, and `mentionOfficers` (boolean). The bot reads `officerThreadId` from `GET /raids/:id` when the job runs, never from the payload, so a thread made by an earlier job is reused. No thread yet (or it was deleted): post the message in `OFFICERS_CHANNEL_ID` and open a thread on it, named after the raid, set to auto-archive after a week; otherwise unarchive the thread if needed, rename it if the raid's name changed, and post there. Kind `closed` with no thread posts nothing and acks `{ skipped: "no thread" }`; otherwise it posts the closing line, then archives the thread. Missing permission to make or post in the thread: post in the channel itself, log a warning, and ack `threadId: null`. | `{ threadId, messageId }` (`threadId` `null` for the channel fallback), or `{ skipped }` | store a non-null `threadId` as `Raid.officerThreadId` |
@@ -662,7 +662,8 @@ Runs every 60 s, called by the bot. Each step is idempotent and bounded.
 3b. **Lock-in (new, 609).** `lockedInAt null`, status `SCHEDULED` or `LOCKED`, and
    `now ≥ lockInAt` → in one transaction, guarded on `lockedInAt` still null: set `lockedInAt`;
    release every active core hold whose member hasn't answered (`NO_ANSWER`), queuing
-   `raid.core.released` for each; fill the freed slots (§7, When a slot opens); queue the lock-in
+   `raid.core.released` for each; end every pending hold (§7, Core characters) quietly, with
+   no message or post; fill the freed slots (§7, When a slot opens); queue the lock-in
    summary (`raid.officers.post`, kind `lockin`). Released slots appear in the summary, not in a
    `core_slot` post each. A raid created, moved or given a new lock-in time that puts lock-in in
    the past locks in on the next tick. Lock-in happens once: moving the raid later afterwards
@@ -841,7 +842,8 @@ https://github.com/robpaolella/bureaucracy-forever/issues/609. "Sign-ups close" 
   recorded, shown as "set by X"), and an officer answering for someone follows the same rules
   as the member, without the go-ahead.
 - Withdrawing an answer (the site's Undo, `response: null`) sets a roster-rank member's row to
-  `ROSTER` + `null` and deletes anyone else's row. It never needs the go-ahead.
+  `ROSTER` + `null` and deletes anyone else's row. It never needs the go-ahead. A slot it gives
+  up fills; for a core member, see Core characters.
 - Every response records `source` (WEB or DISCORD). Shown on every row on the web.
 
 **Slots and stand-by** (decisions 2–5, finding 3)
@@ -926,10 +928,15 @@ https://github.com/robpaolella/bureaucracy-forever/issues/609. "Sign-ups close" 
 
 **Core characters** (decisions 12–17, findings 1 and 5)
 - A raid's core list is characters, at most one per member (`RaidCore`, §3). A core
-  character's hold is **active** from when it is added until it ends.
-- An active hold keeps a slot in the character's role until lock-in, even before the member
+  character's hold is **active** from when it is added until it ends. An active hold
+  **occupies** a slot while its member hasn't answered or answers Accept or Tentative with the
+  core character. It is **pending**, occupying nothing, while the member is signed up with
+  another character, or declined before the character was added (core-list edits below). A
+  pending hold starts occupying if, before lock-in, the member answers Accept or Tentative with
+  the core character; at lock-in it ends quietly (§6 step 3b).
+- An occupying hold keeps a slot in the character's role until lock-in, even before the member
   answers. A Tentative core member keeps it after lock-in too, until an officer decides. Core
-  members with an active hold always get in, even past a role's number; the form warns when a
+  members whose hold occupies a slot always get in, even past a role's number; the form warns when a
   role's core characters outnumber its slots.
 - Members not on the core list fill whatever slots are left. When none are left
   (`slotsLeft` false), the raid page and the Discord post show the invite line (§8).
@@ -938,28 +945,35 @@ https://github.com/robpaolella/bureaucracy-forever/issues/609. "Sign-ups close" 
   Switching to another character gives up the core slot after the go-ahead; the new character
   signs up like anyone else.
 - **A hold ends** when the member declines (`DECLINED`), switches to another character
-  (`SWITCHED`), hasn't answered by lock-in (`NO_ANSWER`), an officer moves them to stand-by
+  (`SWITCHED`), hasn't answered by lock-in (`NO_ANSWER`), is still pending at lock-in
+  (`NOT_BROUGHT`, or `DECLINED` when they declined), an officer moves them to stand-by
   (`OFFICER`), they leave the guild (`LEFT_GUILD`), or the character is removed from the core
-  list or deleted (the row goes). Once ended it never comes back by itself: a later Accept is an
+  list or deleted (the row goes). Withdrawing an answer (Who answers, above) before lock-in keeps
+  the hold, unanswered again, so lock-in still applies to it; after lock-in it ends the hold
+  (`NO_ANSWER`) in the same transaction, with no go-ahead and no message, and the slot fills. Once ended it never comes back by itself: a later Accept is an
   ordinary Accept (a slot if one is free, otherwise stand-by), and only an officer can put them
   back, by moving them in or adding the character to the list again (which replaces a released
   row with an active one).
 - **Core-list edits** (an officer's edit, on a raid or for the series' future raids):
   - Adding a character whose member already accepted with it puts them on the roster, with
     `raid.slot.given` if they were on stand-by.
-  - If the member signed up with another character, they keep it and hold nothing extra; they
-    become core if they switch to the core character while the hold is active. The form warns
-    about this.
-  - If the member declined, nothing changes, and the form shows that they declined.
+  - If the member signed up with another character, they keep it and hold nothing extra (a
+    pending hold); they become core if they switch to the core character before lock-in. The
+    form warns about this.
+  - If the member declined, nothing changes (a pending hold), and the form shows that they
+    declined.
   - Removing an unanswered core character frees its slot, which fills.
   - Removing a core member who accepted leaves them on the roster as an ordinary Accept.
   - Removing a Tentative core member moves them to stand-by, after a warning in the form (the
     one exception to "never moves anyone off by itself": a non-core Tentative never holds a
     slot).
   - Replacing a character with another of the same member is a removal plus an addition.
-- **Call-out:** every way a core slot is given up (any of the above, officers' edits included)
-  queues a `core_slot` post in the officers' thread saying who got the slot or that it's open,
-  except the releases at lock-in, which the summary lists.
+- **Call-out:** every way an occupying hold ends or is removed (any of the above, officers'
+  edits included) queues a `core_slot` post in the officers' thread saying what became of the
+  slot: someone got it, it's open, the member keeps it as an ordinary slot (an accepted member
+  taken off the list), or no slot opened because the role was over its number. Releases at
+  lock-in are listed in the summary instead, and a pending hold ending queues nothing, since it
+  occupied no slot.
 - **Reminders and Nudge** reach only members with an active hold who haven't answered, naming
   the character (§6 step 3a, 48 and 24 hours before lock-in). A raid with none sends no sign-up
   reminders, and the page hides Nudge. A member core on two raids with different characters
@@ -1169,13 +1183,18 @@ in names is escaped. Plain, no exclamation marks.
 - `raid.slot.given`: "You're in for <raid title> with <character> as <a role>. A slot opened
   and it's yours. If you can't make it any more, change your answer on the raid post: <post>,
   or on the web: <web>". With `byOfficer`, the second sentence reads "An officer gave you a
-  slot."
+  slot." `characterName` and `role` are `null` only when an officer moved in a sign-up with no
+  character (§7); the first sentence is then "You're in for <raid title>." and a sentence
+  "Add a character on the site so officers know what you're bringing." follows the officer
+  sentence.
   Example: "You're in for **Molten Core — Thu Nov 19** with Red Tape as a Healer. A slot opened
   and it's yours. If you can't make it any more, change your answer on the raid post:
   https://discord.com/channels/…, or on the web: https://www.bureauguild.com/members/calendar/…"
 - `raid.standby.moved`: "An officer moved you to stand-by for <raid title>. You're still
   signed up with <character>; we'll message you if an officer gives you a slot. Raid post:
-  <post> · Web: <web>"
+  <post> · Web: <web>" `characterName` and `role` may be `null` as for `raid.slot.given`; the
+  second sentence then reads "You're still signed up; we'll message you if an officer gives you
+  a slot."
   Example: "An officer moved you to stand-by for **Onyxia's Lair — Sat Nov 21**. You're still
   signed up with Paper Trail; we'll message you if an officer gives you a slot. Raid post: … ·
   Web: …"
@@ -1210,7 +1229,8 @@ closing line and is archived when the raid is cancelled or finishes.
   sets it: on a lock-in summary that lists something only an officer can settle (a free slot
   with only Tentatives or socials waiting, a core member still Tentative, a role over its
   number); on every `slot_free` post; and on a `core_slot` post only when the slot is left open
-  after lock-in. Members are named by character, never mentioned.
+  after lock-in. Members are named by character, never mentioned; an entry with no character
+  (`character: null`) is named by its `name`, the member's server display name.
 - Every post ends with "Raid page: <web>", where officers act (decision 22). Lists longer than
   10 names end "…and N more", keeping a post under 2,000 characters. Names are
   Markdown-escaped.
@@ -1218,15 +1238,24 @@ closing line and is archived when the raid is cancelled or finishes.
 Payloads and wording, by `kind` (all carry `raidId`, `kind` and `mentionOfficers`; `role` is
 `tank`, `healer` or `dps`):
 
-- `core_slot`: `{ character, role, reason, filledBy: { character, byOfficer } | null }`,
-  `reason` one of `declined`, `switched`, `removed`, `moved_off`, `deleted`, `left_guild`.
-  "Core slot given up: <character> (<Role>) <reason words>. <outcome> Raid page: <web>".
-  Reason words: "declined", "switched to another character", "was taken off the core list",
-  "was moved to stand-by by an officer", "was deleted", "left the guild". Outcome:
-  "<filledBy> got the slot from stand-by." (or, with `byOfficer`, "An officer gave the slot to
-  <filledBy>."), or "Nobody on stand-by could take it, so the slot is open."
+- `core_slot`: `{ character, role, reason, outcome, filledBy: { character, name, byOfficer } |
+  null }`. `reason` is one of `declined`, `switched`, `withdrew`, `removed`, `moved_off`,
+  `deleted`, `left_guild`; `outcome` one of `filled` (with `filledBy`), `open`, `kept` and
+  `over` (`filledBy` `null` for the last three).
+  "Core slot given up: <character> (<Role>) <reason words>. <outcome words> Raid page: <web>".
+  Reason words: "declined", "switched to another character", "withdrew their answer after
+  lock-in", "was taken off the core list", "was moved to stand-by by an officer", "was
+  deleted", "left the guild". Outcome words:
+  - `filled`: "<filledBy> got the slot from stand-by." (with `byOfficer`, "An officer gave the
+    slot to <filledBy>.");
+  - `open`: "Nobody on stand-by could take it, so the slot is open.";
+  - `kept`: "They keep their place on the roster as an ordinary slot." (an accepted member
+    taken off the list, so no slot opened);
+  - `over`: "<Role>s were over their number, so no slot opened." (for DPS: "DPS were").
   Example: "Core slot given up: Red Tape (Healer) declined. Ink Well got the slot from stand-by.
   Raid page: https://www.bureauguild.com/members/calendar/…"
+  Example (`kept`): "Core slot given up: Paper Trail (Tank) was taken off the core list. They
+  keep their place on the roster as an ordinary slot. Raid page: …"
 - `lockin`: `{ roles: [{ role, taken, needed }], released: [{ character, role }],
   coreTentative: [{ character, role }], waiting: [{ character, role, tentative, social }] }`
   (`waiting` lists only roles with a free slot). Lines:
