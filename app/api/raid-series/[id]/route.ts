@@ -5,8 +5,7 @@ import { lockReserveTier } from '@/lib/loot-blocks';
 import { enqueue } from '@/lib/outbox';
 import { editRoleNumbers } from '@/lib/raid-edit';
 import { parseSeriesInput } from '@/lib/raid-series-rules';
-import { locksAtFor, parseRequirements, toComposition } from '@/lib/raids';
-import { raisedRoles } from '@/lib/signup-slots';
+import { locksAtFor, parseRequirements } from '@/lib/raids';
 import { instanceName, occurrenceInWeekOf, raidNameError } from '@/lib/series';
 import { generateInstances, rosterUserIds } from '@/lib/tick';
 import { jsonBody, NO_STORE, requireOfficer } from '../../_officer';
@@ -56,7 +55,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   // Move the instances the rule still owns. One that would land in the past, or on an
   // instant another instance already holds, is left where it is.
   const ownedWhere = { seriesId: id, status: 'SCHEDULED', startsAt: { gt: now }, detached: false } as const;
-  const ownedSelect = { id: true, startsAt: true, discordThreadId: true, templateId: true, requirements: true } as const;
+  const ownedSelect = { id: true, startsAt: true, discordThreadId: true, templateId: true } as const;
   const numbers = parseRequirements(template.requirements);
   const requirements = numbers as unknown as Prisma.InputJsonValue;
   const moveData = (startsAt: Date) => ({
@@ -76,9 +75,8 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       const startsAt = occurrenceInWeekOf(raid.startsAt, value);
       if (startsAt.getTime() <= now.getTime()) continue;
       try {
-        // A raised role number fills in the same transaction as the move (SYNC-SPEC §7); otherwise a plain update.
-        if (raisedRoles(toComposition(raid.requirements), numbers).length === 0) await db.raid.update({ where: { id: raid.id }, data: moveData(startsAt) });
-        else await db.$transaction((tx) => editRoleNumbers(tx, raid.id, raid.requirements, numbers, () => tx.raid.update({ where: { id: raid.id }, data: moveData(startsAt) })), { isolationLevel: 'ReadCommitted' });
+        // A raised role number fills in the same transaction as the move (SYNC-SPEC §7).
+        await db.$transaction((tx) => editRoleNumbers(tx, raid.id, numbers, () => tx.raid.update({ where: { id: raid.id }, data: moveData(startsAt) })), { isolationLevel: 'ReadCommitted' });
       } catch (error) {
         if ((error as { code?: string }).code === 'P2002') continue;
         throw error;
@@ -104,7 +102,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
           // A unique violation aborts the whole transaction, so a collision rolls back to a savepoint.
           await tx.$executeRaw`SAVEPOINT series_move`;
           try {
-            await editRoleNumbers(tx, raid.id, raid.requirements, numbers, () => tx.raid.update({ where: { id: raid.id }, data: moveData(startsAt) }));
+            await editRoleNumbers(tx, raid.id, numbers, () => tx.raid.update({ where: { id: raid.id }, data: moveData(startsAt) }));
           } catch (error) {
             if ((error as { code?: string }).code !== 'P2002') throw error;
             await tx.$executeRaw`ROLLBACK TO SAVEPOINT series_move`;

@@ -21,7 +21,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   if (session.role !== 'officer') return NextResponse.json({ error: 'Officers manage raids.' }, { status: 403, headers: NO_STORE });
 
   const { id } = await params;
-  const raid = await db.raid.findUnique({ where: { id }, select: { id: true, startsAt: true, durationMin: true, cancelledAt: true, discordThreadId: true, locksAt: true, templateId: true, titleAddition: true, requirements: true, template: { select: { name: true, size: true } } } });
+  const raid = await db.raid.findUnique({ where: { id }, select: { id: true, startsAt: true, durationMin: true, cancelledAt: true, discordThreadId: true, locksAt: true, templateId: true, titleAddition: true, template: { select: { name: true, size: true } } } });
   if (!raid) return NextResponse.json({ error: 'No such raid.' }, { status: 404, headers: NO_STORE });
   if (raid.startsAt.getTime() + raid.durationMin * 60_000 < Date.now()) {
     return NextResponse.json({ error: 'This raid has already happened.' }, { status: 409, headers: NO_STORE });
@@ -76,7 +76,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   // The name is recomputed from the template's current name, the title addition and the date. Moving the start moves the lock with it; an edited instance leaves its series' edits (SYNC-SPEC §3 detached).
   const locksAt = locksAtFor(parsed.startsAt, lockMinutesFor(value.closeBeforeStart, lockOffsetMinutes(raid.startsAt, raid.locksAt)));
   // A raised role number fills its new slots in the same transaction; a lowered one moves nobody (SYNC-SPEC §7).
-  const updated = await db.$transaction((tx) => editRoleNumbers(tx, raid.id, raid.requirements, value.requirements, () => tx.raid.update({
+  const updated = await db.$transaction((tx) => editRoleNumbers(tx, raid.id, value.requirements, () => tx.raid.update({
     where: { id: raid.id },
     data: { name: instanceName(templateName!, parsed.startsAt, addition), titleAddition: addition, templateId: value.templateId, startsAt: parsed.startsAt, locksAt, durationMin: value.durationMin, requirements: value.requirements, notes: value.notes || null, detached: true },
     select: { id: true, name: true, startsAt: true, discordThreadId: true },

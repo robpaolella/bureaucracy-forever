@@ -112,7 +112,16 @@ describe.skipIf(process.env.OFFICER_MOVE_INTEGRATION !== '1')('officer moves on 
     expect((await jobs('raid.slot.given')).map((j) => (j as { discordId: string }).discordId)).toEqual([id(2), id(6)]);
   });
 
-  it('leaves the slot free when nobody waits, or only Tentatives and socials do', async () => {
+  it('leaves the slot free when nobody waits', async () => {
+    await seed(1, { standing: 'ROSTER', response: 'ACCEPT', queuedAt: at(100) });
+    expect((await move(1, { standing: 'BENCH' })).status).toBe(200);
+    expect(await row(1)).toMatchObject({ standing: 'BENCH', movedOffAt: expect.any(Date) });
+    expect(await db.signup.count({ where: { standing: 'ROSTER', response: { in: ['ACCEPT', 'TENTATIVE'] } } })).toBe(0);
+    expect(await jobs('raid.standby.moved')).toEqual([{ raidId: 'raid', discordId: id(1), characterName: 'Sample1', role: 'healer' }]);
+    expect(await jobs('raid.slot.given')).toEqual([]);
+  });
+
+  it('leaves the slot free when only Tentatives and socials wait', async () => {
     await seed(1, { standing: 'ROSTER', response: 'ACCEPT', queuedAt: at(100) });
     await seed(2, { standing: 'BENCH', response: 'TENTATIVE', queuedAt: at(95) });
     await seed(6, { standing: 'BENCH', response: 'ACCEPT', queuedAt: at(90) });

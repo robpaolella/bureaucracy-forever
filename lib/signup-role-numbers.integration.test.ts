@@ -96,6 +96,36 @@ describe.skipIf(process.env.ROLE_NUMBERS_INTEGRATION !== '1')('role-number edits
     expect(await overOf('r1')).toEqual({ tank: 0, healer: 0, dps: 1 });
   });
 
+  it('a raid edit compares with the numbers stored once it holds the slot lock, so a raise after a concurrent lowering fills', async () => {
+    await db.raid.create({ data: { id: 'r1', name: 'r1', templateId: 'one', startsAt: week(1), locksAt: new Date(week(1).getTime() - 2 * 3_600_000), requirements: MORE_TANKS } });
+    await db.signup.create({ data: { raidId: 'r1', userId: 'u1', characterId: 'c1', source: 'WEB', response: 'ACCEPT', standing: 'ROSTER', queuedAt: at(100) } });
+    // Another edit holds the slot lock: it lowers Tanks to 1, and raider 2's Accept then waits on stand-by.
+    let locked!: () => void, release!: () => void;
+    const ready = new Promise<void>((resolve) => { locked = resolve; });
+    const hold = new Promise<void>((resolve) => { release = resolve; });
+    const other = db.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('raid-slots'), hashtext('r1'))`;
+      await tx.raid.update({ where: { id: 'r1' }, data: { requirements: ONE_EACH } });
+      await tx.signup.create({ data: { raidId: 'r1', userId: 'u2', characterId: 'c2', source: 'WEB', response: 'ACCEPT', standing: 'BENCH', queuedAt: at(10) } });
+      locked();
+      await hold;
+    }, { timeout: 15_000 });
+    await ready;
+    // This edit read Tanks 2 before the lowering and saves 2 again: a raise once it holds the lock.
+    const editing = editRaid(MORE_TANKS);
+    let waiting = false;
+    for (let attempt = 0; attempt < 150 && !waiting; attempt++) {
+      waiting = (await pool.query('SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0')).rows[0].n > 0;
+      if (!waiting) await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    expect(waiting).toBe(true);
+    release();
+    await other;
+    expect((await editing).status).toBe(200);
+    expect(await standings('r1')).toEqual({ u1: 'ROSTER', u2: 'ROSTER' });
+    expect(await given('r1')).toEqual([{ raidId: 'r1', discordId: id(2), characterName: 'Sample2', role: 'tank', byOfficer: false }]);
+  }, 30_000);
+
   const seriesWithRaids = async () => {
     await db.raidSeries.create({ data: { id: 's', templateId: 'one', weekday: 4, startTime: '20:00', durationMin: 180, createdById: 'officer', horizonWeeks: 1 } });
     await raidWithLine('owned', week(1), { seriesId: 's' });

@@ -42,7 +42,7 @@ describe('PATCH /api/raids/[id] (edit)', () => {
     mocks.session = { role: 'officer' };
     mocks.findUnique.mockReset().mockResolvedValue(raid());
     mocks.setReservesAllowed.mockReset().mockResolvedValue(true);
-    mocks.editRoleNumbers.mockReset().mockImplementation((_tx, _id, _before, _after, write: () => unknown) => write());
+    mocks.editRoleNumbers.mockReset().mockImplementation((_tx, _id, _after, write: () => unknown) => write());
     mocks.findTemplate.mockReset().mockResolvedValue({ name: 'Onyxia' });
     mocks.updateMany.mockReset().mockResolvedValue({ count: 0 });
     mocks.update.mockReset().mockImplementation(async ({ data }) => ({ id: 'r1', name: data.name, startsAt: data.startsAt, discordThreadId: null }));
@@ -55,9 +55,8 @@ describe('PATCH /api/raids/[id] (edit)', () => {
   });
 
   it('saves the new role numbers through the role-number edit, which fills raised roles in the same transaction', async () => {
-    mocks.findUnique.mockResolvedValue(raid({ requirements: { tank: 1, healer: 8, dps: 21 } }));
     expect((await patch()).status).toBe(200);
-    expect(mocks.editRoleNumbers).toHaveBeenCalledWith(expect.anything(), 'r1', { tank: 1, healer: 8, dps: 21 }, { tank: 2, healer: 8, dps: 20 }, expect.any(Function));
+    expect(mocks.editRoleNumbers).toHaveBeenCalledWith(expect.anything(), 'r1', { tank: 2, healer: 8, dps: 20 }, expect.any(Function));
     expect(mocks.update).toHaveBeenCalledTimes(1);
   });
 
