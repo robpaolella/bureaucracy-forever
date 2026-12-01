@@ -37,10 +37,12 @@ describe.skipIf(process.env.CORE_HOLD_INTEGRATION !== '1')('core characters on P
         await new Promise((resolve) => setTimeout(resolve, 250));
       }
     }
-    // Every migration before this one, then raids on both sides of lock-in, then this one.
+    // Every migration before this one, then raids on both sides of lock-in, then this one and any after it.
     const folders = readdirSync('prisma/migrations').filter((f) => /^\d/.test(f)).sort();
-    expect(folders.at(-1)).toBe(MIGRATION);
-    for (const folder of folders.slice(0, -1)) await pool.query(readFileSync(`prisma/migrations/${folder}/migration.sql`, 'utf8'));
+    const at = folders.indexOf(MIGRATION);
+    expect(at).toBeGreaterThan(0);
+    const apply = async (list: string[]) => { for (const folder of list) await pool.query(readFileSync(`prisma/migrations/${folder}/migration.sql`, 'utf8')); };
+    await apply(folders.slice(0, at));
     // Times in UTC, as Prisma stores them, whatever this machine's zone.
     const raid = (name: string, fromNow: number) => pool.query(
       `INSERT INTO "Raid" ("id", "name", "startsAt", "locksAt", "requirements", "updatedAt")
@@ -48,7 +50,7 @@ describe.skipIf(process.env.CORE_HOLD_INTEGRATION !== '1')('core characters on P
     await raid('past', -48);
     await raid('inside', 23);
     await raid('outside', 25);
-    await pool.query(readFileSync(`prisma/migrations/${MIGRATION}/migration.sql`, 'utf8'));
+    await apply(folders.slice(at));
     db = new PrismaClient({ adapter: new PrismaPg(pool) }); state.db = db;
   }, 120_000);
   afterAll(async () => { await db?.$disconnect(); await pool?.end(); if (container) docker('stop', container); });
