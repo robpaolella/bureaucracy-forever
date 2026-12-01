@@ -71,7 +71,7 @@ describe('RaidResponseControl character choice', () => {
     expect(select().textContent).toContain('Triplicate · Mage');
     await choose('main');
     expect(fetcher).toHaveBeenCalledWith('/api/raids/raid/signup/character', expect.objectContaining({
-      method: 'PUT', body: JSON.stringify({ characterId: 'main' }), credentials: 'same-origin',
+      method: 'PUT', body: JSON.stringify({ characterId: 'main', confirm: true }), credentials: 'same-origin',
     }));
     expect(refresh).toHaveBeenCalledOnce();
   });
@@ -158,7 +158,7 @@ describe('RaidResponseControl character question', () => {
     await click(button('Accept', dialog()));
     expect(fetcher).toHaveBeenCalledTimes(1);
     expect(fetcher.mock.calls[0][0]).toBe('/api/raids/raid/signup');
-    expect(bodyOf()).toEqual({ response: 'accept', characterId: 'alt' });
+    expect(bodyOf()).toEqual({ response: 'accept', characterId: 'alt', confirm: true });
   });
 
   it('sends makeDefault when ticked, and does not ask again for the next raid answer', async () => {
@@ -167,11 +167,11 @@ describe('RaidResponseControl character question', () => {
     await click(button('Tentative'));
     await click(dialog().querySelector('input[type=checkbox]')!);
     await click(button('Tentative', dialog()));
-    expect(bodyOf()).toEqual({ response: 'tentative', characterId: 'main', makeDefault: true });
+    expect(bodyOf()).toEqual({ response: 'tentative', characterId: 'main', makeDefault: true, confirm: true });
     await click(button('Absent'));
     await click(button('Accept'));
     expect(dialog().open).toBe(false);
-    expect(bodyOf(2)).toEqual({ response: 'accept' });
+    expect(bodyOf(2)).toEqual({ response: 'accept', confirm: true });
   });
 
   it('shows the route message and rolls back on a refused write', async () => {
@@ -192,7 +192,7 @@ describe('RaidResponseControl character question', () => {
     await render(props);
     await click(button('Accept'));
     expect(dialog().open).toBe(false);
-    expect(bodyOf()).toEqual({ response: 'accept' });
+    expect(bodyOf()).toEqual({ response: 'accept', confirm: true });
   });
 
   it('does not ask for Absent, or when moving between Accept and Tentative', async () => {
@@ -200,11 +200,11 @@ describe('RaidResponseControl character question', () => {
     await render({ raid: card({ mine: 'accept' }), broughtId: 'main' });
     await click(button('Tentative'));
     expect(dialog().open).toBe(false);
-    expect(bodyOf()).toEqual({ response: 'tentative' });
+    expect(bodyOf()).toEqual({ response: 'tentative', confirm: true });
     await render(unanswered);
     await click(button('Absent'));
     expect(dialog().open).toBe(false);
-    expect(bodyOf(1)).toEqual({ response: 'absent' });
+    expect(bodyOf(1)).toEqual({ response: 'absent', confirm: true });
   });
 
   it('asks again on Accept after Absent', async () => {
@@ -219,10 +219,10 @@ describe('RaidResponseControl character question', () => {
     await render({ raid: card({ mine: 'absent' }), broughtId: 'main' });
     await click(button('Accept'));
     await click(button('Accept', dialog()));
-    expect(bodyOf()).toEqual({ response: 'accept', characterId: 'main' });
+    expect(bodyOf()).toEqual({ response: 'accept', characterId: 'main', confirm: true });
     await click(button('Undo'));
     expect(dialog().open).toBe(false);
-    expect(bodyOf(1)).toEqual({ response: 'absent', keepCharacter: true });
+    expect(bodyOf(1)).toEqual({ response: 'absent', keepCharacter: true, confirm: true });
   });
 });
 
@@ -253,7 +253,7 @@ describe('RaidResponseControl under level 60', () => {
     expect(fetcher).not.toHaveBeenCalled();
     await click(button('Tentative'));
     await click(button('Sign up anyway', openDialog()));
-    expect(sent()).toEqual([JSON.stringify({ response: 'tentative' })]);
+    expect(sent()).toEqual([JSON.stringify({ response: 'tentative', confirm: true })]);
   });
 
   it('asks about the default character, and not when the default is 60', async () => {
@@ -292,7 +292,7 @@ describe('RaidResponseControl under level 60', () => {
     expect(dialog.textContent).toContain('Grimbo Ash is level 52, not yet 60.');
     expect(button('Accept', dialog)).toBeUndefined();
     await click(button('Sign up anyway', dialog));
-    expect(JSON.parse(sent()[0])).toEqual({ response: 'accept', characterId: 'alt' });
+    expect(JSON.parse(sent()[0])).toEqual({ response: 'accept', characterId: 'alt', confirm: true });
     expect(dialogs().filter((d) => d.open)).toHaveLength(0);
   });
 
@@ -307,7 +307,7 @@ describe('RaidResponseControl under level 60', () => {
     expect(select().value).toBe('main');
     await choose('alt');
     await click(button('Bring Triplicate', openDialog()));
-    expect(fetcher).toHaveBeenCalledWith('/api/raids/raid/signup/character', expect.objectContaining({ body: JSON.stringify({ characterId: 'alt' }) }));
+    expect(fetcher).toHaveBeenCalledWith('/api/raids/raid/signup/character', expect.objectContaining({ body: JSON.stringify({ characterId: 'alt', confirm: true }) }));
   });
 
   it.each([[60], [null]])('does not ask on a switch to a level %s character', async (value) => {

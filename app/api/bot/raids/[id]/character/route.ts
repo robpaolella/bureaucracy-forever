@@ -7,7 +7,7 @@ import { REASONS as LOOT_REASONS } from '@/lib/loot-rules';
 import { REASONS } from '@/lib/signup-rules';
 import { authorizeBot, isSnowflake, NO_STORE, readJson, userByDiscordId } from '../../../_lib';
 
-/** PUT /api/bot/raids/:id/character — member-only switch, governed by the sign-up lock; the reply adds `place` and `placement` (SYNC-SPEC §4). */
+/** PUT /api/bot/raids/:id/character — `{ discordId, characterId, confirm? }`, a member-only switch, governed by the sign-up lock; the reply adds `place` and `placement` (SYNC-SPEC §4). */
 export async function PUT(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const denied = authorizeBot(request);
   if (denied) return denied;
@@ -18,7 +18,8 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
   }
   const { id } = await params;
   return withIdempotency(request, async () => {
-    const { discordId, characterId } = read.body;
+    const { discordId, characterId, confirm } = read.body;
+    if (confirm !== undefined && typeof confirm !== 'boolean') return reply(400, { reason: 'invalid', error: 'confirm must be true or false.' });
     if (!isSnowflake(discordId)) return reply(400, { reason: 'invalid', error: 'discordId must be a Discord id.' });
     if (typeof characterId !== 'string' || !characterId.trim()) {
       return reply(400, { reason: 'invalid', error: 'characterId must be a non-empty character id.' });
@@ -27,8 +28,9 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
     if (!user) return reply(404, { error: 'Unknown member.' });
     // Even an officer acts only as themselves here; there is no override on the bot route.
     const result = await switchCharacter({ raidId: id, userId: user.id, characterId,
-      actor: { role: user.role === 'SOCIAL' ? 'social' : 'member' } });
+      actor: { role: user.role === 'SOCIAL' ? 'social' : 'member' }, goAhead: { confirmed: confirm === true } });
     if (!result.ok) {
+      if ('needsConfirm' in result) return reply(409, { reason: 'needs_confirm', error: result.reason, needsConfirm: true });
       if (result.status === 404) return reply(404, { error: result.reason });
       if (result.reason === LOOT_REASONS.notYourCharacter) return reply(400, { reason: 'invalid', error: result.reason });
       const reasons: Record<string, string> = {

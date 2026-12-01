@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { placeOf, placement, placementSentence, type Placed } from './signup-placement';
+import { goAheadWarning, placeOf, placement, placementSentence, type Change, type Placed } from './signup-placement';
 
 const row = (over: Partial<Placed> = {}): Placed => ({ standing: 'ROSTER', response: 'accept', role: 'healer', rank: 'RAIDER', movedOffAt: null, ...over });
 
@@ -42,5 +42,58 @@ describe('placement sentences', () => {
     }
     expect(placeOf(row())).toBe('roster');
     expect(placeOf(row({ standing: 'BENCH', response: 'tentative' }))).toBe('standby');
+  });
+});
+
+// Word for word from SYNC-SPEC §8, Warning texts (non-core; core variants come with #625).
+describe('go-ahead warnings', () => {
+  const change = (over: Partial<Change> = {}): Change => ({
+    before: { standing: 'ROSTER', response: 'accept', role: 'healer' }, response: 'tentative', standing: 'BENCH', character: { name: 'Paper Trail', role: 'healer' }, ...over,
+  });
+
+  it('warns a slot holder changing to Tentative, naming the held role', () => {
+    expect(goAheadWarning(change())).toBe('Switching to Tentative gives up your Healer slot. It may go to someone on stand-by.');
+    expect(goAheadWarning(change({ before: { standing: 'ROSTER', response: 'accept', role: 'tank' }, character: { name: 'Paper Trail', role: 'tank' } })))
+      .toBe('Switching to Tentative gives up your Tank slot. It may go to someone on stand-by.');
+    // The answer wins over a switch into a full role in the same change.
+    expect(goAheadWarning(change({ character: { name: 'Paper Trail', role: 'tank' } }))).toBe('Switching to Tentative gives up your Healer slot. It may go to someone on stand-by.');
+  });
+
+  it('warns a slot holder declining, whatever their answer was', () => {
+    for (const response of ['accept', 'tentative'] as const) {
+      expect(goAheadWarning(change({ before: { standing: 'ROSTER', response, role: 'healer' }, response: 'absent', standing: 'ROSTER' })))
+        .toBe('Declining gives up your Healer slot. It may go to someone on stand-by.');
+    }
+  });
+
+  it('warns a switch into a full role, naming the new character, the held role and the full one', () => {
+    expect(goAheadWarning(change({ before: { standing: 'ROSTER', response: 'accept', role: 'tank' }, response: 'accept' })))
+      .toBe("Healers are full. Bringing Paper Trail gives up your Tank slot, and you'll go on stand-by for Healers.");
+    // A Tentative holder's switch keeps the answer, so the full role is why the slot goes.
+    expect(goAheadWarning(change({ before: { standing: 'ROSTER', response: 'tentative', role: 'tank' }, response: 'tentative' })))
+      .toBe("Healers are full. Bringing Paper Trail gives up your Tank slot, and you'll go on stand-by for Healers.");
+  });
+
+  it('says DPS for melee and ranged, singular and plural', () => {
+    for (const role of ['melee', 'ranged'] as const) {
+      expect(goAheadWarning(change({ before: { standing: 'ROSTER', response: 'accept', role } }))).toBe('Switching to Tentative gives up your DPS slot. It may go to someone on stand-by.');
+      expect(goAheadWarning(change({ before: { standing: 'ROSTER', response: 'accept', role }, response: 'absent', standing: 'ROSTER' }))).toBe('Declining gives up your DPS slot. It may go to someone on stand-by.');
+      expect(goAheadWarning(change({ before: { standing: 'ROSTER', response: 'accept', role: 'tank' }, response: 'accept', character: { name: 'Paper Trail', role } })))
+        .toBe("DPS are full. Bringing Paper Trail gives up your Tank slot, and you'll go on stand-by for DPS.");
+      expect(goAheadWarning(change({ before: { standing: 'ROSTER', response: 'accept', role }, response: 'accept', character: { name: 'Paper Trail', role: 'healer' } })))
+        .toBe("Healers are full. Bringing Paper Trail gives up your DPS slot, and you'll go on stand-by for Healers.");
+    }
+  });
+
+  it('is null when the slot is kept or there is none to give up', () => {
+    expect(goAheadWarning(change({ standing: 'ROSTER' }))).toBeNull();
+    expect(goAheadWarning(change({ response: 'accept', standing: 'ROSTER', character: { name: 'Paper Trail', role: 'tank' } }))).toBeNull();
+    expect(goAheadWarning(change({ before: { standing: 'BENCH', response: 'accept', role: 'healer' } }))).toBeNull();
+    expect(goAheadWarning(change({ before: { standing: 'BENCH', response: 'accept', role: 'healer' }, response: 'absent', standing: 'ROSTER' }))).toBeNull();
+    expect(goAheadWarning(change({ before: { standing: 'ROSTER', response: null, role: 'healer' }, response: 'absent', standing: 'ROSTER' }))).toBeNull();
+    expect(goAheadWarning(change({ before: { standing: 'ROSTER', response: 'absent', role: 'healer' }, response: 'absent', standing: 'ROSTER' }))).toBeNull();
+    // A slot with no character (kept from before 609) has no role to give up.
+    expect(goAheadWarning(change({ before: { standing: 'ROSTER', response: 'accept', role: null }, response: 'absent', standing: 'ROSTER' }))).toBeNull();
+    expect(goAheadWarning(change({ before: { standing: 'ROSTER', response: 'accept', role: null } }))).toBeNull();
   });
 });

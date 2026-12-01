@@ -47,7 +47,7 @@ describe('CalendarList character question', () => {
     await click(dialog.querySelector('input[value=alt]')!);
     await click(button('Tentative', dialog));
     expect(fetcher).toHaveBeenCalledTimes(1);
-    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({ response: 'tentative', characterId: 'alt' });
+    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({ response: 'tentative', characterId: 'alt', confirm: true });
   });
 
   it('does not ask a member with a default, and shows the route message on a refusal', async () => {
@@ -55,7 +55,7 @@ describe('CalendarList character question', () => {
     await render({ defaultCharacterId: 'alt' });
     await click(button('Accept'));
     expect(host.querySelector('dialog')!.open).toBe(false);
-    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({ response: 'accept' });
+    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({ response: 'accept', confirm: true });
     expect(host.textContent).toContain('Sign-ups are locked.');
   });
 });

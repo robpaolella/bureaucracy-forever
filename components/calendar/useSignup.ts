@@ -85,6 +85,7 @@ export function useSignup(initial: RaidCard[], viewerRole: Role | null, onResult
       setRaid(id, { mine: response, signupRole, counts: applyResponse(before.counts, brought && before.onRoster !== false ? brought : signupRoleFor(before, viewerRole), before.mine, response) });
       markPending(id, true);
 
+      // Until the page draws the go-ahead warning (#620), every answer goes ahead (SYNC-SPEC §7).
       const seq = (inflight.current.get(id) ?? 0) + 1;
       inflight.current.set(id, seq);
       // Two quick answers on one raid must not race on the server: the second PUT waits
@@ -94,7 +95,7 @@ export function useSignup(initial: RaidCard[], viewerRole: Role | null, onResult
           fetch(`/api/raids/${id}/signup`, {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(choice ? { response, characterId: choice.characterId, ...(choice.makeDefault && { makeDefault: true }) } : { response, ...(!remember && response !== null && { keepCharacter: true }) }),
+            body: JSON.stringify(choice ? { response, characterId: choice.characterId, ...(choice.makeDefault && { makeDefault: true }), confirm: true } : { response, ...(!remember && response !== null && { keepCharacter: true }), confirm: true }),
             credentials: 'same-origin',
           }),
         )
@@ -141,7 +142,7 @@ export function useSignup(initial: RaidCard[], viewerRole: Role | null, onResult
     try {
       const res = await fetch(`/api/raids/${id}/signup/character`, {
         method: 'PUT', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ characterId }), credentials: 'same-origin',
+        body: JSON.stringify({ characterId, confirm: true }), credentials: 'same-origin',
       });
       const result = await res.json().catch(() => null) as { character: SwitchCharacter; removed: RemovedReserve[]; error?: string } | null;
       if (!res.ok) {

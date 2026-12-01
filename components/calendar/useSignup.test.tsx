@@ -44,7 +44,7 @@ describe('useSignup character switches', () => {
     expect(hook.raids[0]).toMatchObject({ mine: 'accept', signupRole: 'ranged', counts: { healer: 1, ranged: 1 } });
     expect(hook.pending.has('raid')).toBe(true);
     expect(fetcher).toHaveBeenCalledWith('/api/raids/raid/signup/character', expect.objectContaining({
-      method: 'PUT', body: JSON.stringify({ characterId: 'alt' }), credentials: 'same-origin',
+      method: 'PUT', body: JSON.stringify({ characterId: 'alt', confirm: true }), credentials: 'same-origin',
     }));
     await act(async () => { request.resolve(response()); expect(await switched).toEqual({ ok: true, character, removed }); });
     expect(hook.pending.size).toBe(0);
@@ -128,10 +128,10 @@ describe('useSignup character switches', () => {
     fetcher.mockResolvedValue(response(200, { response: 'absent', counts: ZERO_COUNTS }));
     await render();
     await act(async () => { hook.respond('raid', 'absent'); });
-    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({ response: 'absent' });
+    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({ response: 'absent', confirm: true });
     fetcher.mockResolvedValue(response(200, { response: 'accept', counts: ZERO_COUNTS }));
     await act(async () => { hook.undo('raid'); });
-    expect(JSON.parse(fetcher.mock.calls[1][1].body)).toEqual({ response: 'accept', keepCharacter: true });
+    expect(JSON.parse(fetcher.mock.calls[1][1].body)).toEqual({ response: 'accept', keepCharacter: true, confirm: true });
   });
 
   it('prevents overlapping switches and answers on the same raid', async () => {
@@ -186,10 +186,10 @@ describe('useSignup character choice', () => {
     fetcher.mockResolvedValue(response(200, { response: 'accept', characterId: 'alt', counts: { ...ZERO_COUNTS, ranged: 1 } }));
     await render([card({ mine: null, signupRole: 'healer' })]);
     await act(async () => { hook.respond('raid', 'accept', true, choice); });
-    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({ response: 'accept', characterId: 'alt' });
+    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({ response: 'accept', characterId: 'alt', confirm: true });
     expect(hook.madeDefault).toBeNull();
     await act(async () => { hook.respond('raid', 'tentative', true, { ...choice, makeDefault: true }); });
-    expect(JSON.parse(fetcher.mock.calls[1][1].body)).toEqual({ response: 'tentative', characterId: 'alt', makeDefault: true });
+    expect(JSON.parse(fetcher.mock.calls[1][1].body)).toEqual({ response: 'tentative', characterId: 'alt', makeDefault: true, confirm: true });
     expect(hook.madeDefault).toBe('alt');
   });
 

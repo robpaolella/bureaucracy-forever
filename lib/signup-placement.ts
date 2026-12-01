@@ -6,13 +6,14 @@
 import type { CompositionRole, Role } from '@/lib/design/class-colors';
 import type { RaidResponse } from '@/lib/raids';
 import type { Standing } from '@/lib/signup-rules';
-import { isRaider, slotRole, type Rank } from '@/lib/signup-slots';
+import { holdsSlot, isRaider, slotRole, type Rank } from '@/lib/signup-slots';
 
 export type Place = 'roster' | 'standby';
 export type Placed = { standing: Standing; response: RaidResponse | null; role: Role | null; rank: Rank | null; movedOffAt: Date | null };
 
 const A_ROLE: Record<CompositionRole, string> = { tank: 'a Tank', healer: 'a Healer', dps: 'DPS' };
 const ROLES: Record<CompositionRole, string> = { tank: 'Tanks', healer: 'Healers', dps: 'DPS' };
+const SLOT: Record<CompositionRole, string> = { tank: 'Tank', healer: 'Healer', dps: 'DPS' };
 
 /** Roster when the row holds a slot, stand-by when it waits, null when unanswered or declined. */
 export function placeOf(row: { standing: Standing; response: RaidResponse | null }): Place | null {
@@ -37,4 +38,30 @@ export function placementSentence(row: Placed): string | null {
 
 export function placement(row: Placed): { place: Place | null; placement: string | null } {
   return { place: placeOf(row), placement: placementSentence(row) };
+}
+
+export type Change = {
+  /** The row before the change. */
+  before: { standing: Standing; response: RaidResponse | null; role: Role | null };
+  /** The answer after it, and where placeAnswer puts it. */
+  response: RaidResponse;
+  standing: Standing;
+  /** The character the row brings after it. */
+  character: { name: string; role: Role | null };
+};
+
+/**
+ * The go-ahead warning (SYNC-SPEC §7, Go-ahead; texts §8), or null when the change keeps the slot
+ * or there is none to give up. A slot with no character gives up nothing countable. The text
+ * follows the answer: Decline, a change to Tentative, otherwise the switch into a full role.
+ */
+export function goAheadWarning({ before, response, standing, character }: Change): string | null {
+  const held = holdsSlot(before) ? slotRole(before.role) : null;
+  if (!held) return null;
+  if (response === 'absent') return `Declining gives up your ${SLOT[held]} slot. It may go to someone on stand-by.`;
+  if (standing === 'ROSTER') return null;
+  if (response === 'tentative' && before.response !== 'tentative') return `Switching to Tentative gives up your ${SLOT[held]} slot. It may go to someone on stand-by.`;
+  const to = slotRole(character.role);
+  if (!to) return null;
+  return `${ROLES[to]} are full. Bringing ${character.name} gives up your ${SLOT[held]} slot, and you'll go on stand-by for ${ROLES[to]}.`;
 }
