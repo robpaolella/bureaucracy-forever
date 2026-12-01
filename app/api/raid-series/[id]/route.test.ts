@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => {
     tx,
     seriesFind: vi.fn(), seriesUpdate: vi.fn(), templateFind: vi.fn(),
     raidFindMany: vi.fn(), raidUpdate: vi.fn(), raidDeleteMany: vi.fn(),
-    transaction: vi.fn(), lock: vi.fn(), enqueue: vi.fn(), generate: vi.fn(),
+    transaction: vi.fn(), lock: vi.fn(), enqueue: vi.fn(), generate: vi.fn(), editRoleNumbers: vi.fn(),
   };
 });
 
@@ -20,6 +20,7 @@ vi.mock('@/lib/db', () => ({ db: {
 } }));
 vi.mock('@/lib/loot-blocks', () => ({ lockReserveTier: mocks.lock }));
 vi.mock('@/lib/outbox', () => ({ enqueue: mocks.enqueue }));
+vi.mock('@/lib/raid-edit', () => ({ editRoleNumbers: mocks.editRoleNumbers }));
 vi.mock('@/lib/tick', () => ({ generateInstances: mocks.generate, rosterUserIds: async () => [] }));
 
 import { PATCH } from './route';
@@ -27,6 +28,7 @@ import { PATCH } from './route';
 const SERIES = { id: 's1', templateId: 'tier-b', weekday: 4, startTime: '20:00', durationMin: 180, notes: null, postAheadDays: 14, lockMinutesBefore: 120, horizonWeeks: 4, active: true, skippedDates: [], createdById: 'u' };
 const FUTURE = new Date('2099-03-04T12:00:00Z');
 const PAST = new Date('2001-03-04T12:00:00Z');
+const NUMBERS = { tank: 4, healer: 10, dps: 26 };
 const raid = (id: string, templateId: string | null, extra: Record<string, unknown> = {}) => ({ id, startsAt: FUTURE, discordThreadId: null, templateId, ...extra });
 const patch = (body: Record<string, unknown> = {}) => PATCH(
   new Request('https://example.test/api/raid-series/s1', { method: 'PATCH', body: JSON.stringify(body) }),
@@ -42,35 +44,38 @@ describe('PATCH /api/raid-series/:id moving future raids', () => {
     mocks.templateFind.mockReset().mockResolvedValue({ id: 'tier-b', name: 'Tier B', requirements: { tank: 4, healer: 10, melee: 12, ranged: 14 }, active: true });
     mocks.generate.mockReset().mockResolvedValue(0);
     mocks.transaction.mockReset().mockImplementation(async (fn: (tx: typeof mocks.tx) => unknown) => fn(mocks.tx));
+    mocks.editRoleNumbers.mockReset().mockImplementation((_tx, _id, _after, write: () => unknown) => write());
   });
 
-  it('moves raids that are already on the tier without a transaction or a tier lock', async () => {
+  it('moves raids that are already on the tier one transaction each, through the role-number edit, without a tier lock', async () => {
     mocks.raidFindMany.mockResolvedValue([raid('r1', 'tier-b', { discordThreadId: 't' }), raid('r2', 'tier-b')]);
     const body = await (await patch()).json();
     expect(body).toMatchObject({ moved: 2 });
-    expect(mocks.transaction).not.toHaveBeenCalled();
+    expect(mocks.transaction).toHaveBeenCalledTimes(2);
     expect(mocks.lock).not.toHaveBeenCalled();
-    expect(mocks.raidUpdate).toHaveBeenCalledTimes(2);
+    expect(mocks.editRoleNumbers.mock.calls.map((call) => call.slice(1, 3))).toEqual([['r1', NUMBERS], ['r2', NUMBERS]]);
+    expect(mocks.tx.raid.update).toHaveBeenCalledTimes(2);
+    expect(mocks.raidUpdate).not.toHaveBeenCalled();
     expect(mocks.enqueue).toHaveBeenCalledTimes(1);
   });
 
   it('copies an old-shape template onto its raids as exactly tank, healer and DPS', async () => {
     mocks.raidFindMany.mockResolvedValue([raid('r1', 'tier-b')]);
     await patch();
-    expect(mocks.raidUpdate.mock.calls[0][0].data.requirements).toStrictEqual({ tank: 4, healer: 10, dps: 26 });
+    expect(mocks.tx.raid.update.mock.calls[0][0].data.requirements).toStrictEqual({ tank: 4, healer: 10, dps: 26 });
   });
 
   it('skips a raid that would land in the past or collide, and does not count it', async () => {
     mocks.raidFindMany.mockResolvedValue([raid('past', 'tier-b', { startsAt: PAST }), raid('clash', 'tier-b', { discordThreadId: 't' }), raid('ok', 'tier-b')]);
-    mocks.raidUpdate.mockImplementation(async ({ where }: { where: { id: string } }) => { if (where.id === 'clash') throw p2002(); });
+    mocks.tx.raid.update.mockImplementation(async ({ where }: { where: { id: string } }) => { if (where.id === 'clash') throw p2002(); });
     expect(await (await patch()).json()).toMatchObject({ moved: 1 });
-    expect(mocks.raidUpdate).toHaveBeenCalledTimes(2);
+    expect(mocks.tx.raid.update).toHaveBeenCalledTimes(2);
     expect(mocks.enqueue).not.toHaveBeenCalled();
   });
 
   it('rethrows an error that is not a collision', async () => {
     mocks.raidFindMany.mockResolvedValue([raid('r1', 'tier-b')]);
-    mocks.raidUpdate.mockRejectedValue(new Error('boom'));
+    mocks.tx.raid.update.mockRejectedValue(new Error('boom'));
     await expect(patch()).rejects.toThrow('boom');
   });
 
@@ -80,7 +85,7 @@ describe('PATCH /api/raid-series/:id moving future raids', () => {
       mocks.raidFindMany.mockResolvedValue([raid('r1', 'tier-b')]);
       expect((await patch({ notes: 'x' })).status).toBe(200);
       expect(mocks.seriesUpdate.mock.calls[0][0].data.titleAddition).toBeNull();
-      expect(mocks.raidUpdate.mock.calls[0][0].data).toMatchObject({ name: 'Tier B — Thu Mar 5', titleAddition: null });
+      expect(mocks.tx.raid.update.mock.calls[0][0].data).toMatchObject({ name: 'Tier B — Thu Mar 5', titleAddition: null });
     });
 
     it('renames the future raids it still owns and never reads detached ones', async () => {
@@ -88,7 +93,7 @@ describe('PATCH /api/raid-series/:id moving future raids', () => {
       expect(await (await patch({ titleAddition: ' Key  Run ' })).json()).toMatchObject({ moved: 2 });
       expect(mocks.seriesUpdate.mock.calls[0][0].data.titleAddition).toBe('Key Run');
       expect(mocks.raidFindMany.mock.calls[0][0].where).toMatchObject({ seriesId: 's1', detached: false });
-      for (const [{ data }] of mocks.raidUpdate.mock.calls) expect(data).toMatchObject({ name: 'Tier B: Key Run — Thu Mar 5', titleAddition: 'Key Run' });
+      for (const [{ data }] of mocks.tx.raid.update.mock.calls) expect(data).toMatchObject({ name: 'Tier B: Key Run — Thu Mar 5', titleAddition: 'Key Run' });
       expect(mocks.enqueue).toHaveBeenCalledWith('raid.update', { raidId: 'r1' });
     });
 
@@ -96,9 +101,9 @@ describe('PATCH /api/raid-series/:id moving future raids', () => {
       mocks.seriesFind.mockResolvedValue({ ...SERIES, titleAddition: 'Key Run' });
       mocks.raidFindMany.mockResolvedValue([raid('r1', 'tier-b')]);
       await patch({ notes: 'x' });
-      expect(mocks.raidUpdate.mock.calls[0][0].data.name).toBe('Tier B: Key Run — Thu Mar 5');
+      expect(mocks.tx.raid.update.mock.calls[0][0].data.name).toBe('Tier B: Key Run — Thu Mar 5');
       await patch({ titleAddition: '  ' });
-      expect(mocks.raidUpdate.mock.calls[1][0].data).toMatchObject({ name: 'Tier B — Thu Mar 5', titleAddition: null });
+      expect(mocks.tx.raid.update.mock.calls[1][0].data).toMatchObject({ name: 'Tier B — Thu Mar 5', titleAddition: null });
     });
 
     it('refuses a title that could pass 100 characters, and changes nothing', async () => {

@@ -4,7 +4,8 @@
  * and the attendance defaults are unit-tested instead of improvised in the page.
  */
 import { compositionRole, COMPOSITION_ROLES, type CompositionRole, type Role, type WowClass } from '@/lib/design/class-colors';
-import type { RaidResponse, SignupSource } from '@/lib/raids';
+import type { Composition, RaidResponse, SignupSource } from '@/lib/raids';
+import { overBy } from '@/lib/signup-slots';
 
 export type Standing = 'ROSTER' | 'BENCH';
 
@@ -77,6 +78,11 @@ export function splitStanding(rows: DetailRow[]): Split {
     noResponse: roster.filter((r) => r.response === null).sort(byName),
     absent: roster.filter((r) => r.response === 'absent').sort(byName),
   };
+}
+
+/** "Over by N" per role for the role groups (SYNC-SPEC §7): nobody is moved off; officers sort it out. Core holds come with #617. */
+export function overByRole(requirements: Composition, rows: DetailRow[]): Composition {
+  return overBy(requirements, { tank: 0, healer: 0, dps: 0 }, rows);
 }
 
 /**

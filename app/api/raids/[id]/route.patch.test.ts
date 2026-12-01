@@ -7,13 +7,18 @@ const mocks = vi.hoisted(() => ({
   update: vi.fn(),
   updateMany: vi.fn(),
   setReservesAllowed: vi.fn(),
+  editRoleNumbers: vi.fn(),
 }));
 
 vi.mock('@/lib/session', () => ({ getSession: async () => mocks.session }));
 vi.mock('@/lib/loot-blocks', () => ({ setReservesAllowed: mocks.setReservesAllowed }));
 vi.mock('@/lib/outbox', () => ({ enqueue: vi.fn() }));
 vi.mock('next/server', async (orig) => ({ ...(await orig<typeof import('next/server')>()), after: vi.fn() }));
-vi.mock('@/lib/db', () => ({ db: { raid: { findUnique: mocks.findUnique, update: mocks.update, updateMany: mocks.updateMany }, raidTemplate: { findFirst: mocks.findTemplate } } }));
+vi.mock('@/lib/raid-edit', () => ({ editRoleNumbers: mocks.editRoleNumbers }));
+vi.mock('@/lib/db', () => {
+  const db = { raid: { findUnique: mocks.findUnique, update: mocks.update, updateMany: mocks.updateMany }, raidTemplate: { findFirst: mocks.findTemplate } };
+  return { db: { ...db, $transaction: (fn: (tx: typeof db) => unknown) => fn(db) } };
+});
 
 import { decideRespond } from '@/lib/signup-rules';
 import { PATCH } from './route';
@@ -37,6 +42,7 @@ describe('PATCH /api/raids/[id] (edit)', () => {
     mocks.session = { role: 'officer' };
     mocks.findUnique.mockReset().mockResolvedValue(raid());
     mocks.setReservesAllowed.mockReset().mockResolvedValue(true);
+    mocks.editRoleNumbers.mockReset().mockImplementation((_tx, _id, _after, write: () => unknown) => write());
     mocks.findTemplate.mockReset().mockResolvedValue({ name: 'Onyxia' });
     mocks.updateMany.mockReset().mockResolvedValue({ count: 0 });
     mocks.update.mockReset().mockImplementation(async ({ data }) => ({ id: 'r1', name: data.name, startsAt: data.startsAt, discordThreadId: null }));
@@ -46,6 +52,12 @@ describe('PATCH /api/raids/[id] (edit)', () => {
     const res = await patch();
     expect(res.status).toBe(200);
     expect(mocks.update.mock.calls[0][0].data).toMatchObject({ templateId: 't1', name: 'Molten Core — Wed Nov 4' });
+  });
+
+  it('saves the new role numbers through the role-number edit, which fills raised roles in the same transaction', async () => {
+    expect((await patch()).status).toBe(200);
+    expect(mocks.editRoleNumbers).toHaveBeenCalledWith(expect.anything(), 'r1', { tank: 2, healer: 8, dps: 20 }, expect.any(Function));
+    expect(mocks.update).toHaveBeenCalledTimes(1);
   });
 
   it('accepts the same template id', async () => {

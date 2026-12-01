@@ -26,6 +26,7 @@ export type JobType =
   | 'raid.close'
   | 'raid.delete'
   | 'raid.slot.given'
+  | 'raid.standby.moved'
   | 'member.roles.sync'
   | 'member.classes.sync'
   | 'trial.checkin'

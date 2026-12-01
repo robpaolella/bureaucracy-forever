@@ -11,7 +11,7 @@ import { enqueue } from '@/lib/outbox';
 import { characterBrought, MAIN_CHARACTER } from '@/lib/signup-character';
 import { goAheadWarning, placement, type Place } from '@/lib/signup-placement';
 import { characterToBring, countsForBars, raidClosed, REASONS as SIGNUP_REASONS, type Actor, type Outcome, type Standing } from '@/lib/signup-rules';
-import { freeSlots, holdsSlot, isRaider, nextInLine, nextQueuedAt, placeAnswer, slotRole, type QueueRow } from '@/lib/signup-slots';
+import { freeSlots, holdsSlot, isRaider, nextInLine, nextQueuedAt, placeAnswer, slotRole, standbyLine, type QueueRow } from '@/lib/signup-slots';
 import { toComposition, type Composition, type RaidResponse } from '@/lib/raids';
 
 /**
@@ -80,6 +80,62 @@ async function fillSlots(tx: Tx, raid: SlotRaid, rows: SlotRow[], roles: (Compos
     }
   }
   return given;
+}
+
+/** A fill for `roles` after a change outside a member's answer, such as a raised role number. Call under the raid slot lock. */
+export async function fillRoles(tx: Tx, raidId: string, roles: CompositionRole[]): Promise<number> {
+  return fillSlots(tx, await slotRaid(tx, raidId), await slotRows(tx, raidId), roles, new Date());
+}
+
+export const MOVE_REASONS = {
+  over: 'This raid is over.',
+  noRow: 'That member has no row on this raid.',
+  notAnswered: 'Only someone who accepted or is tentative can go on stand-by.',
+  replacement: 'Pick someone waiting on stand-by for the same role.',
+};
+export type MoveResult = { ok: true; changed: boolean } | { ok: false; status: 404 | 409; reason: string };
+
+/**
+ * An officer's move (SYNC-SPEC §7, When a slot opens), until the raid is over. Onto the roster:
+ * anyone on stand-by gets a slot, even past the role's number, with "You're in". To stand-by:
+ * a slot holder gets `movedOffAt` and "moved to stand-by", and their slot goes to
+ * `replacementUserId` (anyone on that role's stand-by, with "You're in") or, left out, to a fill,
+ * which picks the next in line only while the role has a free slot and the raid hasn't started.
+ * Moving someone already there changes nothing. Takes the raid slot lock.
+ */
+export async function moveSignup(tx: Tx, input: { raidId: string; userId: string; standing: Standing; replacementUserId: string | null }): Promise<MoveResult> {
+  await lockRaidSlots(tx, input.raidId);
+  const raid = await slotRaid(tx, input.raidId);
+  if (raid.cancelledAt || raid.status === 'DONE' || raid.status === 'CANCELLED') return { ok: false, status: 409, reason: MOVE_REASONS.over };
+  const rows = await slotRows(tx, input.raidId);
+  const row = rows.find((r) => r.userId === input.userId);
+  if (!row) return { ok: false, status: 404, reason: MOVE_REASONS.noRow };
+  const giveSlot = async (to: SlotRow) => {
+    await tx.signup.update({ where: { id: to.id }, data: { standing: 'ROSTER', movedOffAt: null } });
+    to.standing = 'ROSTER';
+    to.movedOffAt = null;
+    await enqueue('raid.slot.given', { raidId: raid.id, discordId: to.discordId, characterName: to.characterName, role: slotRole(to.role), byOfficer: true }, tx);
+  };
+  if (input.standing === 'ROSTER') {
+    if (row.standing === 'ROSTER') return { ok: true, changed: false };
+    await giveSlot(row);
+    return { ok: true, changed: true };
+  }
+  if (!holdsSlot(row)) {
+    if (row.standing === 'BENCH') return { ok: true, changed: false };
+    return { ok: false, status: 409, reason: MOVE_REASONS.notAnswered };
+  }
+  const role = slotRole(row.role);
+  const replacement = input.replacementUserId ? standbyLine(rows, role).find((r) => r.userId === input.replacementUserId) : null;
+  if (input.replacementUserId && !replacement) return { ok: false, status: 409, reason: MOVE_REASONS.replacement };
+  const now = new Date();
+  await tx.signup.update({ where: { id: row.id }, data: { standing: 'BENCH', movedOffAt: now } });
+  row.standing = 'BENCH';
+  row.movedOffAt = now;
+  await enqueue('raid.standby.moved', { raidId: raid.id, discordId: row.discordId, characterName: row.characterName, role }, tx);
+  if (replacement) await giveSlot(replacement);
+  else await fillSlots(tx, raid, rows, [role], now);
+  return { ok: true, changed: true };
 }
 
 /**
