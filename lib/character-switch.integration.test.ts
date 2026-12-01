@@ -25,7 +25,7 @@ describe.skipIf(process.env.CHARACTER_SWITCH_INTEGRATION !== '1')('character swi
   const input = { raidId: 'raid', userId: 'member', characterId: 'alt', actor: { role: 'member' as const } };
   const signup = () => db.signup.findUniqueOrThrow({ where: { id: 'signup' } });
   const reserves = () => db.reserve.findMany({ where: { raidId: 'raid', userId: 'member' }, orderBy: { kind: 'asc' } });
-  const request = (body: unknown = { characterId: 'alt' }, id = 'raid') => PUT(new Request('http://localhost', { method: 'PUT', body: JSON.stringify(body) }), { params: Promise.resolve({ id }) });
+  const request = (body: unknown = { characterId: 'alt', confirm: true }, id = 'raid') => PUT(new Request('http://localhost', { method: 'PUT', body: JSON.stringify(body) }), { params: Promise.resolve({ id }) });
   const award = (data: Partial<Prisma.LootAwardUncheckedCreateInput> = {}) => db.lootAward.create({ data: { raidId: 'other', itemId: 1, characterId: 'alt', characterName: 'alt', method: 'HR', recordedById: 'officer', ...data } });
   const policy = (itemId: number, data: { blocked?: boolean; winLimit?: number }) => db.lootReserveSetting.create({ data: { templateId: 'tier', itemId, ...data } });
 

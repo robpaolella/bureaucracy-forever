@@ -99,7 +99,7 @@ describe.skipIf(process.env.SIGNUP_CHARACTER_INTEGRATION !== '1')('sign-up chara
     await db.character.update({ where: { id: original }, data: { isMain: false } });
     const newMain = await db.character.create({ data: { ...character('Newmain'), userId: member.id, raidRole: 'HEALER' } });
     await db.signup.update({ where: { raidId_userId: { raidId: 'web', userId: member.id } }, data: { standing: 'ROSTER' } });
-    const result = await answer('web', { response: 'tentative' });
+    const result = await answer('web', { response: 'tentative', confirm: true });
     expect(result.counts).toEqual({ tank: 0, healer: 0, melee: 0, ranged: 0 });
     await answer('web', { response: 'accept' });
     expect((await signup('web', member.id)).characterId).toBe(original);
@@ -127,7 +127,7 @@ describe.skipIf(process.env.SIGNUP_CHARACTER_INTEGRATION !== '1')('sign-up chara
     expect((await signup(kind, member.id)).characterId).toBe(original);
     await db.character.update({ where: { id: original }, data: { isMain: false } });
     await db.character.create({ data: { ...character(`${kind}replacement`), userId: member.id } });
-    expect((await applyDiscordAnswer(kind, member.discordId, { kind: 'respond', response: 'tentative', reason: null })).status).toBe(200);
+    expect((await applyDiscordAnswer(kind, member.discordId, { kind: 'respond', response: 'tentative', reason: null, confirm: true })).status).toBe(200);
     expect((await signup(kind, member.id)).characterId).toBe(original);
   });
   it('site and bot creation without a main stores null and later answers keep null', async () => {

@@ -19,7 +19,7 @@ describe.skipIf(process.env.BOT_CHARACTER_INTEGRATION !== '1')('bot character sw
   const docker = (...args: string[]) => execFileSync('docker', args, { encoding: 'utf8', timeout: 120_000 }).trim();
   const discordId = '100000000000000001';
   const secret = 'bot-character-test-secret';
-  const request = (body: unknown = { discordId, characterId: 'alt' }, options: { id?: string; key?: string; secret?: string; raw?: string } = {}) => PUT(new Request('http://localhost/api/bot/raids/raid/character', {
+  const request = (body: unknown = { discordId, characterId: 'alt', confirm: true }, options: { id?: string; key?: string; secret?: string; raw?: string } = {}) => PUT(new Request('http://localhost/api/bot/raids/raid/character', {
     method: 'PUT', headers: { authorization: `Bearer ${options.secret ?? secret}`, ...(options.key ? { 'Idempotency-Key': options.key } : {}) },
     body: options.raw ?? JSON.stringify(body),
   }), { params: Promise.resolve({ id: options.id ?? 'raid' }) });
@@ -98,6 +98,23 @@ describe.skipIf(process.env.BOT_CHARACTER_INTEGRATION !== '1')('bot character sw
     });
     expect(await snapshot()).toEqual(before);
     expect((await (await request()).json()).removedReserves).toEqual([]);
+  });
+  it('refuses a switch that gives up the slot without confirm, writing nothing, and replays that 409 for its key (#633)', async () => {
+    // The member holds a Tank slot; the raid has no Healer slots, so the alt would wait.
+    const before = await snapshot();
+    const warning = "Healers are full. Bringing alt gives up your Tank slot, and you'll go on stand-by for Healers.";
+    for (const body of [{ discordId, characterId: 'alt' }, { discordId, characterId: 'alt', confirm: false }]) {
+      const res = await request(body, { key: `refused-${body.confirm}` });
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({ reason: 'needs_confirm', error: warning, needsConfirm: true });
+    }
+    const replay = await request(undefined, { key: 'refused-undefined' });
+    expect(replay.status).toBe(409);
+    expect(await replay.json()).toEqual({ reason: 'needs_confirm', error: warning, needsConfirm: true });
+    expect({ ...await snapshot(), signup: await db.signup.findMany() }).toEqual(before);
+    const confirmed = await request(undefined, { key: 'confirm' });
+    expect(confirmed.status).toBe(200);
+    expect((await db.reserve.findMany()).map((r) => r.characterId)).toEqual(['alt', 'alt']);
   });
   it.each(['main', null])('same brought character (%s) succeeds after lock without writes', async (characterId) => {
     await db.signup.update({ where: { id: 'signup' }, data: { characterId } });
