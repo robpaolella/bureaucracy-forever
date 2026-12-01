@@ -10,7 +10,7 @@ const alt = { id: 'alt', name: 'Samplealt', class: 'PRIEST', spec: 'Holy', raidR
 const raid = (character: Record<string, unknown> | null = main, mains: Record<string, unknown>[] = [main]) => ({
   id: 'raid', name: 'Sample raid', status: 'SCHEDULED', startsAt: new Date('2099-01-01'), locksAt: new Date('2099-01-01'),
   durationMin: 180, notes: null, cancelReason: null, postedAt: null, requirements: {}, templateId: null, template: null, series: null,
-  discordThreadId: null, discordMessageId: null,
+  discordThreadId: null, discordMessageId: null, core: [],
   signups: [{ standing: 'ROSTER', response: 'ACCEPT', attended: null, character,
     user: { discordId: 'member', characters: mains, reserves: [] } }],
 });
@@ -90,4 +90,20 @@ it('reports stand-by, slots left and the viewer\'s place and placement (SYNC-SPE
   expect((await loadRaidView('raid', 'holder'))).toMatchObject({ slotsLeft: true, viewer: { place: 'roster', placement: "You're on the roster as a Healer." } });
   mocks.raid.mockResolvedValue({ ...raid(), signups: [row('member', 'ROSTER', 'ABSENT')] });
   expect((await loadRaidView('raid', 'member'))?.viewer).toMatchObject({ place: null, placement: null });
+});
+
+it('holds unanswered core characters\' slots, so the raid has no slots left for anyone else (#617)', async () => {
+  const row = (userId: string, character: typeof main, response: string | null) => ({ userId, standing: 'ROSTER', response, attended: null, movedOffAt: null, character, user: { discordId: userId, rank: 'RAIDER', characters: [character], reserves: [] } });
+  const core = (userId: string, characterId: string, raidRole: string, releasedAt: Date | null = null) => ({ userId, characterId, releasedAt, character: { raidRole } });
+  const base = { ...raid(), requirements: { tank: 1, healer: 1, dps: 0 }, signups: [row('tank', main, 'ACCEPT'), row('healer', alt, null)] };
+  // Without core characters the healer slot is free, as before.
+  mocks.raid.mockResolvedValue(base);
+  expect((await loadRaidView('raid', null))?.slotsLeft).toBe(true);
+  // The unanswered core healer holds it.
+  mocks.raid.mockResolvedValue({ ...base, core: [core('healer', 'alt', 'HEALER')] });
+  expect((await loadRaidView('raid', null))?.slotsLeft).toBe(false);
+  // A released hold holds nothing.
+  mocks.raid.mockResolvedValue({ ...base, core: [core('healer', 'alt', 'HEALER', new Date())] });
+  expect((await loadRaidView('raid', null))?.slotsLeft).toBe(true);
+  expect(mocks.raid.mock.calls.at(-1)?.[0].select.core).toBeDefined();
 });

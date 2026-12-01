@@ -80,9 +80,12 @@ export function splitStanding(rows: DetailRow[]): Split {
   };
 }
 
-/** "Over by N" per role for the role groups (SYNC-SPEC §7): nobody is moved off; officers sort it out. Core holds come with #617. */
-export function overByRole(requirements: Composition, rows: DetailRow[]): Composition {
-  return overBy(requirements, { tank: 0, healer: 0, dps: 0 }, rows);
+/**
+ * "Over by N" per role for the role groups (SYNC-SPEC §7): nobody is moved off; officers sort it
+ * out. `held` is the raid's held core slots (lib/core-hold.ts heldSlots).
+ */
+export function overByRole(requirements: Composition, held: Composition, rows: DetailRow[]): Composition {
+  return overBy(requirements, held, rows);
 }
 
 /**

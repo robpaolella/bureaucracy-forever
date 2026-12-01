@@ -55,7 +55,7 @@ export type Answering = {
  * Where an answer puts the row. Decline holds nothing. A slot holder keeps the slot on the same
  * answer, or from Tentative to Accept, in its role or in a role with a free slot. Otherwise only
  * a raider's Accept takes a free slot, unless an officer moved them off; everything else waits on
- * stand-by. Core holds are the caller's (#617).
+ * stand-by. A core hold's placement is lib/core-hold.ts placeCoreAnswer's (#625).
  */
 export function placeAnswer({ response, rank, role, current, free }: Answering): Standing {
   if (response === 'absent') return 'ROSTER';
@@ -118,15 +118,17 @@ export function nextInLine<T extends QueueRow>(rows: T[], role: CompositionRole)
   return standbyLine(rows, role).find((r) => r.response === 'accept' && isRaider(r.rank) && r.inGuild && !r.movedOffAt) ?? null;
 }
 
-/** "Over by N" per role (SYNC-SPEC §3): slot rows above the role's slots, never below 0. Officers sort it out; nobody is moved off. */
+/**
+ * "Over by N" per role (SYNC-SPEC §3): taken (slot rows plus held core slots) above the role's
+ * number, never below 0. Officers sort it out; nobody is moved off.
+ */
 export function overBy(requirements: Composition, held: Composition, rows: { standing: Standing; response: RaidResponse | null; role: Role | null }[]): Composition {
-  const slots = slotsFor(requirements, held);
-  const out: Composition = { tank: 0, healer: 0, dps: 0 };
+  const out: Composition = { ...held };
   for (const row of rows) {
     const role = slotRole(row.role);
     if (role && holdsSlot(row)) out[role] += 1;
   }
-  for (const role of COMPOSITION_ROLES) out[role] = Math.max(0, out[role] - slots[role]);
+  for (const role of COMPOSITION_ROLES) out[role] = Math.max(0, out[role] - requirements[role]);
   return out;
 }
 

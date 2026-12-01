@@ -9,6 +9,7 @@ const h = vi.hoisted(() => {
     signup: { findUnique: vi.fn(), upsert: vi.fn(), findMany: vi.fn(async () => [{ ...row, response: 'ACCEPT' }]), update: vi.fn() },
     user: { findUniqueOrThrow: vi.fn(), update: vi.fn() },
     character: { findFirst: vi.fn() },
+    raidCore: { findMany: vi.fn(async () => []) },
   };
   return { saved, row, tx };
 });

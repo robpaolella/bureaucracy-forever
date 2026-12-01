@@ -8,6 +8,7 @@ import { blockedItemIds, lockReserveTier, winLimits } from '@/lib/loot-blocks';
 import { hrAwardsFor, signupAnswer } from '@/lib/loot-data';
 import { hrBlocked, REASONS, winLimitOf, type Refusal, type ReserveKind } from '@/lib/loot-rules';
 import { enqueue } from '@/lib/outbox';
+import { heldSlots, type CoreHold } from '@/lib/core-hold';
 import { characterBrought, MAIN_CHARACTER } from '@/lib/signup-character';
 import { goAheadWarning, placement, type Place } from '@/lib/signup-placement';
 import { characterToBring, countsForBars, raidClosed, REASONS as SIGNUP_REASONS, type Actor, type Outcome, type Standing } from '@/lib/signup-rules';
@@ -24,9 +25,6 @@ type SwitchInput = { raidId: string; userId: string; characterId: string; actor:
 export type NeedsConfirm = { ok: false; status: 409; reason: string; needsConfirm: true };
 export type RemovedReserve = { kind: ReserveKind; itemId: number; itemName: string; reason: string };
 type Tx = Prisma.TransactionClient;
-
-/** Held core slots count as none until core characters (#617). */
-const NO_HELD: Composition = { tank: 0, healer: 0, dps: 0 };
 
 /**
  * Slot changes for one raid happen one at a time (SYNC-SPEC §7: two Accepts for the last slot
@@ -59,6 +57,12 @@ const ownRow = async (tx: Tx, raidId: string, userId: string) => {
 };
 // One query at a time: a transaction's client runs them in turn.
 export const slotRows = async (tx: Tx, raidId: string) => (await tx.signup.findMany({ where: { raidId }, select: SLOT_ROW })).map(slotRow);
+/** The raid's core rows, each with its character's role now (SYNC-SPEC §7, Core characters). */
+export const coreHolds = async (tx: Tx, raidId: string): Promise<CoreHold[]> =>
+  (await tx.raidCore.findMany({ where: { raidId }, select: { userId: true, characterId: true, releasedAt: true, character: { select: { raidRole: true } } } }))
+    .map((c) => ({ userId: c.userId, characterId: c.characterId, releasedAt: c.releasedAt, role: c.character.raidRole.toLowerCase() as Role }));
+/** Slots held for core characters per role, leaving out `exceptUserId`'s own hold when placing their answer. */
+const heldFor = async (tx: Tx, raidId: string, rows: SlotRow[], exceptUserId?: string): Promise<Composition> => heldSlots(await coreHolds(tx, raidId), rows, exceptUserId);
 export const slotRaid = (tx: Tx, raidId: string): Promise<SlotRaid> =>
   tx.raid.findUniqueOrThrow({ where: { id: raidId }, select: { id: true, requirements: true, startsAt: true, status: true, cancelledAt: true, discordThreadId: true } });
 
@@ -70,10 +74,12 @@ export const slotRaid = (tx: Tx, raidId: string): Promise<SlotRaid> =>
 export async function fillSlots(tx: Tx, raid: SlotRaid, rows: SlotRow[], roles: (CompositionRole | null)[], now: Date): Promise<number> {
   if (raid.cancelledAt || raid.status === 'CANCELLED' || raid.status === 'DONE' || now.getTime() >= raid.startsAt.getTime()) return 0;
   const requirements = toComposition(raid.requirements);
+  // Moving rows in from stand-by changes no answer, so the held slots stay as they are.
+  const held = await heldFor(tx, raid.id, rows);
   let given = 0;
   for (const role of new Set(roles)) {
     if (!role) continue;
-    for (let next = nextInLine(rows, role); next && freeSlots(requirements, NO_HELD, rows)[role] > 0; next = nextInLine(rows, role)) {
+    for (let next = nextInLine(rows, role); next && freeSlots(requirements, held, rows)[role] > 0; next = nextInLine(rows, role)) {
       await tx.signup.update({ where: { id: next.id }, data: { standing: 'ROSTER' } });
       next.standing = 'ROSTER';
       await enqueue('raid.slot.given', { raidId: raid.id, discordId: next.discordId, characterName: next.characterName, role, byOfficer: false }, tx);
@@ -148,7 +154,8 @@ async function needsGoAhead(tx: Tx, raidId: string, before: SlotRow | null, resp
   if (!before || !holdsSlot(before) || !slotRole(before.role)) return null;
   const raid = await slotRaid(tx, raidId);
   const role = slotRole(character.role);
-  const free = role ? freeSlots(toComposition(raid.requirements), NO_HELD, (await slotRows(tx, raidId)).filter((r) => r.userId !== before.userId))[role] : 0;
+  const rows = await slotRows(tx, raidId);
+  const free = role ? freeSlots(toComposition(raid.requirements), await heldFor(tx, raidId, rows, before.userId), rows.filter((r) => r.userId !== before.userId))[role] : 0;
   const standing = placeAnswer({ response, rank: before.rank, role: character.role, current: before, free });
   const reason = goAheadWarning({ before, response, standing, character });
   return reason ? { ok: false, status: 409, reason, needsConfirm: true } : null;
@@ -166,7 +173,7 @@ async function placeSignup(tx: Tx, raidId: string, userId: string, before: SlotR
   const own = rows.find((r) => r.userId === userId);
   if (!own?.response) throw new Error('placeSignup needs an answered row');
   const role = slotRole(own.role);
-  const free = role ? freeSlots(toComposition(raid.requirements), NO_HELD, rows.filter((r) => r !== own))[role] : 0;
+  const free = role ? freeSlots(toComposition(raid.requirements), await heldFor(tx, raidId, rows, userId), rows.filter((r) => r !== own))[role] : 0;
   const standing = placeAnswer({ response: own.response, rank: own.rank, role: own.role, current: before, free });
   const queuedAt = nextQueuedAt(before, { response: own.response, role: own.role }, now);
   if (standing !== own.standing || queuedAt?.getTime() !== own.queuedAt?.getTime()) {
