@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { freeSlots, isRaider, nextInLine, nextQueuedAt, placeAnswer, slotsFor, standbyLine, type Answering, type QueueRow } from './signup-slots';
+import { freeSlots, isRaider, nextInLine, nextQueuedAt, overBy, placeAnswer, raisedRoles, slotsFor, standbyLine, type Answering, type QueueRow } from './signup-slots';
 
 const none = { tank: 0, healer: 0, dps: 0 };
 const answer = (over: Partial<Answering>): Answering => ({ response: 'accept', rank: 'RAIDER', role: 'tank', current: null, free: 1, ...over });
@@ -31,6 +31,23 @@ describe('slots', () => {
 
   it('reports a role over its number as no free slots', () => {
     expect(freeSlots({ tank: 1, healer: 0, dps: 0 }, none, [{ standing: 'ROSTER', response: 'accept', role: 'tank' }, { standing: 'ROSTER', response: 'accept', role: 'tank' }]).tank).toBe(0);
+  });
+
+  it('reports "over by N" from slot rows above the number, never below 0 and never counting stand-by', () => {
+    const over = overBy({ tank: 1, healer: 2, dps: 1 }, { tank: 0, healer: 0, dps: 1 }, [
+      { standing: 'ROSTER', response: 'accept', role: 'tank' },
+      { standing: 'ROSTER', response: 'tentative', role: 'tank' },
+      { standing: 'ROSTER', response: 'accept', role: 'healer' },
+      { standing: 'ROSTER', response: 'accept', role: 'melee' },
+      { standing: 'BENCH', response: 'accept', role: 'tank' },
+      { standing: 'ROSTER', response: 'accept', role: null },
+    ]);
+    expect(over).toEqual({ tank: 1, healer: 0, dps: 1 });
+  });
+
+  it('lists only the roles a new number raises', () => {
+    expect(raisedRoles({ tank: 2, healer: 4, dps: 10 }, { tank: 3, healer: 3, dps: 10 })).toEqual(['tank']);
+    expect(raisedRoles({ tank: 2, healer: 4, dps: 10 }, { tank: 1, healer: 4, dps: 9 })).toEqual([]);
   });
 });
 

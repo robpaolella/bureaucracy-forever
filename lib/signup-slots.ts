@@ -117,3 +117,20 @@ export function standbyLine<T extends QueueRow>(rows: T[], role: CompositionRole
 export function nextInLine<T extends QueueRow>(rows: T[], role: CompositionRole): T | null {
   return standbyLine(rows, role).find((r) => r.response === 'accept' && isRaider(r.rank) && r.inGuild && !r.movedOffAt) ?? null;
 }
+
+/** "Over by N" per role (SYNC-SPEC §3): slot rows above the role's slots, never below 0. Officers sort it out; nobody is moved off. */
+export function overBy(requirements: Composition, held: Composition, rows: { standing: Standing; response: RaidResponse | null; role: Role | null }[]): Composition {
+  const slots = slotsFor(requirements, held);
+  const out: Composition = { tank: 0, healer: 0, dps: 0 };
+  for (const row of rows) {
+    const role = slotRole(row.role);
+    if (role && holdsSlot(row)) out[role] += 1;
+  }
+  for (const role of COMPOSITION_ROLES) out[role] = Math.max(0, out[role] - slots[role]);
+  return out;
+}
+
+/** The roles whose number a raid edit raises; each runs a fill (SYNC-SPEC §7). Lowering moves nobody. */
+export function raisedRoles(before: Composition, after: Composition): CompositionRole[] {
+  return COMPOSITION_ROLES.filter((role) => after[role] > before[role]);
+}

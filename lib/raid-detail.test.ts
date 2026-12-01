@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { attendanceCandidates, groupByRole, signupsClosed, splitStanding, type DetailRow } from './raid-detail';
+import { attendanceCandidates, groupByRole, overByRole, signupsClosed, splitStanding, type DetailRow } from './raid-detail';
 
 const row = (over: Partial<DetailRow>): DetailRow => ({
   userId: over.name ?? 'u',
@@ -70,6 +70,13 @@ describe('splitStanding', () => {
     expect(split.absent.map((r) => r.name)).toEqual(['BenchAway']);
     const shown = [...groupByRole(split.roster).flatMap((g) => g.rows), ...split.standby, ...split.noResponse, ...split.absent];
     expect(shown.map((r) => r.name).sort()).toEqual(rows.map((r) => r.name).sort());
+  });
+});
+
+describe('overByRole', () => {
+  it('reports a lowered number as over by 1 without moving anyone', () => {
+    const rows = [row({ userId: 'a', role: 'tank', response: 'accept' }), row({ userId: 'b', role: 'tank', response: 'accept' }), row({ userId: 'c', role: 'tank', standing: 'BENCH', response: 'accept' })];
+    expect(overByRole({ tank: 1, healer: 0, dps: 0 }, rows)).toEqual({ tank: 1, healer: 0, dps: 0 });
   });
 });
 
