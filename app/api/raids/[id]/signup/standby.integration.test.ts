@@ -354,13 +354,15 @@ describe.skipIf(process.env.STANDBY_ANSWERS_INTEGRATION !== '1')('stand-by answe
       expect(await given()).toEqual([expect.objectContaining({ discordId: id(3), role: 'healer' })]);
     });
 
-    it("warns a Tentative holder's switch into a full role with the Tentative text, as the answer decides", async () => {
+    it("warns a Tentative holder's switch into a full role with the full-role text, the answer being unchanged", async () => {
       await seed(1, { characterId: 'c1', standing: 'ROSTER', response: 'TENTATIVE', queuedAt: at(100) });
       await fillTanks();
       const res = await webCharacter(1, { characterId: 'tank1' });
       expect(res.status).toBe(409);
-      expect(await res.json()).toEqual({ error: TENTATIVE, needsConfirm: true });
-      expect(await (await bot(BOT_CHARACTER, 1, { characterId: 'tank1' })).json()).toEqual({ reason: 'needs_confirm', error: TENTATIVE, needsConfirm: true });
+      expect(await res.json()).toEqual({ error: TANKS_FULL, needsConfirm: true });
+      expect(await (await bot(BOT_CHARACTER, 1, { characterId: 'tank1' })).json()).toEqual({ reason: 'needs_confirm', error: TANKS_FULL, needsConfirm: true });
+      // Re-answering Tentative with the same switch is the same change, so it gets the same text.
+      expect(await (await web(1, { response: 'tentative', characterId: 'tank1' })).json()).toEqual({ error: TANKS_FULL, needsConfirm: true });
       expect(await row(1)).toMatchObject({ standing: 'ROSTER', characterId: 'c1' });
     });
 
