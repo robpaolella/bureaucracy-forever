@@ -69,3 +69,11 @@ it('sends requirements and bars as exactly tank, healer and dps', async () => {
   expect(Object.keys(view!.bars).sort()).toEqual(['dps', 'healer', 'tank']);
   expect(Object.keys(view!.requirements).sort()).toEqual(['dps', 'healer', 'tank']);
 });
+
+it('counts stand-by as bench: Accept and Tentative bench rows only', async () => {
+  const row = (standing: string, response: string | null) => ({ standing, response, attended: null, character: main, user: { discordId: `${standing}-${response}`, characters: [main], reserves: [] } });
+  mocks.raid.mockResolvedValue({ ...raid(), signups: [row('ROSTER', 'ACCEPT'), row('BENCH', 'ACCEPT'), row('BENCH', 'TENTATIVE'), row('BENCH', null), row('BENCH', 'ABSENT'), row('ROSTER', null)] });
+  const view = await loadRaidView('raid', null);
+  expect(view?.counts).toMatchObject({ bench: 2, accepted: 1, tentative: 1 });
+  expect(view?.bars).toEqual({ tank: 1, healer: 0, dps: 0 });
+});
