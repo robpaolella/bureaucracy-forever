@@ -69,9 +69,9 @@ describe('go-ahead warnings', () => {
   it('warns a switch into a full role, naming the new character, the held role and the full one', () => {
     expect(goAheadWarning(change({ before: { standing: 'ROSTER', response: 'accept', role: 'tank' }, response: 'accept' })))
       .toBe("Healers are full. Bringing Paper Trail gives up your Tank slot, and you'll go on stand-by for Healers.");
-    // A Tentative holder's switch keeps the answer, so the full role is why the slot goes.
+    // The text follows the answer: a Tentative holder's switch into a full role gets the Tentative text.
     expect(goAheadWarning(change({ before: { standing: 'ROSTER', response: 'tentative', role: 'tank' }, response: 'tentative' })))
-      .toBe("Healers are full. Bringing Paper Trail gives up your Tank slot, and you'll go on stand-by for Healers.");
+      .toBe('Switching to Tentative gives up your Tank slot. It may go to someone on stand-by.');
   });
 
   it('says DPS for melee and ranged, singular and plural', () => {

@@ -354,6 +354,16 @@ describe.skipIf(process.env.STANDBY_ANSWERS_INTEGRATION !== '1')('stand-by answe
       expect(await given()).toEqual([expect.objectContaining({ discordId: id(3), role: 'healer' })]);
     });
 
+    it("warns a Tentative holder's switch into a full role with the Tentative text, as the answer decides", async () => {
+      await seed(1, { characterId: 'c1', standing: 'ROSTER', response: 'TENTATIVE', queuedAt: at(100) });
+      await fillTanks();
+      const res = await webCharacter(1, { characterId: 'tank1' });
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({ error: TENTATIVE, needsConfirm: true });
+      expect(await (await bot(BOT_CHARACTER, 1, { characterId: 'tank1' })).json()).toEqual({ reason: 'needs_confirm', error: TENTATIVE, needsConfirm: true });
+      expect(await row(1)).toMatchObject({ standing: 'ROSTER', characterId: 'c1' });
+    });
+
     it('needs none for an Accept, a switch into a free role, a withdrawal, /bench, an officer for someone, stand-by and no-character Declines', async () => {
       await seed(1, { characterId: 'c1', standing: 'ROSTER', response: 'TENTATIVE', queuedAt: at(100) });
       expect((await bot(BENCH, 1)).status).toBe(200);

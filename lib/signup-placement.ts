@@ -53,14 +53,15 @@ export type Change = {
 /**
  * The go-ahead warning (SYNC-SPEC §7, Go-ahead; texts §8), or null when the change keeps the slot
  * or there is none to give up. A slot with no character gives up nothing countable. The text
- * follows the answer: Decline, a change to Tentative, otherwise the switch into a full role.
+ * follows the answer (#633): Decline, Tentative (even for a switch into a full role), otherwise
+ * Accept's switch into a full role.
  */
 export function goAheadWarning({ before, response, standing, character }: Change): string | null {
   const held = holdsSlot(before) ? slotRole(before.role) : null;
   if (!held) return null;
   if (response === 'absent') return `Declining gives up your ${SLOT[held]} slot. It may go to someone on stand-by.`;
   if (standing === 'ROSTER') return null;
-  if (response === 'tentative' && before.response !== 'tentative') return `Switching to Tentative gives up your ${SLOT[held]} slot. It may go to someone on stand-by.`;
+  if (response === 'tentative') return `Switching to Tentative gives up your ${SLOT[held]} slot. It may go to someone on stand-by.`;
   const to = slotRole(character.role);
   if (!to) return null;
   return `${ROLES[to]} are full. Bringing ${character.name} gives up your ${SLOT[held]} slot, and you'll go on stand-by for ${ROLES[to]}.`;
