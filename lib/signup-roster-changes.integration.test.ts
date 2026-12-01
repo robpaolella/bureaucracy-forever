@@ -192,6 +192,16 @@ describe.skipIf(process.env.ROSTER_CHANGES_INTEGRATION !== '1')('slots after ros
       await deleted();
     });
 
+    it('leaves a sign-up with no character on stand-by when an officer deletes a lone main', async () => {
+      await seed(3, { standing: 'ROSTER', characterId: 'c3', queuedAt: at(80) });
+      await seed(4, { standing: 'BENCH', characterId: 'c4', queuedAt: at(70) });
+      asOfficer();
+      expect((await OFFICER_DELETE(json('DELETE'), { params: Promise.resolve({ characterId: 'c3' }) })).status).toBe(200);
+      expect(await row(3)).toMatchObject({ standing: 'BENCH', response: 'ACCEPT', characterId: null, queuedAt: at(0) });
+      expect(await row(4)).toMatchObject({ standing: 'ROSTER' });
+      expect(await given()).toEqual([{ raidId: 'raid', discordId: id(4), characterName: 'Sample Ne', role: 'tank', byOfficer: false }]);
+    });
+
     it('gives the member a free slot in the main\'s role when they are next in line', async () => {
       await seed(1, { standing: 'ROSTER', characterId: 'alt1', queuedAt: at(100) });
       asMember(1);
