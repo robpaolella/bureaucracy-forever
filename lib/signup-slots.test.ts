@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { freeSlots, isRaider, nextInLine, nextQueuedAt, overBy, placeAnswer, raisedRoles, slotsFor, standbyLine, type Answering, type QueueRow } from './signup-slots';
+import { freeSlots, isRaider, nextInLine, nextQueuedAt, overBy, placeAnswer, raisedRoles, settleRow, slotsFor, standbyLine, type Answering, type QueueRow } from './signup-slots';
 
 const none = { tank: 0, healer: 0, dps: 0 };
 const answer = (over: Partial<Answering>): Answering => ({ response: 'accept', rank: 'RAIDER', role: 'tank', current: null, free: 1, ...over });
@@ -175,5 +175,26 @@ describe('nextInLine', () => {
   it('picks nobody when nobody qualifies', () => {
     expect(nextInLine([q('tentative', { response: 'tentative' }), q('social', { rank: 'SOCIAL' }), q('moved-off', { movedOffAt: t(0) })], 'tank')).toBeNull();
     expect(nextInLine([], 'dps')).toBeNull();
+  });
+});
+
+describe('settleRow', () => {
+  const after = (over: Partial<Parameters<typeof settleRow>[1]> = {}) => ({ standing: 'ROSTER' as const, response: 'accept' as const, characterId: 'c1', inGuild: true, queuedAt: t(0), ...over });
+  it('moves nobody when the character stays, whatever its role now', () => {
+    expect(settleRow({ characterId: 'c1' }, after(), t(30))).toBeNull();
+    expect(settleRow({ characterId: 'c1' }, after({ standing: 'BENCH' }), t(30))).toBeNull();
+  });
+  it('puts a row whose character is gone on stand-by with the one it brings now, its place set then', () => {
+    expect(settleRow({ characterId: 'c1' }, after({ characterId: 'main' }), t(30))).toEqual({ standing: 'BENCH', queuedAt: t(30) });
+    expect(settleRow({ characterId: 'c1' }, after({ characterId: null, response: 'tentative', standing: 'BENCH' }), t(30))).toEqual({ standing: 'BENCH', queuedAt: t(30) });
+  });
+  it('frees a leaver\'s slot, keeping the answer and place, and leaves a leaver on stand-by alone', () => {
+    expect(settleRow({ characterId: 'c1' }, after({ inGuild: false }), t(30))).toEqual({ standing: 'BENCH', queuedAt: t(0) });
+    expect(settleRow({ characterId: 'c1' }, after({ inGuild: false, response: 'tentative' }), t(30))).toEqual({ standing: 'BENCH', queuedAt: t(0) });
+    expect(settleRow({ characterId: 'c1' }, after({ inGuild: false, standing: 'BENCH' }), t(30))).toBeNull();
+  });
+  it('leaves Declines and unanswered rows as they are', () => {
+    expect(settleRow({ characterId: 'c1' }, after({ response: 'absent', characterId: 'main', inGuild: false }), t(30))).toBeNull();
+    expect(settleRow({ characterId: 'c1' }, after({ response: null, characterId: null, inGuild: false }), t(30))).toBeNull();
   });
 });

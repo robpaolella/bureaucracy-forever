@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
+import type { Prisma } from '@/lib/generated/prisma/client';
+import { settleSignups } from '@/lib/signup-fill';
 import { memberState, memberUpdate, parseSnapshotMember, rankRoleIdsFromEnv, sweepAllowed, type SnapshotMember } from '@/lib/rank-rules';
 import { authorizeBot, NO_STORE } from '../../_lib';
 
@@ -59,7 +61,10 @@ export async function POST(request: Request) {
     if (!sweepAllowed(inGuildNow, wouldLeave)) {
       return NextResponse.json({ error: `Refused: this snapshot would drop ${wouldLeave} of ${inGuildNow} members. Is the member cache complete?` }, { status: 409, headers: NO_STORE });
     }
-    left = (await db.user.updateMany({ where: { inGuild: true, discordId: { notIn: members.map((m) => m.discordId) } }, data: { inGuild: false, discordSyncedAt: now } })).count;
+    const gone = { inGuild: true, discordId: { notIn: members.map((m) => m.discordId) } };
+    const leaving = (await db.user.findMany({ where: gone, select: { id: true } })).map((u) => u.id);
+    // Their slots in future raids go to stand-by and fill, with the change (SYNC-SPEC §7). Anyone missed here, tick sweeps.
+    left = await db.$transaction(async (tx) => settleSignups(tx, leaving, async () => (await tx.user.updateMany({ where: gone, data: { inGuild: false, discordSyncedAt: now } })).count));
   }
 
   const fresh = members.filter((m) => !byDiscordId.has(m.discordId));
@@ -87,13 +92,17 @@ export async function POST(request: Request) {
     if (!change) continue;
     // The rank only moves if it still reads as it did a moment ago: a web write since then wins.
     const where = change.rank !== undefined ? { id: user.id, rank: user.rank } : { id: user.id };
-    const done = await db.user.updateMany({ where, data: { ...change, discordSyncedAt: now } });
-    if (done.count === 0) continue;
+    const write = async (tx: Prisma.TransactionClient) => {
+      const done = await tx.user.updateMany({ where, data: { ...change, discordSyncedAt: now } });
+      if (done.count > 0 && change.rank !== undefined) await tx.character.updateMany({ where: { userId: user.id, isMain: true }, data: { rank: change.rank } });
+      return done.count;
+    };
+    // Leaving the guild or a rank change moves or frees slots, filled with the change (SYNC-SPEC §7).
+    const count = change.rank === undefined && change.inGuild === undefined
+      ? await write(db) : await db.$transaction((tx) => settleSignups(tx, [user.id], () => write(tx)));
+    if (count === 0) continue;
     updated += 1;
-    if (change.rank !== undefined) {
-      await db.character.updateMany({ where: { userId: user.id, isMain: true }, data: { rank: change.rank } });
-      rankChanged += 1;
-    }
+    if (change.rank !== undefined) rankChanged += 1;
   }
   return NextResponse.json({ created, updated, rankChanged, left, rejected }, { headers: NO_STORE });
 }

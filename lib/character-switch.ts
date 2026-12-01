@@ -39,17 +39,18 @@ export async function lockRaidSlots(tx: Tx, raidId: string) {
 
 const SLOT_ROW = {
   id: true, userId: true, standing: true, response: true, queuedAt: true, movedOffAt: true,
-  character: { select: { name: true, raidRole: true } },
-  user: { select: { discordId: true, rank: true, inGuild: true, characters: { where: { isMain: true }, take: 1, select: { name: true, raidRole: true } } } },
+  character: { select: { id: true, name: true, raidRole: true } },
+  user: { select: { discordId: true, rank: true, inGuild: true, characters: { where: { isMain: true }, take: 1, select: { id: true, name: true, raidRole: true } } } },
 } as const;
-type SlotRow = QueueRow & { userId: string; discordId: string; characterName: string | null };
-type SlotRaid = { id: string; requirements: Prisma.JsonValue; startsAt: Date; status: string; cancelledAt: Date | null };
+/** A sign-up as the slot rules see it; `characterId` is the brought character's (the main by fallback). */
+export type SlotRow = QueueRow & { userId: string; discordId: string; characterId: string | null; characterName: string | null };
+export type SlotRaid = { id: string; requirements: Prisma.JsonValue; startsAt: Date; status: string; cancelledAt: Date | null; discordThreadId: string | null };
 
 function slotRow(s: Prisma.SignupGetPayload<{ select: typeof SLOT_ROW }>): SlotRow {
   const c = characterBrought(s);
   return {
     id: s.id, userId: s.userId, standing: s.standing, response: signupAnswer(s.response).response, role: c ? (c.raidRole.toLowerCase() as Role) : null,
-    rank: s.user.rank, queuedAt: s.queuedAt, movedOffAt: s.movedOffAt, inGuild: s.user.inGuild, discordId: s.user.discordId, characterName: c?.name ?? null,
+    rank: s.user.rank, queuedAt: s.queuedAt, movedOffAt: s.movedOffAt, inGuild: s.user.inGuild, discordId: s.user.discordId, characterId: c?.id ?? null, characterName: c?.name ?? null,
   };
 }
 const ownRow = async (tx: Tx, raidId: string, userId: string) => {
@@ -57,16 +58,16 @@ const ownRow = async (tx: Tx, raidId: string, userId: string) => {
   return s ? slotRow(s) : null;
 };
 // One query at a time: a transaction's client runs them in turn.
-const slotRows = async (tx: Tx, raidId: string) => (await tx.signup.findMany({ where: { raidId }, select: SLOT_ROW })).map(slotRow);
-const slotRaid = (tx: Tx, raidId: string): Promise<SlotRaid> =>
-  tx.raid.findUniqueOrThrow({ where: { id: raidId }, select: { id: true, requirements: true, startsAt: true, status: true, cancelledAt: true } });
+export const slotRows = async (tx: Tx, raidId: string) => (await tx.signup.findMany({ where: { raidId }, select: SLOT_ROW })).map(slotRow);
+export const slotRaid = (tx: Tx, raidId: string): Promise<SlotRaid> =>
+  tx.raid.findUniqueOrThrow({ where: { id: raidId }, select: { id: true, requirements: true, startsAt: true, status: true, cancelledAt: true, discordThreadId: true } });
 
 /**
  * A fill (SYNC-SPEC §7, When a slot opens): each free slot in `roles` goes to the next in line,
  * who moves to the roster with a "You're in" job. From the raid's creation until its start,
  * never for a cancelled or finished one. Updates `rows` as it goes.
  */
-async function fillSlots(tx: Tx, raid: SlotRaid, rows: SlotRow[], roles: (CompositionRole | null)[], now: Date): Promise<number> {
+export async function fillSlots(tx: Tx, raid: SlotRaid, rows: SlotRow[], roles: (CompositionRole | null)[], now: Date): Promise<number> {
   if (raid.cancelledAt || raid.status === 'CANCELLED' || raid.status === 'DONE' || now.getTime() >= raid.startsAt.getTime()) return 0;
   const requirements = toComposition(raid.requirements);
   let given = 0;

@@ -5,12 +5,13 @@ const mocks = vi.hoisted(() => ({
   signup: { findMany: vi.fn() }, reserve: { findMany: vi.fn() },
   user: { findMany: vi.fn() }, raidSeries: { findMany: vi.fn() },
   application: { findMany: vi.fn(), updateMany: vi.fn() }, interview: { findMany: vi.fn(), updateMany: vi.fn() }, botRequest: { findUnique: vi.fn(), create: vi.fn() },
-  enqueue: vi.fn(), enabled: vi.fn(), refresh: vi.fn(),
+  enqueue: vi.fn(), enabled: vi.fn(), refresh: vi.fn(), settle: vi.fn(),
 }));
 vi.mock('server-only', () => ({}));
 vi.mock('@/lib/db', () => ({ db: { ...mocks, $transaction: async (fn: (tx: typeof mocks) => unknown) => fn(mocks) } }));
 vi.mock('@/lib/character-level-refresh', () => ({ refreshCharacterLevels: mocks.refresh }));
 vi.mock('@/lib/outbox', () => ({ enqueue: mocks.enqueue }));
+vi.mock('@/lib/signup-fill', () => ({ settleSignups: mocks.settle }));
 vi.mock('@/lib/flags', async () => ({ ...(await vi.importActual<typeof import('@/lib/flags')>('@/lib/flags')), lootEnabled: mocks.enabled }));
 import { runTick } from './tick';
 
@@ -24,6 +25,7 @@ beforeEach(() => {
   marked = false;
   mocks.enabled.mockReturnValue(true);
   mocks.refresh.mockResolvedValue(0);
+  mocks.settle.mockImplementation((_tx, _ids, change) => change());
   mocks.user.findMany.mockResolvedValue([]);
   mocks.raidSeries.findMany.mockResolvedValue([]);
   mocks.application.findMany.mockResolvedValue([]);
@@ -64,7 +66,7 @@ describe('tick reserve reminders', () => {
     await runTick(now);
     expect(marked).toBe(true);
     expect(mocks.enqueue).not.toHaveBeenCalled();
-    expect(mocks.signup.findMany).toHaveBeenCalledTimes(1);
+    expect(mocks.signup.findMany.mock.calls.filter(([args]) => args.where.raidId)).toHaveLength(1);
   });
   it('does not query reminder candidates when loot is disabled', async () => {
     mocks.enabled.mockReturnValue(false);
@@ -349,5 +351,18 @@ describe('tick lock step', () => {
     mocks.raid.updateMany.mockResolvedValue({ count: 0 });
     expect((await runTick(now)).locked).toBe(0);
     expect(mocks.enqueue).not.toHaveBeenCalled();
+  });
+});
+
+describe('tick step 1b, members who left the guild', () => {
+  it('settles each member still holding a slot in a raid not yet started, changing nothing else', async () => {
+    mocks.signup.findMany.mockImplementation(async (args) => args.where.user?.inGuild === false ? [{ userId: 'gone' }] : []);
+    await runTick(now);
+    expect(mocks.signup.findMany).toHaveBeenCalledWith({
+      where: { standing: 'ROSTER', response: { in: ['ACCEPT', 'TENTATIVE'] }, user: { inGuild: false }, raid: { startsAt: { gt: now }, cancelledAt: null, status: { in: ['SCHEDULED', 'LOCKED'] } } },
+      select: { userId: true }, distinct: ['userId'],
+    });
+    expect(mocks.settle).toHaveBeenCalledExactlyOnceWith(mocks, ['gone'], expect.any(Function), { now });
+    expect(await mocks.settle.mock.calls[0][2]()).toBeUndefined();
   });
 });

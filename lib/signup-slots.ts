@@ -134,3 +134,22 @@ export function overBy(requirements: Composition, held: Composition, rows: { sta
 export function raisedRoles(before: Composition, after: Composition): CompositionRole[] {
   return COMPOSITION_ROLES.filter((role) => after[role] > before[role]);
 }
+
+/**
+ * Where a sign-up stands after a change outside the raid page (SYNC-SPEC §7, When a slot opens):
+ * a character's role changing, a character deleted, a member leaving the guild or changing rank.
+ * A row now bringing another character (its own was deleted) loses its slot and goes on
+ * stand-by with its place set now; a slot holder who left the guild goes on stand-by keeping
+ * its place. A role change alone moves nobody: the slot follows the character. Answers are kept.
+ * Null when the row stays as it is.
+ */
+export function settleRow(
+  before: { characterId: string | null },
+  after: { standing: Standing; response: RaidResponse | null; characterId: string | null; inGuild: boolean; queuedAt: Date | null },
+  now: Date,
+): { standing: Standing; queuedAt: Date | null } | null {
+  if (after.response !== 'accept' && after.response !== 'tentative') return null;
+  if (before.characterId !== after.characterId) return { standing: 'BENCH', queuedAt: now };
+  if (!after.inGuild && holdsSlot(after)) return { standing: 'BENCH', queuedAt: after.queuedAt };
+  return null;
+}
