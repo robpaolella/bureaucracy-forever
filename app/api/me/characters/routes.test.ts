@@ -10,6 +10,7 @@ vi.mock('@/lib/db', () => ({ db: {
   user: { findUnique: m.user, update: m.setUser, updateMany: m.setUserIfOwned }, character: { findUnique: m.existing, findMany: m.list }, $transaction: m.transaction,
 } }));
 vi.mock('@/lib/roles-sync', () => ({ refreshPostedRaidsForCharacter: m.refresh }));
+vi.mock('@/lib/signup-fill', () => ({ settleSignups: (_tx: unknown, _userIds: string[], change: () => unknown) => change() }));
 import { GET, POST } from './route';
 import { PATCH, DELETE } from './[characterId]/route';
 import { POST as MAKE_MAIN } from './[characterId]/main/route';

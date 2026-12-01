@@ -3,6 +3,7 @@ import 'server-only';
 import { db } from '@/lib/db';
 import type { Prisma } from '@/lib/generated/prisma/client';
 import { enqueue } from '@/lib/outbox';
+import { settleSignups } from '@/lib/signup-fill';
 import { locksAtFor, parseRequirements } from '@/lib/raids';
 import { fitTitleAddition, instanceName, isRosterRank, missingOccurrences, occurrences } from '@/lib/series';
 import { trialCheckInDue } from '@/lib/rank-rules';
@@ -120,6 +121,13 @@ export async function runTick(now = new Date()): Promise<TickCounts> {
       counts.rosterRemoved += removed.count;
     }
   }
+  // Members who left the guild still holding a slot in a raid not yet started (a missed sync):
+  // the slot goes to stand-by with the answer kept, and fills (SYNC-SPEC §7).
+  const leftHolding = await db.signup.findMany({
+    where: { standing: 'ROSTER', response: { in: ['ACCEPT', 'TENTATIVE'] }, user: { inGuild: false }, raid: { startsAt: { gt: now }, cancelledAt: null, status: { in: ['SCHEDULED', 'LOCKED'] } } },
+    select: { userId: true }, distinct: ['userId'],
+  });
+  for (const { userId } of leftHolding) await db.$transaction((tx) => settleSignups(tx, [userId], async () => {}, { now }));
 
   // 2–5. Post, remind, lock, close. One pass over the raids that are not finished.
   const live = await db.raid.findMany({

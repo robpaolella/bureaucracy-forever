@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const calls = vi.hoisted(() => ({ userUpdate: vi.fn(), rank: 'TRIAL' }));
+const calls = vi.hoisted(() => ({ userUpdate: vi.fn(), settled: vi.fn(), rank: 'TRIAL' }));
 
 vi.mock('@/lib/db', () => {
   const tx = { user: { update: calls.userUpdate }, character: { updateMany: vi.fn() }, outboxJob: { create: vi.fn(async () => ({ id: 'j' })) } };
@@ -11,12 +11,22 @@ vi.mock('@/lib/db', () => {
     },
   };
 });
+// Records the settle around the rank write; the slot rules are tested on PostgreSQL (#624).
+vi.mock('@/lib/signup-fill', () => ({ settleSignups: (_tx: unknown, userIds: string[], change: () => unknown) => { calls.settled(userIds, calls.userUpdate.mock.calls.length); return change(); } }));
 
 import { setRankFromWeb } from './roles-sync';
 
 describe('setRankFromWeb', () => {
   beforeEach(() => {
     calls.userUpdate.mockReset();
+    calls.settled.mockReset();
+  });
+
+  it('writes the rank inside a settle of the member\'s sign-ups, so a social turned raider can take a free slot (#624)', async () => {
+    calls.rank = 'SOCIAL';
+    expect(await setRankFromWeb('u', 'RAIDER')).toBe('changed');
+    expect(calls.settled).toHaveBeenCalledExactlyOnceWith(['u'], 0);
+    expect(calls.userUpdate).toHaveBeenCalledTimes(1);
   });
 
   it('clears the trial clock, the nudge and any extension on leaving Trial', async () => {
