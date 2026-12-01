@@ -68,7 +68,9 @@ describe.skipIf(process.env.BOT_CHARACTER_INTEGRATION !== '1')('bot character sw
     const res = await request();
     expect(res.status).toBe(200);
     expect(res.headers.get('cache-control')).toBe('private, no-store');
-    expect(await res.json()).toEqual({ character: { id: 'alt', name: 'alt', wowClass: 'warrior', spec: 'Sample', raidRole: 'healer', level: null, underRaidLevel: false }, removedReserves: [] });
+    expect(await res.json()).toEqual({ character: { id: 'alt', name: 'alt', wowClass: 'warrior', spec: 'Sample', raidRole: 'healer', level: null, underRaidLevel: false }, removedReserves: [],
+      // A social with no Healer slots: stand-by until an officer moves them in (SYNC-SPEC §8).
+      place: 'standby', placement: "You're on stand-by; we'll message you if an officer gives you a slot." });
     expect(await db.signup.findUnique({ where: { id: 'signup' } })).toMatchObject({ characterId: 'alt', response });
     expect((await db.reserve.findMany()).map((r) => r.characterId)).toEqual(['alt', 'alt']);
   });
