@@ -121,7 +121,8 @@ export function ReserveWindow({ open, onClose, raid, data, targetId, confirm, no
         picksCleared = true;
         const switched = await fetch(`/api/raids/${raid.id}/signup/character`, {
           method: 'PUT', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
-          body: JSON.stringify({ characterId: draft.characterId, forUserId: target.self ? undefined : target.userId }),
+          // Goes ahead even when it gives up the slot, until the go-ahead warning is drawn (#620).
+          body: JSON.stringify({ characterId: draft.characterId, forUserId: target.self ? undefined : target.userId, confirm: true }),
         });
         const answer = (await switched.json().catch(() => null)) as { error?: string; removed?: RemovedReserve[] } | null;
         if (!switched.ok) {

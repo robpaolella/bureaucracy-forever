@@ -70,13 +70,28 @@ describe.skipIf(process.env.STANDBY_ANSWERS_INTEGRATION !== '1')('stand-by answe
     state.session = { discordId: id(as), role: as === 9 ? 'officer' : 'member' };
     return WEB(new Request('http://localhost', { method: 'PUT', body: JSON.stringify(body) }), { params: Promise.resolve({ id: 'raid' }) });
   };
-  const bot = (route: typeof RESPOND, n: number, body: Record<string, unknown> = {}) => route(new Request('http://localhost', {
-    method: route === BOT_CHARACTER ? 'PUT' : 'POST', headers: { authorization: `Bearer ${SECRET}` }, body: JSON.stringify({ discordId: id(n), ...body }),
+  const bot = (route: typeof RESPOND, n: number, body: Record<string, unknown> = {}, key?: string) => route(new Request('http://localhost', {
+    method: route === BOT_CHARACTER ? 'PUT' : 'POST', headers: { authorization: `Bearer ${SECRET}`, ...(key ? { 'Idempotency-Key': key } : {}) }, body: JSON.stringify({ discordId: id(n), ...body }),
   }), { params: Promise.resolve({ id: 'raid' }) });
+  const webCharacter = async (n: number, body: Record<string, unknown>, as = n) => {
+    state.session = { discordId: id(as), role: as === 9 ? 'officer' : 'member' };
+    return WEB_CHARACTER(new Request('http://localhost', { method: 'PUT', body: JSON.stringify(body) }), { params: Promise.resolve({ id: 'raid' }) });
+  };
   const row = (n: number) => db.signup.findUnique({ where: { raidId_userId: { raidId: 'raid', userId: `u${n}` } } });
   const seed = (n: number, data: Partial<Prisma.SignupUncheckedCreateInput>) => db.signup.create({ data: { raidId: 'raid', userId: `u${n}`, source: 'WEB', ...data } });
   const given = () => db.outboxJob.findMany({ where: { type: 'raid.slot.given' }, orderBy: { createdAt: 'asc' } }).then((jobs) => jobs.map((j) => j.payload));
   const at = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000);
+  // Everything a refused change must leave alone (SYNC-SPEC §7, Go-ahead).
+  const snapshot = async () => ({
+    signups: await db.signup.findMany({ orderBy: { id: 'asc' } }),
+    defaults: await db.user.findMany({ select: { id: true, defaultCharacterId: true }, orderBy: { id: 'asc' } }),
+    jobs: await db.outboxJob.findMany({ orderBy: { id: 'asc' } }),
+  });
+  /** Raider 4 brings a Tank, filling the one Tank slot. */
+  const fillTanks = async () => {
+    await db.character.update({ where: { id: 'c4' }, data: { raidRole: 'TANK' } });
+    await seed(4, { characterId: 'c4', standing: 'ROSTER', response: 'ACCEPT', queuedAt: at(95) });
+  };
 
   it("a raider's Accept takes a free slot with no message, then the next waits with the sentence", async () => {
     const first = await web(1, { response: 'accept' });
@@ -95,7 +110,7 @@ describe.skipIf(process.env.STANDBY_ANSWERS_INTEGRATION !== '1')('stand-by answe
     expect(await (await web(6, { response: 'accept' })).json()).toMatchObject({ place: 'standby', placement: "You're on stand-by; we'll message you if an officer gives you a slot." });
     expect((await (await bot(RESPOND, 7, { response: 'ACCEPT' })).json()).viewer).toMatchObject({ place: 'standby', placement: "You're on stand-by until you add a character on the site." });
     await seed(1, { characterId: 'c1', standing: 'ROSTER', response: 'ACCEPT', queuedAt: at(90) });
-    expect((await web(1, { response: 'absent' })).status).toBe(200);
+    expect((await web(1, { response: 'absent', confirm: true })).status).toBe(200);
     expect(await row(6)).toMatchObject({ standing: 'BENCH' });
     expect(await row(7)).toMatchObject({ standing: 'BENCH' });
     expect(await given()).toEqual([]);
@@ -117,7 +132,7 @@ describe.skipIf(process.env.STANDBY_ANSWERS_INTEGRATION !== '1')('stand-by answe
     await seed(2, { standing: 'BENCH', response: 'TENTATIVE', queuedAt: at(90) });
     await seed(3, { standing: 'BENCH', response: 'ACCEPT', queuedAt: at(50) });
     await seed(4, { standing: 'BENCH', response: 'ACCEPT', queuedAt: at(80) });
-    expect((await bot(RESPOND, 1, { response: 'ABSENT' })).status).toBe(200);
+    expect((await bot(RESPOND, 1, { response: 'ABSENT', confirm: true })).status).toBe(200);
     expect(await row(1)).toMatchObject({ standing: 'ROSTER', response: 'ABSENT' });
     expect(await row(4)).toMatchObject({ standing: 'ROSTER', response: 'ACCEPT' });
     expect(await row(3)).toMatchObject({ standing: 'BENCH' });
@@ -131,7 +146,7 @@ describe.skipIf(process.env.STANDBY_ANSWERS_INTEGRATION !== '1')('stand-by answe
     await seed(6, { standing: 'BENCH', response: 'ACCEPT', queuedAt: at(80) });
     await seed(7, { standing: 'BENCH', response: 'ACCEPT', queuedAt: at(70) });
     await seed(3, { standing: 'BENCH', response: 'ACCEPT', queuedAt: at(60), movedOffAt: at(60) });
-    expect((await web(1, { response: 'absent' })).status).toBe(200);
+    expect((await web(1, { response: 'absent', confirm: true })).status).toBe(200);
     for (const n of [2, 6, 7, 3]) expect(await row(n)).toMatchObject({ standing: 'BENCH' });
     expect(await given()).toEqual([]);
   });
@@ -145,7 +160,7 @@ describe.skipIf(process.env.STANDBY_ANSWERS_INTEGRATION !== '1')('stand-by answe
     expect((await bot(RESPOND, 2, { response: 'ACCEPT' })).status).toBe(200);
     expect(await row(2)).toMatchObject({ standing: 'ROSTER', response: 'ACCEPT' });
     expect(await row(3)).toMatchObject({ standing: 'BENCH' });
-    const tentative = await web(2, { response: 'tentative' });
+    const tentative = await web(2, { response: 'tentative', confirm: true });
     expect(await tentative.json()).toMatchObject({ place: 'standby', placement: "You're Tentative, so you're on stand-by. Switch to Accept when you can make the whole raid." });
     expect(await row(3)).toMatchObject({ standing: 'ROSTER' });
     expect(await given()).toEqual([expect.objectContaining({ discordId: id(3) })]);
@@ -177,7 +192,7 @@ describe.skipIf(process.env.STANDBY_ANSWERS_INTEGRATION !== '1')('stand-by answe
     await db.character.update({ where: { id: 'c3' }, data: { raidRole: 'MELEE' } }); // DPS is now full
     await seed(4, { characterId: 'c4', standing: 'BENCH', response: 'ACCEPT', queuedAt: at(80) });
     await db.character.update({ where: { id: 'c4' }, data: { raidRole: 'TANK' } });
-    const toDps = await bot(BOT_CHARACTER, 1, { characterId: 'dps1' });
+    const toDps = await bot(BOT_CHARACTER, 1, { characterId: 'dps1', confirm: true });
     expect(toDps.status).toBe(200);
     expect(await toDps.json()).toMatchObject({ place: 'standby', placement: "DPS are full. You're on stand-by; we'll message you if a slot opens." });
     expect(await row(1)).toMatchObject({ standing: 'BENCH', characterId: 'dps1' });
@@ -240,7 +255,7 @@ describe.skipIf(process.env.STANDBY_ANSWERS_INTEGRATION !== '1')('stand-by answe
       await db.outboxJob.deleteMany();
       await seed(1, { characterId: 'c1', standing: 'ROSTER', response: 'ACCEPT', queuedAt: at(100) });
       await seed(2, { standing: 'BENCH', response: 'ACCEPT', queuedAt: at(90) });
-      await Promise.all([bot(RESPOND, 1, { response: 'ABSENT' }), bot(RESPOND, 3, { response: 'ACCEPT' }), bot(RESPOND, 2, { response: 'ACCEPT' })]);
+      await Promise.all([bot(RESPOND, 1, { response: 'ABSENT', confirm: true }), bot(RESPOND, 3, { response: 'ACCEPT' }), bot(RESPOND, 2, { response: 'ACCEPT' })]);
       expect(await db.signup.count({ where: { standing: 'ROSTER', response: 'ACCEPT' } })).toBe(1);
       expect((await given()).length).toBeLessThanOrEqual(1);
     }
@@ -263,5 +278,193 @@ describe.skipIf(process.env.STANDBY_ANSWERS_INTEGRATION !== '1')('stand-by answe
       { discordId: id(2), response: 'ACCEPT', standing: 'BENCH' },
       { discordId: id(6), response: 'TENTATIVE', standing: 'BENCH' },
     ]));
+  });
+
+  describe('the go-ahead (#633)', () => {
+    const TENTATIVE = 'Switching to Tentative gives up your Healer slot. It may go to someone on stand-by.';
+    const DECLINE = 'Declining gives up your Healer slot. It may go to someone on stand-by.';
+    const TANKS_FULL = "Tanks are full. Bringing Tankone gives up your Healer slot, and you'll go on stand-by for Tanks.";
+
+    it("refuses a slot holder's Tentative or Decline without it, on the web and in Discord, and changes nothing", async () => {
+      await seed(1, { characterId: 'c1', standing: 'ROSTER', response: 'ACCEPT', queuedAt: at(100) });
+      await seed(3, { characterId: 'c3', standing: 'BENCH', response: 'ACCEPT', queuedAt: at(80) });
+      const before = await snapshot();
+      const refusals: [Response, Record<string, unknown>][] = [
+        [await web(1, { response: 'tentative' }), { error: TENTATIVE, needsConfirm: true }],
+        [await web(1, { response: 'tentative', confirm: false }), { error: TENTATIVE, needsConfirm: true }],
+        [await web(1, { response: 'absent', reason: 'Away' }), { error: DECLINE, needsConfirm: true }],
+        [await bot(RESPOND, 1, { response: 'TENTATIVE' }), { reason: TENTATIVE, needsConfirm: true }],
+        [await bot(RESPOND, 1, { response: 'DECLINE' }), { reason: DECLINE, needsConfirm: true }],
+      ];
+      for (const [res, body] of refusals) {
+        expect(res.status).toBe(409);
+        expect(await res.json()).toEqual(body);
+      }
+      expect(await snapshot()).toEqual(before);
+    });
+
+    it('goes through with confirm: true, and the freed slot fills as before', async () => {
+      await seed(1, { characterId: 'c1', standing: 'ROSTER', response: 'ACCEPT', queuedAt: at(100) });
+      await seed(2, { characterId: 'c2', standing: 'ROSTER', response: 'TENTATIVE', queuedAt: at(100) });
+      await db.raid.update({ where: { id: 'raid' }, data: { requirements: { tank: 1, healer: 2, dps: 1 } } });
+      await seed(3, { characterId: 'c3', standing: 'BENCH', response: 'ACCEPT', queuedAt: at(80) });
+      await seed(4, { characterId: 'c4', standing: 'BENCH', response: 'ACCEPT', queuedAt: at(70) });
+      expect((await web(1, { response: 'tentative', confirm: true })).status).toBe(200);
+      expect(await row(1)).toMatchObject({ standing: 'BENCH', response: 'TENTATIVE' });
+      expect(await row(3)).toMatchObject({ standing: 'ROSTER' });
+      const decline = await bot(RESPOND, 2, { response: 'ABSENT', confirm: true });
+      expect(decline.status).toBe(200);
+      expect(await row(2)).toMatchObject({ response: 'ABSENT' });
+      expect(await row(4)).toMatchObject({ standing: 'ROSTER' });
+      expect(await given()).toEqual([expect.objectContaining({ discordId: id(3), role: 'healer' }), expect.objectContaining({ discordId: id(4), role: 'healer' })]);
+    });
+
+    it('warns an answer that brings a character into a full role by its answer: Tentative, or the full role for an Accept', async () => {
+      await seed(1, { characterId: 'c1', standing: 'ROSTER', response: 'ACCEPT', queuedAt: at(100) });
+      await fillTanks();
+      const before = await snapshot();
+      const accept = await web(1, { response: 'accept', characterId: 'tank1', makeDefault: true });
+      expect(accept.status).toBe(409);
+      expect(await accept.json()).toEqual({ error: TANKS_FULL, needsConfirm: true });
+      const tentative = await bot(RESPOND, 1, { response: 'TENTATIVE', characterId: 'tank1' });
+      expect(await tentative.json()).toEqual({ reason: TENTATIVE, needsConfirm: true });
+      expect(await snapshot()).toEqual(before);
+      expect((await web(1, { response: 'accept', characterId: 'tank1', makeDefault: true, confirm: true })).status).toBe(200);
+      expect(await row(1)).toMatchObject({ standing: 'BENCH', characterId: 'tank1' });
+      expect(await db.user.findUnique({ where: { id: 'u1' } })).toMatchObject({ defaultCharacterId: 'tank1' });
+    });
+
+    it('refuses a switch into a full role on both character routes, then switches with confirm: true and fills the old slot', async () => {
+      await seed(1, { characterId: 'c1', standing: 'ROSTER', response: 'ACCEPT', queuedAt: at(100) });
+      await seed(3, { characterId: 'c3', standing: 'BENCH', response: 'ACCEPT', queuedAt: at(80) });
+      await fillTanks();
+      const before = await snapshot();
+      const webRes = await webCharacter(1, { characterId: 'tank1' });
+      expect(webRes.status).toBe(409);
+      expect(await webRes.json()).toEqual({ error: TANKS_FULL, needsConfirm: true });
+      const botRes = await bot(BOT_CHARACTER, 1, { characterId: 'tank1' });
+      expect(botRes.status).toBe(409);
+      expect(await botRes.json()).toEqual({ reason: 'needs_confirm', error: TANKS_FULL, needsConfirm: true });
+      expect(await snapshot()).toEqual(before);
+      const confirmed = await bot(BOT_CHARACTER, 1, { characterId: 'tank1', confirm: true });
+      expect(confirmed.status).toBe(200);
+      expect(await confirmed.json()).toMatchObject({ place: 'standby', placement: "Tanks are full. You're on stand-by; we'll message you if a slot opens." });
+      expect(await row(1)).toMatchObject({ standing: 'BENCH', characterId: 'tank1' });
+      expect(await row(3)).toMatchObject({ standing: 'ROSTER' });
+      expect(await given()).toEqual([expect.objectContaining({ discordId: id(3), role: 'healer' })]);
+    });
+
+    it("warns a Tentative holder's switch into a full role with the full-role text, the answer being unchanged", async () => {
+      await seed(1, { characterId: 'c1', standing: 'ROSTER', response: 'TENTATIVE', queuedAt: at(100) });
+      await fillTanks();
+      const res = await webCharacter(1, { characterId: 'tank1' });
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({ error: TANKS_FULL, needsConfirm: true });
+      expect(await (await bot(BOT_CHARACTER, 1, { characterId: 'tank1' })).json()).toEqual({ reason: 'needs_confirm', error: TANKS_FULL, needsConfirm: true });
+      // Re-answering Tentative with the same switch is the same change, so it gets the same text.
+      expect(await (await web(1, { response: 'tentative', characterId: 'tank1' })).json()).toEqual({ error: TANKS_FULL, needsConfirm: true });
+      expect(await row(1)).toMatchObject({ standing: 'ROSTER', characterId: 'c1' });
+    });
+
+    it('needs none for an Accept, a switch into a free role, a withdrawal, /bench, an officer for someone, stand-by and no-character Declines', async () => {
+      await seed(1, { characterId: 'c1', standing: 'ROSTER', response: 'TENTATIVE', queuedAt: at(100) });
+      expect((await bot(BENCH, 1)).status).toBe(200);
+      expect(await row(1)).toMatchObject({ standing: 'ROSTER', response: 'ACCEPT' });
+      expect((await web(1, { response: 'accept' })).status).toBe(200);
+      expect((await webCharacter(1, { characterId: 'tank1' })).status).toBe(200);
+      expect(await row(1)).toMatchObject({ standing: 'ROSTER', characterId: 'tank1' });
+      expect((await web(1, { response: null })).status).toBe(200);
+      await seed(2, { characterId: 'c2', standing: 'ROSTER', response: 'ACCEPT', queuedAt: at(90) });
+      expect((await web(2, { response: 'absent', forUserId: 'u2' }, 9)).status).toBe(200);
+      await seed(3, { characterId: 'c3', standing: 'BENCH', response: 'ACCEPT', queuedAt: at(80) });
+      // A confirm on a change that needs none is ignored.
+      expect((await web(3, { response: 'absent', confirm: true })).status).toBe(200);
+      await seed(5, { characterId: 'c5', standing: 'BENCH', response: 'TENTATIVE', queuedAt: at(80) });
+      expect((await bot(RESPOND, 5, { response: 'ABSENT' })).status).toBe(200);
+      // A slot kept from before 609 with no character gives up no countable slot.
+      await seed(7, { standing: 'ROSTER', response: 'ACCEPT', queuedAt: at(80) });
+      expect((await bot(RESPOND, 7, { response: 'ABSENT' })).status).toBe(200);
+      expect(await row(7)).toMatchObject({ response: 'ABSENT' });
+      // An officer moving a member into a full role needs none either.
+      await fillTanks();
+      await db.signup.update({ where: { raidId_userId: { raidId: 'raid', userId: 'u2' } }, data: { response: 'ACCEPT', standing: 'ROSTER' } });
+      await db.character.create({ data: { id: 'tank2', userId: 'u2', name: 'Tanktwo', class: 'WARRIOR', spec: 'Protection', raidRole: 'TANK', isMain: false } });
+      expect((await webCharacter(2, { characterId: 'tank2', forUserId: 'u2' }, 9)).status).toBe(200);
+      expect(await row(2)).toMatchObject({ standing: 'BENCH', characterId: 'tank2' });
+    });
+
+    it("warns an officer changing their own answer like a member", async () => {
+      await seed(9, { characterId: 'c9', standing: 'ROSTER', response: 'ACCEPT', queuedAt: at(100) });
+      for (const res of [await web(9, { response: 'tentative' }), await web(9, { response: 'tentative', forUserId: 'u9' })]) {
+        expect(res.status).toBe(409);
+        expect(await res.json()).toEqual({ error: TENTATIVE, needsConfirm: true });
+      }
+      await fillTanks();
+      await db.character.create({ data: { id: 'tank9', userId: 'u9', name: 'Tanknine', class: 'WARRIOR', spec: 'Protection', raidRole: 'TANK', isMain: false } });
+      expect(await (await webCharacter(9, { characterId: 'tank9', forUserId: 'u9' })).json())
+        .toEqual({ error: "Tanks are full. Bringing Tanknine gives up your Healer slot, and you'll go on stand-by for Tanks.", needsConfirm: true });
+      expect(await row(9)).toMatchObject({ standing: 'ROSTER', response: 'ACCEPT', characterId: 'c9' });
+    });
+
+    it('refuses a confirm that is not true or false on every route that takes it, before writing', async () => {
+      await seed(1, { characterId: 'c1', standing: 'ROSTER', response: 'ACCEPT', queuedAt: at(100) });
+      const before = await snapshot();
+      for (const res of [await web(1, { response: 'absent', confirm: 'yes' }), await webCharacter(1, { characterId: 'tank1', confirm: 1 })]) {
+        expect(res.status).toBe(400);
+        expect(await res.json()).toEqual({ error: 'confirm must be true or false.' });
+      }
+      const respond = await bot(RESPOND, 1, { response: 'ABSENT', confirm: 'true' });
+      expect(respond.status).toBe(400);
+      expect(await respond.json()).toEqual({ error: 'confirm must be true or false.' });
+      const character = await bot(BOT_CHARACTER, 1, { characterId: 'tank1', confirm: null });
+      expect(character.status).toBe(400);
+      expect(await character.json()).toEqual({ reason: 'invalid', error: 'confirm must be true or false.' });
+      expect(await snapshot()).toEqual(before);
+    });
+
+    it('refuses a locked raid with the lock text, not the warning', async () => {
+      await seed(1, { characterId: 'c1', standing: 'ROSTER', response: 'ACCEPT', queuedAt: at(100) });
+      await db.raid.update({ where: { id: 'raid' }, data: { locksAt: at(1) } });
+      const res = await bot(RESPOND, 1, { response: 'ABSENT' });
+      expect(res.status).toBe(409);
+      expect(await res.json()).not.toHaveProperty('needsConfirm');
+    });
+
+    it("replays a refused Idempotency-Key's 409; Confirm's new key goes through", async () => {
+      await seed(1, { characterId: 'c1', standing: 'ROSTER', response: 'ACCEPT', queuedAt: at(100) });
+      expect((await bot(RESPOND, 1, { response: 'TENTATIVE' }, 'click')).status).toBe(409);
+      const replay = await bot(RESPOND, 1, { response: 'TENTATIVE', confirm: true }, 'click');
+      expect(replay.status).toBe(409);
+      expect(await replay.json()).toEqual({ reason: TENTATIVE, needsConfirm: true });
+      expect(await row(1)).toMatchObject({ standing: 'ROSTER', response: 'ACCEPT' });
+      expect((await bot(RESPOND, 1, { response: 'TENTATIVE', confirm: true }, 'confirm')).status).toBe(200);
+      expect(await row(1)).toMatchObject({ standing: 'BENCH', response: 'TENTATIVE' });
+    });
+
+    it('decides under the slot lock: a switch whose role fills while it waits is refused whole', async () => {
+      await seed(1, { characterId: 'c1', standing: 'ROSTER', response: 'ACCEPT', queuedAt: at(100) });
+      await db.character.update({ where: { id: 'c4' }, data: { raidRole: 'TANK' } });
+      const before = await row(1);
+      const holder = await pool.connect();
+      try {
+        await holder.query('BEGIN');
+        await holder.query("SELECT pg_advisory_xact_lock(hashtext('raid-slots'), hashtext('raid'))");
+        // The Tank slot is free when the switch starts, and taken by the time it gets the lock.
+        const switching = webCharacter(1, { characterId: 'tank1' });
+        for (let i = 0; i < 200; i++) {
+          const { rows } = await pool.query("SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted");
+          if (rows[0].n > 0) break;
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+        await holder.query(`INSERT INTO "Signup" ("id", "raidId", "userId", "characterId", "standing", "response", "source", "updatedAt") VALUES ('s4', 'raid', 'u4', 'c4', 'ROSTER', 'ACCEPT', 'WEB', now())`);
+        await holder.query('COMMIT');
+        const res = await switching;
+        expect(res.status).toBe(409);
+        expect(await res.json()).toEqual({ error: TANKS_FULL, needsConfirm: true });
+      } finally {
+        holder.release();
+      }
+      expect(await row(1)).toEqual(before);
+    });
   });
 });

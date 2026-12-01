@@ -9,12 +9,19 @@ import { hrAwardsFor, signupAnswer } from '@/lib/loot-data';
 import { hrBlocked, REASONS, winLimitOf, type Refusal, type ReserveKind } from '@/lib/loot-rules';
 import { enqueue } from '@/lib/outbox';
 import { characterBrought, MAIN_CHARACTER } from '@/lib/signup-character';
-import { placement, type Place } from '@/lib/signup-placement';
+import { goAheadWarning, placement, type Place } from '@/lib/signup-placement';
 import { characterToBring, countsForBars, raidClosed, REASONS as SIGNUP_REASONS, type Actor, type Outcome, type Standing } from '@/lib/signup-rules';
 import { freeSlots, holdsSlot, isRaider, nextInLine, nextQueuedAt, placeAnswer, slotRole, type QueueRow } from '@/lib/signup-slots';
-import { toComposition, type Composition } from '@/lib/raids';
+import { toComposition, type Composition, type RaidResponse } from '@/lib/raids';
 
-type SwitchInput = { raidId: string; userId: string; characterId: string; actor: Actor; officerOverride?: boolean };
+/**
+ * The member's go-ahead (SYNC-SPEC §7, Go-ahead). Omitted: no check (officers, `/bench`, the
+ * reserves save). Given and not confirmed: a change that gives up the member's slot is refused.
+ */
+export type GoAhead = { confirmed: boolean };
+type SwitchInput = { raidId: string; userId: string; characterId: string; actor: Actor; officerOverride?: boolean; goAhead?: GoAhead };
+/** A change refused for want of the go-ahead; `reason` is the warning text (§8). */
+export type NeedsConfirm = { ok: false; status: 409; reason: string; needsConfirm: true };
 export type RemovedReserve = { kind: ReserveKind; itemId: number; itemName: string; reason: string };
 type Tx = Prisma.TransactionClient;
 
@@ -73,6 +80,21 @@ async function fillSlots(tx: Tx, raid: SlotRaid, rows: SlotRow[], roles: (Compos
     }
   }
   return given;
+}
+
+/**
+ * The go-ahead check: the refusal when this change, placed as placeSignup will place it, gives up
+ * the slot `before` holds. Call under the raid slot lock with the row before the change, before
+ * any write, so a refusal changes nothing.
+ */
+async function needsGoAhead(tx: Tx, raidId: string, before: SlotRow | null, response: RaidResponse, character: { name: string; role: Role | null }): Promise<NeedsConfirm | null> {
+  if (!before || !holdsSlot(before) || !slotRole(before.role)) return null;
+  const raid = await slotRaid(tx, raidId);
+  const role = slotRole(character.role);
+  const free = role ? freeSlots(toComposition(raid.requirements), NO_HELD, (await slotRows(tx, raidId)).filter((r) => r.userId !== before.userId))[role] : 0;
+  const standing = placeAnswer({ response, rank: before.rank, role: character.role, current: before, free });
+  const reason = goAheadWarning({ before, response, standing, character });
+  return reason ? { ok: false, status: 409, reason, needsConfirm: true } : null;
 }
 
 /**
@@ -164,6 +186,10 @@ async function bringCharacter(tx: Tx, input: SwitchInput, place: boolean) {
   if (stop) return stop;
 
   const before = place ? await ownRow(tx, raid.id, input.userId) : null;
+  if (place && before?.response && input.goAhead && !input.goAhead.confirmed) {
+    const refused = await needsGoAhead(tx, raid.id, before, before.response, { name: character.name, role: character.raidRole.toLowerCase() as Role });
+    if (refused) return refused;
+  }
   const where = { raidId: input.raidId, userId: input.userId };
   const reserves = await tx.reserve.findMany({ where, include: { item: { select: { name: true } } }, orderBy: { kind: 'asc' } });
   const hasTable = lootEnabled() && raid.templateId && reserves.length > 0
@@ -209,10 +235,12 @@ type AnswerInput = {
   notOwned: string;
   actor: Actor;
   officerOverride?: boolean;
+  /** The member's own change passes it; see GoAhead. */
+  goAhead?: GoAhead;
 };
 export type AnswerResult =
   | { ok: true; outcome: Answered; characterId: string | null; removed: RemovedReserve[]; place: Place | null; placement: string | null }
-  | { ok: false; status: number; reason: string };
+  | { ok: false; status: number; reason: string; needsConfirm?: true };
 
 class AnswerRefusal extends Error {
   constructor(readonly refusal: { ok: false; status: number; reason: string }) { super('Sign-up answer refused'); }
@@ -248,6 +276,12 @@ export async function answerSignup(input: AnswerInput): Promise<AnswerResult> {
       if (target && raid.templateId) await lockReserveTier(tx, raid.templateId);
       await lockRaidSlots(tx, raid.id);
       const before = await ownRow(tx, raid.id, userId);
+      if (input.goAhead && !input.goAhead.confirmed && before) {
+        const brought = target ? await tx.character.findFirst({ where: { id: target, userId }, select: { name: true, raidRole: true } }) : null;
+        const character = brought ? { name: brought.name, role: brought.raidRole.toLowerCase() as Role } : { name: before.characterName ?? '', role: before.role };
+        const refused = await needsGoAhead(tx, raid.id, before, outcome.response, character);
+        if (refused) return refused;
+      }
       const fields = input.fields(outcome);
       const saved = await tx.signup.upsert({
         where, create: { raidId: raid.id, userId, characterId: user.characters[0]?.id ?? null, ...fields }, update: fields,

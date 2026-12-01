@@ -59,7 +59,7 @@ describe('ReserveWindow character choice', () => {
     fetcher.mockResolvedValue(response()); await save();
     expect(fetcher.mock.calls.map(([url]) => url)).toEqual(['/api/raids/raid/reserves', '/api/raids/raid/signup/character']);
     expect(body(0)).toEqual({ characterId: 'alt', hr: null, sr: null, forUserId: 'member' });
-    expect(body(1)).toEqual({ characterId: 'alt', forUserId: 'member' }); expect(onClose).toHaveBeenCalledOnce();
+    expect(body(1)).toEqual({ characterId: 'alt', forUserId: 'member', confirm: true }); expect(onClose).toHaveBeenCalledOnce();
   });
   it.each([409, 403])('keeps cleared picks but restores the brought character on a second-step %s', async (status) => {
     await render(); await choose('alt'); await click('Clear hard'); await click('Clear soft');

@@ -45,10 +45,10 @@ describe.skipIf(process.env.OPEN_UNTIL_START_INTEGRATION !== '1')('OPEN_UNTIL_ST
   /** What a member can do at a moment: the web answer, the bot's answer and a change of brought character. */
   async function attempts(raidId: string, now: Date) {
     clock(now);
-    const webRes = await signUp(new Request('http://localhost', json({ response: 'tentative' })), params(raidId));
+    const webRes = await signUp(new Request('http://localhost', json({ response: 'tentative', confirm: true })), params(raidId));
     const web = webRes.status;
-    const bot = await applyDiscordAnswer(raidId, 'member', { kind: 'respond', response: 'tentative', reason: null });
-    const character = await switchCharacter(new Request('http://localhost', json({ characterId: 'alt' })), params(raidId));
+    const bot = await applyDiscordAnswer(raidId, 'member', { kind: 'respond', response: 'tentative', reason: null, confirm: true });
+    const character = await switchCharacter(new Request('http://localhost', json({ characterId: 'alt', confirm: true })), params(raidId));
     return { web, bot: bot.status, character: character.status, reasons: [bot.body && (bot.body as { reason?: string }).reason, (await character.json() as { error?: string }).error], webReason: web === 200 ? null : (await webRes.json() as { error?: string }).error };
   }
 

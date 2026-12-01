@@ -130,7 +130,7 @@ describe.skipIf(process.env.RAID_VIEW_INTEGRATION !== '1')('GET /api/bot/raids/:
       character: { id: 'alt', name: 'Altone', wowClass: 'priest', spec: 'Holy', raidRole: 'healer' },
       characters: [{ id: 'c1', isMain: true }, { id: 'alt', isMain: false }],
     } });
-    expect((await answer('choice', { response: 'TENTATIVE' })).status).toBe(200);
+    expect((await answer('choice', { response: 'TENTATIVE', confirm: true })).status).toBe(200);
     expect((await saved('choice')).characterId).toBe('alt');
     expect((await viewer('choice')).character.id).toBe('alt');
     expect(await viewer('choice', '100000000000000009')).toBeNull();
@@ -148,7 +148,7 @@ describe.skipIf(process.env.RAID_VIEW_INTEGRATION !== '1')('GET /api/bot/raids/:
   it.each(['ABSENT', 'decline'])('rejects a character with %s but accepts an absent answer without one', async (response) => {
     await client.signup.update({ where: { raidId_userId: { raidId: 'choice', userId: 'u1' } }, data: { standing: 'ROSTER' } });
     expect((await answer('choice', { response, characterId: 'alt' })).status).toBe(400);
-    expect((await answer('choice', { response, reason: 'Away' })).status).toBe(200);
+    expect((await answer('choice', { response, reason: 'Away', confirm: true })).status).toBe(200);
     expect(await saved('choice')).toMatchObject({ response: 'ABSENT', reason: 'Away', characterId: 'alt' });
   });
 

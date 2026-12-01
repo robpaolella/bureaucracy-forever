@@ -15,7 +15,7 @@ const RESPONSE_ENUM = { accept: 'ACCEPT', tentative: 'TENTATIVE', absent: 'ABSEN
 
 /**
  * PUT /api/raids/[id]/signup — the viewer's own answer to a raid (docs/06 § API routes).
- * Body `{ response: "accept" | "tentative" | "absent" | null, reason?, characterId?, makeDefault?, keepCharacter? }`;
+ * Body `{ response: "accept" | "tentative" | "absent" | null, reason?, characterId?, makeDefault?, keepCharacter?, confirm? }`;
  * null withdraws the answer, which is what Undo sends when there was none before (Undo
  * restores the answer only, never the character or default). `characterId` (Accept or
  * Tentative only) is the character brought; without it a first Accept/Tentative brings
@@ -26,6 +26,9 @@ const RESPONSE_ENUM = { accept: 'ACCEPT', tentative: 'TENTATIVE', absent: 'ABSEN
  * `source: WEB`; the last write wins on updatedAt (docs/06 § Discord bot sync). Members
  * only: socials do not sign up (docs/03 § Roles). Officers may pass `forUserId` to answer
  * on a member's behalf (docs/04 § Raid detail); that write records `setBy`. Returns the
+ * The member's own change that gives up their slot needs `confirm: true` (SYNC-SPEC §7,
+ * Go-ahead); without it the reply is 409 `{ error: <warning>, needsConfirm: true }` and nothing
+ * changes. An officer answering for someone needs none. Returns the
  * answered user's id, response and brought character's id and role with the raid's accepted counts,
  * and `place` and `placement` (SYNC-SPEC §8; both null when unanswered or declined).
  */
@@ -36,7 +39,8 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
 
   const { id } = await params;
   const body: unknown = await request.json().catch(() => null);
-  const b = body && typeof body === 'object' ? (body as { response?: unknown; reason?: unknown; forUserId?: unknown; characterId?: unknown; makeDefault?: unknown; keepCharacter?: unknown }) : {};
+  const b = body && typeof body === 'object' ? (body as { response?: unknown; reason?: unknown; forUserId?: unknown; characterId?: unknown; makeDefault?: unknown; keepCharacter?: unknown; confirm?: unknown }) : {};
+  if (b.confirm !== undefined && typeof b.confirm !== 'boolean') return NextResponse.json({ error: 'confirm must be true or false.' }, { status: 400, headers: NO_STORE });
   if (b.response !== null && !isRaidResponse(b.response)) {
     return NextResponse.json({ error: 'response must be "accept", "tentative", "absent" or null.' }, { status: 400, headers: NO_STORE });
   }
@@ -103,13 +107,14 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
     const actor = { role: setByUserId ? 'officer' as const : session.role };
     const result = await answerSignup({
       raid, userId: targetId, actor, officerOverride: setByUserId !== null, characterId, makeDefault, keepCharacter,
+      goAhead: setByUserId ? undefined : { confirmed: b.confirm === true },
       notOwned: setByUserId
         ? 'That character is no longer available for this member. Choose another and try again.'
         : 'That character is no longer available. Choose another and try again.',
       decide: () => decideRespond(actor, raid, response, new Date(), setByUserId !== null),
       fields: (outcome) => ({ response: RESPONSE_ENUM[outcome.response], source: 'WEB', reason: outcome.response === 'absent' ? reason : null, setByUserId }),
     });
-    if (!result.ok) return NextResponse.json({ error: webReason(result.reason) }, { status: result.status, headers: NO_STORE });
+    if (!result.ok) return NextResponse.json({ error: webReason(result.reason), ...(result.needsConfirm && { needsConfirm: true }) }, { status: result.status, headers: NO_STORE });
     placed = { place: result.place, placement: result.placement };
   }
 
