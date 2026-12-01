@@ -65,3 +65,19 @@ it('prints usage without a settings path or a mode', async () => {
   expect((await run(['--key-test'])).code).toBe(2);
   expect((await run(['--settings', 'f'])).code).toBe(2);
 });
+
+describe('armory-check --name', () => {
+  it('prints only the status and level for the name given', async () => {
+    const found = await run(['--settings', 'f', '--name', TEST_CHARACTER]);
+    expect({ code: found.code, lines: found.lines }).toEqual({ code: 0, lines: ['status 200, level 58'] });
+    const missing = await run(['--settings', 'f', '--name', MADE_UP_NAME]);
+    expect({ code: missing.code, lines: missing.lines }).toEqual({ code: 1, lines: ['status 404, level none'] });
+    expectClean([...found.lines, ...missing.lines]);
+  });
+
+  it('needs a name after the flag', async () => {
+    const { code, lines } = await run(['--settings', 'f', '--name']);
+    expect(code).toBe(2);
+    expect(lines[0]).toContain('usage');
+  });
+});
