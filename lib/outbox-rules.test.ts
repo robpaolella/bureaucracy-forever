@@ -34,6 +34,7 @@ describe('outbox rules', () => {
 
   it('keys jobs by entity', () => {
     expect(entityKey('raid.update', { raidId: 'r1' })).toBe('raid:r1');
+    expect(entityKey('raid.slot.given', { raidId: 'r1', discordId: '1', characterName: 'Red Tape', role: 'healer', byOfficer: false })).toBe('raid:r1');
     expect(entityKey('application.note.post', { applicationId: 'a1', noteId: 'n1' })).toBe('application:a1');
     expect(entityKey('application.message.copy', { applicationId: 'a1', messageId: 'm1' })).toBe('application:a1');
     expect(entityKey('application.message.send', { applicationId: 'a1', messageId: 'm1' })).toBe('application:a1');

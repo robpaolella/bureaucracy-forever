@@ -5,7 +5,7 @@ import { getSession } from '@/lib/session';
 import { webReason } from '@/lib/signup-web-reason';
 import { jsonBody, NO_STORE } from '../../../../_officer';
 
-/** PUT { characterId, forUserId? }; only officers may choose for another member. */
+/** PUT { characterId, forUserId? }; only officers may choose for another member. The reply adds `place` and `placement` (SYNC-SPEC §8). */
 export async function PUT(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const session = await getSession();
   if (!session) return NextResponse.json({ error: 'Log in first.' }, { status: 401, headers: NO_STORE });
@@ -21,5 +21,5 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
   const { id: raidId } = await params;
   const result = await switchCharacter({ raidId, userId: target.id, characterId: body.characterId, actor: { role: session.role }, officerOverride: officer && target.discordId !== session.discordId });
   if (!result.ok) return NextResponse.json({ error: webReason(result.reason) }, { status: result.status, headers: NO_STORE });
-  return NextResponse.json({ character: result.character, removed: result.removed }, { headers: NO_STORE });
+  return NextResponse.json({ character: result.character, removed: result.removed, place: result.place, placement: result.placement }, { headers: NO_STORE });
 }
