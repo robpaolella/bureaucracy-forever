@@ -7,7 +7,7 @@ import { REASONS as LOOT_REASONS } from '@/lib/loot-rules';
 import { REASONS } from '@/lib/signup-rules';
 import { authorizeBot, isSnowflake, NO_STORE, readJson, userByDiscordId } from '../../../_lib';
 
-/** PUT /api/bot/raids/:id/character — member-only switch, governed by the sign-up lock. */
+/** PUT /api/bot/raids/:id/character — member-only switch, governed by the sign-up lock; the reply adds `place` and `placement` (SYNC-SPEC §4). */
 export async function PUT(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const denied = authorizeBot(request);
   if (denied) return denied;
@@ -42,6 +42,6 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
     const stored = await db.character.findUnique({ where: { id: characterIdResult }, select: { level: true, levelCheckedAt: true } });
     return reply(200, { character: { id: characterIdResult, name, wowClass: wowClass.toLowerCase(), spec, raidRole: raidRole.toLowerCase(),
       ...levelForBot(stored ?? { level: null, levelCheckedAt: null }) },
-      removedReserves: result.removed.map(({ kind, itemName, reason }) => ({ kind, itemName, reason })) });
+      removedReserves: result.removed.map(({ kind, itemName, reason }) => ({ kind, itemName, reason })), place: result.place, placement: result.placement });
   });
 }

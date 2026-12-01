@@ -60,7 +60,7 @@ describe.skipIf(process.env.SIGNUP_DEFAULT_INTEGRATION !== '1')('default sign-up
   beforeEach(async () => {
     await pool.query('TRUNCATE "User", "Raid", "RaidTemplate", "OutboxJob" CASCADE');
     for (const [id, role] of [['member', 'MEMBER'], ['stranger', 'MEMBER'], ['officer', 'OFFICER']] as const) {
-      await db.user.create({ data: { id, discordId: id, discordName: id, role, inGuild: true } });
+      await db.user.create({ data: { id, discordId: id, discordName: id, role, rank: 'RAIDER', inGuild: true } });
     }
     for (const [id, userId, isMain, raidRole] of [['main', 'member', true, 'TANK'], ['alt', 'member', false, 'HEALER'], ['alt2', 'member', false, 'HEALER'], ['foreign', 'stranger', true, 'TANK']] as const) {
       await db.character.create({ data: { id, userId, name: id, isMain, raidRole, class: 'WARRIOR', spec: 'Sample' } });

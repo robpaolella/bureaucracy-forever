@@ -171,7 +171,9 @@ describe.skipIf(process.env.CHARACTER_SWITCH_INTEGRATION !== '1')('character swi
     if (kind === 'same-role') await db.character.update({ where: { id: 'alt' }, data: { raidRole: 'TANK' } });
     if (kind === 'unposted') await db.raid.update({ where: { id: 'raid' }, data: { discordThreadId: null } });
     if (kind === 'bench') await db.signup.update({ where: { id: 'signup' }, data: { standing: 'BENCH' } });
+    // A Tentative slot moves to a role with a free slot, and Tentatives are never in the bars.
     if (kind === 'tentative') await db.signup.update({ where: { id: 'signup' }, data: { response: 'TENTATIVE' } });
+    if (kind === 'tentative') await db.raid.update({ where: { id: 'raid' }, data: { requirements: { tank: 1, healer: 1, dps: 0 } } });
     expect(await switchCharacter(input)).toMatchObject({ ok: true });
     expect(await db.outboxJob.count()).toBe(0);
   });

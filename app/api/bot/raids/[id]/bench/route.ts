@@ -2,7 +2,7 @@ import { withIdempotency, reply } from '@/lib/idempotency';
 import { authorizeBot, isSnowflake, readJson } from '../../../_lib';
 import { applyDiscordAnswer } from '../../_respond';
 
-/** POST /api/bot/raids/:id/bench — `{ discordId }`: opt onto the bench (SYNC-SPEC §4). 409 if already on the roster. */
+/** POST /api/bot/raids/:id/bench — `{ discordId }`: an old Join bench click, answered exactly as /respond with Accept (SYNC-SPEC §4). */
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const denied = authorizeBot(request);
   if (denied) return denied;

@@ -77,3 +77,17 @@ it('counts stand-by as bench: Accept and Tentative bench rows only', async () =>
   expect(view?.counts).toMatchObject({ bench: 2, accepted: 1, tentative: 1 });
   expect(view?.bars).toEqual({ tank: 1, healer: 0, dps: 0 });
 });
+
+it('reports stand-by, slots left and the viewer\'s place and placement (SYNC-SPEC §4)', async () => {
+  const row = (discordId: string, standing: string, response: string | null, character = alt, rank = 'RAIDER') => ({ standing, response, attended: null, movedOffAt: null, character, user: { discordId, rank, characters: [character], reserves: [] } });
+  const signups = [row('member', 'BENCH', 'ACCEPT'), row('holder', 'ROSTER', 'ACCEPT'), row('tank', 'ROSTER', 'ACCEPT', main), row('maybe', 'BENCH', 'TENTATIVE')];
+  mocks.raid.mockResolvedValue({ ...raid(), requirements: { tank: 1, healer: 1, dps: 0 }, signups });
+  const full = await loadRaidView('raid', 'member');
+  expect(full?.counts).toMatchObject({ standby: 2, bench: 2 });
+  expect(full?.slotsLeft).toBe(false);
+  expect(full?.viewer).toMatchObject({ place: 'standby', placement: "Healers are full. You're on stand-by; we'll message you if a slot opens." });
+  mocks.raid.mockResolvedValue({ ...raid(), requirements: { tank: 1, healer: 2, dps: 0 }, signups });
+  expect((await loadRaidView('raid', 'holder'))).toMatchObject({ slotsLeft: true, viewer: { place: 'roster', placement: "You're on the roster as a Healer." } });
+  mocks.raid.mockResolvedValue({ ...raid(), signups: [row('member', 'ROSTER', 'ABSENT')] });
+  expect((await loadRaidView('raid', 'member'))?.viewer).toMatchObject({ place: null, placement: null });
+});

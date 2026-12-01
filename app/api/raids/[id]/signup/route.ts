@@ -1,12 +1,13 @@
 import { NextResponse } from 'next/server';
 import { enqueue } from '@/lib/outbox';
 import { decideRespond, raidClosed } from '@/lib/signup-rules';
-import { answerSignup, lockSignup } from '@/lib/character-switch';
+import { answerSignup, lockSignup, withdrawSignup } from '@/lib/character-switch';
 import { db } from '@/lib/db';
 import { characterBrought, MAIN_CHARACTER } from '@/lib/signup-character';
 import type { Role } from '@/lib/design/class-colors';
 import { countAccepted, isRaidResponse, type RaidResponse } from '@/lib/raids';
 import { getSession } from '@/lib/session';
+import type { Place } from '@/lib/signup-placement';
 import { webReason } from '@/lib/signup-web-reason';
 
 const NO_STORE = { 'Cache-Control': 'private, no-store' };
@@ -25,7 +26,8 @@ const RESPONSE_ENUM = { accept: 'ACCEPT', tentative: 'TENTATIVE', absent: 'ABSEN
  * `source: WEB`; the last write wins on updatedAt (docs/06 § Discord bot sync). Members
  * only: socials do not sign up (docs/03 § Roles). Officers may pass `forUserId` to answer
  * on a member's behalf (docs/04 § Raid detail); that write records `setBy`. Returns the
- * answered user's id, response and brought character's id and role with the raid's accepted counts.
+ * answered user's id, response and brought character's id and role with the raid's accepted counts,
+ * and `place` and `placement` (SYNC-SPEC §8; both null when unanswered or declined).
  */
 export async function PUT(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const session = await getSession();
@@ -82,32 +84,33 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
   }
 
   const response = b.response as RaidResponse | null;
+  let placed: { place: Place | null; placement: string | null } = { place: null, placement: null };
   if (response === null) {
     // Withdrawing obeys the lock like any other answer (SYNC-SPEC §7); an officer acting
-    // for someone is the exception. A roster member goes back to unanswered; a bench row goes away.
+    // for someone is the exception. A raider's row, or one an officer moved off, goes back
+    // to unanswered; anyone else's goes away; a slot it held fills.
     const stop = raidClosed(raid, new Date(), setByUserId !== null);
     if (stop) return NextResponse.json({ error: webReason(stop.reason) }, { status: stop.status, headers: NO_STORE });
     await db.$transaction(async (tx) => {
       await lockSignup(tx, raid.id, targetId);
-      const row = await tx.signup.findUnique({ where: { raidId_userId: { raidId: raid.id, userId: targetId } }, select: { standing: true } });
-      if (row?.standing === 'ROSTER') await tx.signup.update({ where: { raidId_userId: { raidId: raid.id, userId: targetId } }, data: { response: null, reason: null, setByUserId, source: 'WEB' } });
-      else await tx.signup.deleteMany({ where: { raidId: raid.id, userId: targetId } });
+      await withdrawSignup(tx, raid.id, targetId, setByUserId);
       if (raid.discordThreadId) await enqueue('raid.update', { raidId: raid.id }, tx);
-    });
+    }, { isolationLevel: 'ReadCommitted' });
   } else {
-    // SYNC-SPEC §7: roster members answer; others land on the bench; an officer answering
-    // for someone is the one write the lock does not stop, and the switch to the
-    // character it brings gets the same override.
+    // SYNC-SPEC §7: the answer takes a free slot or waits on stand-by; an officer answering for
+    // someone follows the member's rules and is the one write the lock does not stop, and the
+    // switch to the character it brings gets the same override.
     const actor = { role: setByUserId ? 'officer' as const : session.role };
     const result = await answerSignup({
       raid, userId: targetId, actor, officerOverride: setByUserId !== null, characterId, makeDefault, keepCharacter,
       notOwned: setByUserId
         ? 'That character is no longer available for this member. Choose another and try again.'
         : 'That character is no longer available. Choose another and try again.',
-      decide: (existing) => decideRespond(actor, raid, existing, response, new Date(), setByUserId !== null),
-      fields: (outcome) => ({ standing: outcome.standing, response: RESPONSE_ENUM[outcome.response], source: 'WEB', reason: outcome.response === 'absent' ? reason : null, setByUserId }),
+      decide: () => decideRespond(actor, raid, response, new Date(), setByUserId !== null),
+      fields: (outcome) => ({ response: RESPONSE_ENUM[outcome.response], source: 'WEB', reason: outcome.response === 'absent' ? reason : null, setByUserId }),
     });
     if (!result.ok) return NextResponse.json({ error: webReason(result.reason) }, { status: result.status, headers: NO_STORE });
+    placed = { place: result.place, placement: result.placement };
   }
 
   const signups = await db.signup.findMany({
@@ -120,5 +123,5 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
   );
   const own = signups.find((s) => s.userId === targetId);
   const brought = own ? characterBrought(own) : null;
-  return NextResponse.json({ raidId: raid.id, userId: targetId, response, characterId: brought?.id ?? null, role: (brought?.raidRole.toLowerCase() as Role | undefined) ?? null, counts }, { headers: NO_STORE });
+  return NextResponse.json({ raidId: raid.id, userId: targetId, response, characterId: brought?.id ?? null, role: (brought?.raidRole.toLowerCase() as Role | undefined) ?? null, counts, ...placed }, { headers: NO_STORE });
 }

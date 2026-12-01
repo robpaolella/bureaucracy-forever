@@ -43,8 +43,8 @@ describe.skipIf(process.env.SIGNUP_CHARACTER_INTEGRATION !== '1')('sign-up chara
   const docker = (...args: string[]) => execFileSync('docker', args, { encoding: 'utf8', timeout: 120_000 }).trim();
   const future = new Date('2099-06-01T20:00:00Z');
   const character = (name: string) => ({ name, class: 'WARRIOR' as const, spec: 'Protection', raidRole: 'TANK' as const });
-  const user = (id: string, main = true) => db.user.create({ data: { id, discordId: id, discordName: id, role: 'MEMBER', inGuild: false, characters: main ? { create: character(id) } : undefined }, include: { characters: true } });
-  const raid = (id: string) => db.raid.create({ data: { id, name: id, startsAt: future, locksAt: future, requirements: {} } });
+  const user = (id: string, main = true) => db.user.create({ data: { id, discordId: id, discordName: id, role: 'MEMBER', rank: 'RAIDER', inGuild: false, characters: main ? { create: character(id) } : undefined }, include: { characters: true } });
+  const raid = (id: string) => db.raid.create({ data: { id, name: id, startsAt: future, locksAt: future, requirements: { tank: 5, healer: 5, dps: 5 } } });
   const signup = (raidId: string, userId: string) => db.signup.findUniqueOrThrow({ where: { raidId_userId: { raidId, userId } } });
   const answer = async (raidId: string, body: object) => {
     const response = await PUT(new Request('http://localhost', { method: 'PUT', body: JSON.stringify(body) }), { params: Promise.resolve({ id: raidId }) });

@@ -251,7 +251,7 @@ describe('PATCH /api/raids/[id] (edit)', () => {
         expect(mocks.updateMany).toHaveBeenCalledWith(reopened);
         // The reopened raid is SCHEDULED with a lock still ahead, so a member's Accept goes through.
         const { locksAt } = mocks.update.mock.calls[0][0].data;
-        expect(decideRespond({ role: 'member' }, { status: 'SCHEDULED', locksAt }, { standing: 'ROSTER', response: null }, 'accept', new Date())).toMatchObject({ ok: true });
+        expect(decideRespond({ role: 'member' }, { status: 'SCHEDULED', locksAt }, 'accept', new Date())).toMatchObject({ ok: true });
       } finally {
         vi.useRealTimers();
       }
