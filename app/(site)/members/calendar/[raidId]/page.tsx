@@ -125,7 +125,7 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
       updatedAt: s.updatedAt.toISOString(),
     };
   });
-  const { roster, bench } = splitStanding(rows);
+  const { roster, standby } = splitStanding(rows);
   const mine = raid.signups.find((s) => s.user.discordId === session.discordId);
   const card: RaidCard = {
     id: raid.id,
@@ -230,7 +230,7 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
           </div>
           <div className="order-1 flex flex-col gap-6 md:order-2">
             <RaidSummary counts={card.counts} requirements={card.requirements} split={sourceSplit(answered)} notes={raid.notes} cancelled={card.cancelled} status={raid.status} locksAt={raid.locksAt.toISOString()} />
-            <BenchCard raidId={raid.id} rows={bench} officer={officer && !past && !card.cancelled} />
+            <BenchCard raidId={raid.id} rows={standby} officer={officer && !past && !card.cancelled} />
           </div>
         </div>
         </ManageSignupsProvider>

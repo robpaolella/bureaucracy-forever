@@ -80,7 +80,8 @@ export async function loadRaidView(id: string, viewerDiscordId: string | null): 
       tentative: rows.filter((s) => s.response === 'tentative').length,
       declined: rows.filter((s) => s.response === 'absent').length,
       unanswered: roster.filter((s) => s.response === null).length,
-      bench: rows.filter((s) => s.standing === 'BENCH').length,
+      // Stand-by (SYNC-SPEC §3): bench rows with Accept or Tentative.
+      bench: rows.filter((s) => s.standing === 'BENCH' && (s.response === 'accept' || s.response === 'tentative')).length,
       roster: roster.length,
       attended: rows.filter((s) => s.attended === true).length,
     },

@@ -118,6 +118,9 @@ async function main() {
           userId: u.id,
           characterId: u.characterId,
           response,
+          // Only an Accept holds a slot; a Tentative waits on stand-by (SYNC-SPEC §3).
+          standing: response === 'TENTATIVE' ? 'BENCH' : 'ROSTER',
+          queuedAt: now,
           source: random() < 0.6 ? 'WEB' : 'DISCORD',
           reason: response === 'ABSENT' ? ['Work trip.', 'Family dinner.', 'Exam week.'][Math.floor(random() * 3)] : null,
         },
@@ -142,10 +145,11 @@ async function main() {
         templateId: templateIds.get(f.template) ?? null, status: f.status, cancelledAt: f.status === 'CANCELLED' ? now : null, cancelReason: f.cancelReason,
       },
     });
-    // Roster rows come from the sample members in order, then the bench guests who accepted.
+    // Sign-ups come from the sample members in order, then the stand-by guests who accepted.
+    // Tentatives wait on stand-by: only an Accept holds a slot (SYNC-SPEC §3).
     const answers = [...Array(f.accept).fill('ACCEPT'), ...Array(f.tentative).fill('TENTATIVE'), ...Array(f.absent).fill('ABSENT'), ...Array(f.none).fill(null)] as Array<'ACCEPT' | 'TENTATIVE' | 'ABSENT' | null>;
     const rows = [
-      ...answers.map((response, i) => ({ u: answerers[i], response, standing: 'ROSTER' as const })),
+      ...answers.map((response, i) => ({ u: answerers[i], response, standing: response === 'TENTATIVE' ? ('BENCH' as const) : ('ROSTER' as const) })),
       ...guests.slice(0, f.bench).map((u) => ({ u, response: 'ACCEPT' as const, standing: 'BENCH' as const })),
     ];
     await db.signup.createMany({
@@ -158,6 +162,7 @@ async function main() {
         attended: f.status === 'DONE' && response === 'ACCEPT' ? true : null,
         source: i % 3 ? ('WEB' as const) : ('DISCORD' as const),
         reason: response === 'ABSENT' ? 'Family dinner.' : null,
+        queuedAt: response ? new Date(now.getTime() - (rows.length - i) * 60_000) : null,
       })),
     });
   }

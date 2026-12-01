@@ -345,6 +345,10 @@ model Signup {
   setByUserId String?
   setBy       User?     @relation("signupSetBy", fields: [setByUserId], references: [id], onDelete: SetNull)
   updatedAt   DateTime  @updatedAt
+  /// Place in line on stand-by (SYNC-SPEC §7, Place in line).
+  queuedAt    DateTime?
+  /// An officer moved them to stand-by: never moved back in automatically (SYNC-SPEC §7).
+  movedOffAt  DateTime?
 
   @@unique([raidId, userId])
   @@index([characterId])
