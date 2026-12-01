@@ -339,7 +339,7 @@ What each sign-up row means from 609 (the rules are in §7):
 |---|---|
 | `ROSTER`, `ACCEPT` | Holds a slot |
 | `ROSTER`, `TENTATIVE` | Holds a slot: a core member whose hold is active, or someone an officer moved in |
-| `ROSTER`, `null` | A roster-rank member who hasn't answered; holds no slot (a core character's held slot lives on `RaidCore`) |
+| `ROSTER`, `null` | A roster-rank member who hasn't answered, or anyone an officer moved off who withdrew (`movedOffAt` set, §7); holds no slot (a core character's held slot lives on `RaidCore`) |
 | `ROSTER`, `ABSENT` | Declined; holds no slot |
 | `BENCH`, `ACCEPT` or `TENTATIVE` | On **stand-by** |
 
@@ -812,7 +812,8 @@ runs in the window):
 
 New roster members: when a user's `rank` becomes a roster rank while `inGuild`, `tick` step 1 also
 adds them to every SCHEDULED future raid. Rank leaving the roster removes their unanswered
-rows only; answered rows are kept.
+rows only; answered rows are kept. **Changed (609):** an unanswered row with `movedOffAt` set is kept
+too, so an officer's move off is never lost (§7, Who answers).
 
 **Free-slot officer post (new, 609)** is not a tick step, so it goes out once per change and
 never on every tick. After lock-in and before the start, a change that frees a slot in a role,
@@ -842,8 +843,10 @@ https://github.com/robpaolella/bureaucracy-forever/issues/609. "Sign-ups close" 
   recorded, shown as "set by X"), and an officer answering for someone follows the same rules
   as the member, without the go-ahead.
 - Withdrawing an answer (the site's Undo, `response: null`) sets a roster-rank member's row to
-  `ROSTER` + `null` and deletes anyone else's row. It never needs the go-ahead. A slot it gives
-  up fills; for a core member, see Core characters.
+  `ROSTER` + `null` and deletes anyone else's row, except a row with `movedOffAt` set: that
+  one always stays, as `ROSTER` + `null` with `movedOffAt` kept, so an officer's move off
+  holds for the rest of the raid whatever the member's rank later. It never needs the go-ahead.
+  A slot it gives up fills; for a core member, see Core characters.
 - Every response records `source` (WEB or DISCORD). Shown on every row on the web.
 
 **Slots and stand-by** (decisions 2–5, finding 3)
@@ -950,7 +953,8 @@ https://github.com/robpaolella/bureaucracy-forever/issues/609. "Sign-ups close" 
   (`OFFICER`), they leave the guild (`LEFT_GUILD`), or the character is removed from the core
   list or deleted (the row goes). Withdrawing an answer (Who answers, above) before lock-in keeps
   the hold, unanswered again, so lock-in still applies to it; after lock-in it ends the hold
-  (`NO_ANSWER`) in the same transaction, with no go-ahead and no message, and the slot fills. Once ended it never comes back by itself: a later Accept is an
+  (`NO_ANSWER`) in the same transaction, with no go-ahead and no message to the member (the officers still get the `core_slot` post,
+  reason `withdrew`), and the slot fills. Once ended it never comes back by itself: a later Accept is an
   ordinary Accept (a slot if one is free, otherwise stand-by), and only an officer can put them
   back, by moving them in or adding the character to the list again (which replaces a released
   row with an active one).
@@ -962,6 +966,13 @@ https://github.com/robpaolella/bureaucracy-forever/issues/609. "Sign-ups close" 
     form warns about this.
   - If the member declined, nothing changes (a pending hold), and the form shows that they
     declined.
+  - **After lock-in** (Robert's answer,
+    https://github.com/robpaolella/bureaucracy-forever/issues/609#issuecomment-7305909200), a
+    newly added core character takes a slot only if its member already accepted or is
+    Tentative with that character (the first rule above, a Tentative included). Otherwise the
+    hold ends at once, in the same transaction (`NO_ANSWER` when they haven't answered,
+    `NOT_BROUGHT` or `DECLINED` for a pending hold), with no message to the member and no
+    officers' post, since it never occupied a slot.
   - Removing an unanswered core character frees its slot, which fills.
   - Removing a core member who accepted leaves them on the roster as an ordinary Accept.
   - Removing a Tentative core member moves them to stand-by, after a warning in the form (the
