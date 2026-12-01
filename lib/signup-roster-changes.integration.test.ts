@@ -106,7 +106,8 @@ describe.skipIf(process.env.ROSTER_CHANGES_INTEGRATION !== '1')('slots after ros
     expect(await row(4)).toMatchObject({ standing: 'BENCH' });
     expect(await row(2)).toMatchObject({ standing: 'ROSTER', response: 'ACCEPT' });
     expect(await given()).toEqual([{ raidId: 'raid', discordId: id(2), characterName: 'Sample Nc', role: 'healer', byOfficer: false }]);
-    expect(await updates()).toBeGreaterThan(0);
+    // One refresh of the raid post.
+    expect(await updates()).toBe(1);
   };
 
   describe('a character\'s role changes', () => {

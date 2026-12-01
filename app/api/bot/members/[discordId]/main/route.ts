@@ -45,7 +45,8 @@ export async function PUT(request: Request, { params }: { params: Promise<{ disc
             ? tx.character.update({ where: { id: current.id }, data: lookUp ? { ...data, ...LEVEL_CLEARED } : data, select: { id: true, name: true, class: true, spec: true, raidRole: true } })
             : tx.character.create({ data: { userId: user.id, isMain: true, ...data }, select: { id: true, name: true, class: true, spec: true, raidRole: true } });
           // A new raid role, or a first main, moves sign-ups' slots and fills the ones left (SYNC-SPEC §7).
-          const main = current?.raidRole === data.raidRole ? await write() : await settleSignups(tx, [user.id], write);
+          // Every posted raid of the member is refreshed below for the role change, so not here too.
+          const main = current?.raidRole === data.raidRole ? await write() : await settleSignups(tx, [user.id], write, { refreshed: 'all' });
           // Only the new class: the panel chose to leave the old class tag in place (SYNC-SPEC §5).
           if (current?.class !== main.class) await queueClassSync(tx, user.id, [main.class], true);
           // Same class, new raid role: the main's group role moves, so ask for the main alone.

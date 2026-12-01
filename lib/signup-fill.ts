@@ -15,9 +15,9 @@ type Tx = Prisma.TransactionClient;
  * `userIds` have a sign-up (by raid id, so two of these can't deadlock), runs `change` in `tx`,
  * then places their rows by settleRow and fills the roles they left and joined. Every
  * "You're in" commits with the change, and a posted raid that changed is refreshed unless the
- * caller already queued that (`refreshed`). A no-op `change` sweeps leavers still holding slots.
+ * caller queues that itself (`refreshed`: those raids, or all of the members' posted raids). A no-op `change` sweeps leavers still holding slots.
  */
-export async function settleSignups<T>(tx: Tx, userIds: string[], change: () => Promise<T>, options: { now?: Date; refreshed?: string[] } = {}): Promise<T> {
+export async function settleSignups<T>(tx: Tx, userIds: string[], change: () => Promise<T>, options: { now?: Date; refreshed?: string[] | 'all' } = {}): Promise<T> {
   const now = options.now ?? new Date();
   const members = new Set(userIds);
   const raids = members.size === 0 ? [] : await tx.raid.findMany({
@@ -48,7 +48,7 @@ export async function settleSignups<T>(tx: Tx, userIds: string[], change: () => 
       }
     }
     const filled = await fillSlots(tx, raid, rows, roles, now);
-    if ((changed || filled > 0) && raid.discordThreadId && !options.refreshed?.includes(id)) await enqueue('raid.update', { raidId: id }, tx);
+    if ((changed || filled > 0) && raid.discordThreadId && options.refreshed !== 'all' && !options.refreshed?.includes(id)) await enqueue('raid.update', { raidId: id }, tx);
   }
   return result;
 }
