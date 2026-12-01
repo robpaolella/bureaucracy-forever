@@ -1,6 +1,6 @@
 /**
  * Raid detail (SYNC-SPEC §9.5): the roster grouped by role with Answer and Via columns,
- * the bench, the No response and Absent lists, and who can be marked attended. Pure, so the grouping
+ * stand-by, the No response and Absent lists, and who can be marked attended. Pure, so the grouping
  * and the attendance defaults are unit-tested instead of improvised in the page.
  */
 import { compositionRole, COMPOSITION_ROLES, type CompositionRole, type Role, type WowClass } from '@/lib/design/class-colors';
@@ -42,7 +42,7 @@ export function compareRows(a: DetailRow, b: DetailRow): number {
 }
 
 /**
- * Signed-up roster rows (Accept or Tentative) by the role of the character each brings (melee and
+ * Slot holders (roster rows with Accept or Tentative) by the role of the character each brings (melee and
  * ranged together as DPS) in raid order. Tank, Healer and DPS always appear, even empty, so the page
  * can say nobody has signed up; answered members without a character land last under `none`, which
  * appears only when someone is in it.
@@ -50,30 +50,37 @@ export function compareRows(a: DetailRow, b: DetailRow): number {
 export function groupByRole(rows: DetailRow[]): RoleGroup[] {
   const groups: RoleGroup[] = [...COMPOSITION_ROLES, 'none' as const].map((role) => ({ role, rows: [] }));
   for (const row of rows) {
-    if (row.response !== 'accept' && row.response !== 'tentative') continue;
+    if (row.standing !== 'ROSTER' || (row.response !== 'accept' && row.response !== 'tentative')) continue;
     groups.find((g) => g.role === (row.role ? compositionRole(row.role) : 'none'))!.rows.push(row);
   }
   for (const g of groups) g.rows.sort(compareRows);
   return groups.filter((g) => g.role !== 'none' || g.rows.length > 0);
 }
 
-export type Split = { roster: DetailRow[]; bench: DetailRow[]; noResponse: DetailRow[]; absent: DetailRow[] };
+export type Split = { roster: DetailRow[]; standby: DetailRow[]; noResponse: DetailRow[]; absent: DetailRow[] };
 
 const byName = (a: DetailRow, b: DetailRow) => a.name.localeCompare(b.name);
 
-/** Roster rows, bench rows, and the roster rows with no answer or an Absent answer (the two lists under the role groups). */
+/** On stand-by (SYNC-SPEC §3): a BENCH row with Accept or Tentative. */
+const onStandby = (r: DetailRow) => r.standing === 'BENCH' && (r.response === 'accept' || r.response === 'tentative');
+
+/**
+ * The roster (slot holders plus the No response and Absent lists, the two lists under the role
+ * groups) and stand-by. A BENCH row with no answer or a Decline is not stand-by, so it lands in
+ * those lists: nobody who answered is dropped.
+ */
 export function splitStanding(rows: DetailRow[]): Split {
-  const roster = rows.filter((r) => r.standing === 'ROSTER');
+  const roster = rows.filter((r) => !onStandby(r));
   return {
     roster,
-    bench: rows.filter((r) => r.standing === 'BENCH').sort(compareRows),
+    standby: rows.filter(onStandby).sort(compareRows),
     noResponse: roster.filter((r) => r.response === null).sort(byName),
     absent: roster.filter((r) => r.response === 'absent').sort(byName),
   };
 }
 
 /**
- * Who the attendance form lists: everyone who accepted or was tentative, roster or bench.
+ * Who the attendance form lists: everyone who accepted or was tentative, roster or stand-by.
  * Ticked by default when they accepted, unless an officer already recorded otherwise.
  */
 export function attendanceCandidates(rows: DetailRow[]): { row: DetailRow; checked: boolean }[] {

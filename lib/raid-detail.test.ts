@@ -35,6 +35,11 @@ describe('groupByRole', () => {
     expect(group.rows.map((r) => r.name)).toEqual(['Al', 'Bea', 'Cat']);
   });
 
+  it('leaves stand-by out of the role groups, even when given every row', () => {
+    const [group] = groupByRole([row({ name: 'Slot' }), row({ name: 'Waiting', standing: 'BENCH' })]);
+    expect(group.rows.map((r) => r.name)).toEqual(['Slot']);
+  });
+
   it('keeps an answered member without a character visible', () => {
     const none = groupByRole([row({ name: 'Nomain', role: null, wowClass: null, character: null, response: 'tentative' })]).find((g) => g.role === 'none');
     expect(none?.rows.map((r) => r.name)).toEqual(['Nomain']);
@@ -42,20 +47,29 @@ describe('groupByRole', () => {
 });
 
 describe('splitStanding', () => {
-  it('splits roster rows into No response and Absent, by name, and keeps bench rows out of both', () => {
+  it('puts slot holders and the unanswered and declined rows on the roster, and Accept or Tentative bench rows on stand-by', () => {
     const split = splitStanding([
       row({ name: 'Quiet', response: null }),
       row({ name: 'Away', response: 'absent', reason: 'Family' }),
-      row({ name: 'Benched', standing: 'BENCH' }),
-      row({ name: 'BenchQuiet', standing: 'BENCH', response: null }),
-      row({ name: 'BenchAway', standing: 'BENCH', response: 'absent' }),
+      row({ name: 'Waiting', standing: 'BENCH' }),
+      row({ name: 'Maybe', standing: 'BENCH', response: 'tentative' }),
       row({ name: 'Aaa', response: null }),
       row({ name: 'In' }),
     ]);
     expect(split.roster.map((r) => r.name)).toEqual(['Quiet', 'Away', 'Aaa', 'In']);
-    expect(split.bench.map((r) => r.name).sort()).toEqual(['BenchAway', 'BenchQuiet', 'Benched']);
+    expect(split.standby.map((r) => r.name)).toEqual(['Waiting', 'Maybe']);
     expect(split.noResponse.map((r) => r.name)).toEqual(['Aaa', 'Quiet']);
     expect(split.absent.map((r) => r.name)).toEqual(['Away']);
+    expect(groupByRole(split.roster)[0].rows.map((r) => r.name)).toEqual(['In']);
+  });
+
+  it('drops nobody: a bench row with no answer or a Decline lands in the No response or Absent list', () => {
+    const rows = [row({ name: 'BenchQuiet', standing: 'BENCH', response: null }), row({ name: 'BenchAway', standing: 'BENCH', response: 'absent' }), row({ name: 'Slot' }), row({ name: 'Wait', standing: 'BENCH' })];
+    const split = splitStanding(rows);
+    expect(split.noResponse.map((r) => r.name)).toEqual(['BenchQuiet']);
+    expect(split.absent.map((r) => r.name)).toEqual(['BenchAway']);
+    const shown = [...groupByRole(split.roster).flatMap((g) => g.rows), ...split.standby, ...split.noResponse, ...split.absent];
+    expect(shown.map((r) => r.name).sort()).toEqual(rows.map((r) => r.name).sort());
   });
 });
 

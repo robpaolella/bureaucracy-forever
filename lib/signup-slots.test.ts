@@ -1,0 +1,162 @@
+import { describe, expect, it } from 'vitest';
+import { freeSlots, isRaider, nextInLine, nextQueuedAt, placeAnswer, slotsFor, standbyLine, type Answering, type QueueRow } from './signup-slots';
+
+const none = { tank: 0, healer: 0, dps: 0 };
+const answer = (over: Partial<Answering>): Answering => ({ response: 'accept', rank: 'RAIDER', role: 'tank', current: null, free: 1, ...over });
+const t = (minute: number) => new Date(Date.UTC(2026, 11, 1, 20, minute));
+
+describe('isRaider', () => {
+  it('counts Raider, Trial and Officer ranks as raiders and everyone else as a social', () => {
+    expect((['RAIDER', 'TRIAL', 'OFFICER', 'SOCIAL', null] as const).map(isRaider)).toEqual([true, true, true, false, false]);
+  });
+});
+
+describe('slots', () => {
+  it('takes held core slots off each role, never below 0', () => {
+    expect(slotsFor({ tank: 2, healer: 3, dps: 15 }, { tank: 1, healer: 4, dps: 0 })).toEqual({ tank: 1, healer: 0, dps: 15 });
+  });
+
+  it('counts slot rows in the brought role, melee and ranged together as DPS, and ignores stand-by, unanswered and declined rows', () => {
+    const free = freeSlots({ tank: 2, healer: 2, dps: 3 }, { tank: 1, healer: 0, dps: 0 }, [
+      { standing: 'ROSTER', response: 'accept', role: 'melee' },
+      { standing: 'ROSTER', response: 'tentative', role: 'ranged' },
+      { standing: 'ROSTER', response: 'accept', role: 'tank' },
+      { standing: 'BENCH', response: 'accept', role: 'healer' },
+      { standing: 'ROSTER', response: null, role: 'healer' },
+      { standing: 'ROSTER', response: 'absent', role: 'healer' },
+      { standing: 'ROSTER', response: 'accept', role: null },
+    ]);
+    expect(free).toEqual({ tank: 0, healer: 2, dps: 1 });
+  });
+
+  it('reports a role over its number as no free slots', () => {
+    expect(freeSlots({ tank: 1, healer: 0, dps: 0 }, none, [{ standing: 'ROSTER', response: 'accept', role: 'tank' }, { standing: 'ROSTER', response: 'accept', role: 'tank' }]).tank).toBe(0);
+  });
+});
+
+describe('placeAnswer', () => {
+  it('puts a raider: Accept in a free slot, Accept in a full role on stand-by, Tentative on stand-by, Decline nowhere', () => {
+    expect(placeAnswer(answer({}))).toBe('ROSTER');
+    expect(placeAnswer(answer({ free: 0 }))).toBe('BENCH');
+    expect(placeAnswer(answer({ response: 'tentative' }))).toBe('BENCH');
+    expect(placeAnswer(answer({ response: 'absent' }))).toBe('ROSTER');
+  });
+
+  it('puts a social on stand-by for Accept or Tentative, even with a free slot, and nowhere for Decline', () => {
+    for (const rank of ['SOCIAL', null] as const) {
+      expect(placeAnswer(answer({ rank }))).toBe('BENCH');
+      expect(placeAnswer(answer({ rank, response: 'tentative' }))).toBe('BENCH');
+      expect(placeAnswer(answer({ rank, response: 'absent' }))).toBe('ROSTER');
+    }
+  });
+
+  it('never gives a slot to an Accept with no character', () => {
+    expect(placeAnswer(answer({ role: null, free: 5 }))).toBe('BENCH');
+  });
+
+  it('lets an Accept fill a melee or ranged slot alike, since both count as DPS', () => {
+    expect(placeAnswer(answer({ role: 'melee' }))).toBe('ROSTER');
+    expect(placeAnswer(answer({ role: 'ranged' }))).toBe('ROSTER');
+  });
+
+  it('keeps a slot on the same answer, or Tentative to Accept, even when the role is full', () => {
+    const holder = { standing: 'ROSTER' as const, response: 'accept' as const, role: 'tank' as const, movedOffAt: null };
+    expect(placeAnswer(answer({ free: 0, current: holder }))).toBe('ROSTER');
+    expect(placeAnswer(answer({ rank: 'SOCIAL', free: 0, current: holder }))).toBe('ROSTER');
+    expect(placeAnswer(answer({ free: 0, current: { ...holder, response: 'tentative' } }))).toBe('ROSTER');
+    expect(placeAnswer(answer({ response: 'tentative', free: 0, current: { ...holder, response: 'tentative' } }))).toBe('ROSTER');
+    expect(placeAnswer(answer({ role: null, free: 0, current: { ...holder, role: null } }))).toBe('ROSTER');
+  });
+
+  it('gives up the slot from Accept to Tentative, or on a switch to a full role', () => {
+    const holder = { standing: 'ROSTER' as const, response: 'accept' as const, role: 'tank' as const, movedOffAt: null };
+    expect(placeAnswer(answer({ response: 'tentative', current: holder }))).toBe('BENCH');
+    expect(placeAnswer(answer({ role: 'healer', free: 0, current: holder }))).toBe('BENCH');
+    expect(placeAnswer(answer({ role: 'healer', free: 1, current: holder }))).toBe('ROSTER');
+  });
+
+  it('never moves in a raider an officer moved off, even with a free slot', () => {
+    expect(placeAnswer(answer({ current: { standing: 'ROSTER', response: null, role: 'tank', movedOffAt: t(0) } }))).toBe('BENCH');
+    expect(placeAnswer(answer({ current: { standing: 'BENCH', response: 'accept', role: 'tank', movedOffAt: t(0) } }))).toBe('BENCH');
+  });
+});
+
+describe('nextQueuedAt', () => {
+  const now = t(30);
+  it('sets the place when the answer changes to Accept or Tentative, including a first answer', () => {
+    expect(nextQueuedAt(null, { response: 'accept', role: 'tank' }, now)).toEqual(now);
+    expect(nextQueuedAt({ response: null, role: 'tank', queuedAt: null }, { response: 'tentative', role: 'tank' }, now)).toEqual(now);
+    expect(nextQueuedAt({ response: 'tentative', role: 'tank', queuedAt: t(1) }, { response: 'accept', role: 'tank' }, now)).toEqual(now);
+    expect(nextQueuedAt({ response: 'accept', role: 'tank', queuedAt: t(1) }, { response: 'tentative', role: 'tank' }, now)).toEqual(now);
+    expect(nextQueuedAt({ response: 'absent', role: 'tank', queuedAt: t(1) }, { response: 'accept', role: 'tank' }, now)).toEqual(now);
+  });
+
+  it('keeps the place on the same answer again, and on a switch within the same role (melee to ranged is DPS to DPS)', () => {
+    expect(nextQueuedAt({ response: 'accept', role: 'tank', queuedAt: t(1) }, { response: 'accept', role: 'tank' }, now)).toEqual(t(1));
+    expect(nextQueuedAt({ response: 'accept', role: 'melee', queuedAt: t(1) }, { response: 'accept', role: 'ranged' }, now)).toEqual(t(1));
+  });
+
+  it('sets the place on a switch to a character with a different role', () => {
+    expect(nextQueuedAt({ response: 'accept', role: 'tank', queuedAt: t(1) }, { response: 'accept', role: 'healer' }, now)).toEqual(now);
+    expect(nextQueuedAt({ response: 'accept', role: null, queuedAt: t(1) }, { response: 'accept', role: 'healer' }, now)).toEqual(now);
+  });
+
+  it('leaves the place alone on a Decline', () => {
+    expect(nextQueuedAt({ response: 'accept', role: 'tank', queuedAt: t(1) }, { response: 'absent', role: 'tank' }, now)).toEqual(t(1));
+  });
+});
+
+const q = (id: string, over: Partial<QueueRow>): QueueRow => ({ id, standing: 'BENCH', response: 'accept', role: 'tank', rank: 'RAIDER', queuedAt: t(0), movedOffAt: null, inGuild: true, ...over });
+
+describe('standbyLine', () => {
+  it("orders raiders' Accepts, then raiders' Tentatives, then socials, each by place, so a later Accept passes an earlier Tentative", () => {
+    const rows = [
+      q('social-early', { rank: 'SOCIAL', queuedAt: t(0) }),
+      q('tentative-early', { response: 'tentative', queuedAt: t(1) }),
+      q('accept-late', { queuedAt: t(9) }),
+      q('accept-early', { rank: 'TRIAL', queuedAt: t(2) }),
+      q('social-tentative', { rank: 'SOCIAL', response: 'tentative', queuedAt: t(3) }),
+    ];
+    expect(standbyLine(rows, 'tank').map((r) => r.id)).toEqual(['accept-early', 'accept-late', 'tentative-early', 'social-early', 'social-tentative']);
+  });
+
+  it('places an answer an officer gave by the same rules: a changed answer goes to the back of its group', () => {
+    const officerAnswered = nextQueuedAt({ response: 'tentative', role: 'tank', queuedAt: t(0) }, { response: 'accept', role: 'tank' }, t(5))!;
+    const rows = [q('waiting', { queuedAt: t(3) }), q('officer-set', { queuedAt: officerAnswered })];
+    expect(standbyLine(rows, 'tank').map((r) => r.id)).toEqual(['waiting', 'officer-set']);
+  });
+
+  it('breaks a tie in place by the order the site saved them, and puts rows with no place last in their group', () => {
+    const rows = [q('b', {}), q('none', { queuedAt: null }), q('a', {})];
+    expect(standbyLine(rows, 'tank').map((r) => r.id)).toEqual(['a', 'b', 'none']);
+  });
+
+  it('keeps each role to its own line, melee and ranged in DPS, and sign-ups without a character apart', () => {
+    const rows = [q('melee', { role: 'melee' }), q('ranged', { role: 'ranged', queuedAt: t(1) }), q('tank', {}), q('nochar', { role: null }), q('slot', { standing: 'ROSTER' })];
+    expect(standbyLine(rows, 'dps').map((r) => r.id)).toEqual(['melee', 'ranged']);
+    expect(standbyLine(rows, null).map((r) => r.id)).toEqual(['nochar']);
+    expect(standbyLine(rows, 'tank').map((r) => r.id)).toEqual(['tank']);
+  });
+});
+
+describe('nextInLine', () => {
+  it("picks the first raider's Accept on that role's stand-by", () => {
+    expect(nextInLine([q('second', { queuedAt: t(2) }), q('first', { queuedAt: t(1) }), q('healer', { role: 'healer', queuedAt: t(0) })], 'tank')?.id).toBe('first');
+  });
+
+  it('skips Tentatives, socials, members moved off by an officer and members who left the guild', () => {
+    const rows = [
+      q('tentative', { response: 'tentative', queuedAt: t(0) }),
+      q('moved-off', { movedOffAt: t(0), queuedAt: t(0) }),
+      q('left', { inGuild: false, queuedAt: t(0) }),
+      q('social', { rank: 'SOCIAL', queuedAt: t(0) }),
+      q('picked', { queuedAt: t(5) }),
+    ];
+    expect(nextInLine(rows, 'tank')?.id).toBe('picked');
+  });
+
+  it('picks nobody when nobody qualifies', () => {
+    expect(nextInLine([q('tentative', { response: 'tentative' }), q('social', { rank: 'SOCIAL' }), q('moved-off', { movedOffAt: t(0) })], 'tank')).toBeNull();
+    expect(nextInLine([], 'dps')).toBeNull();
+  });
+});
