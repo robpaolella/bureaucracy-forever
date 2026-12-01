@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => {
     tx,
     seriesFind: vi.fn(), seriesUpdate: vi.fn(), templateFind: vi.fn(),
     raidFindMany: vi.fn(), raidUpdate: vi.fn(), raidDeleteMany: vi.fn(),
-    transaction: vi.fn(), lock: vi.fn(), enqueue: vi.fn(), generate: vi.fn(),
+    transaction: vi.fn(), lock: vi.fn(), enqueue: vi.fn(), generate: vi.fn(), editRoleNumbers: vi.fn(),
   };
 });
 
@@ -20,6 +20,7 @@ vi.mock('@/lib/db', () => ({ db: {
 } }));
 vi.mock('@/lib/loot-blocks', () => ({ lockReserveTier: mocks.lock }));
 vi.mock('@/lib/outbox', () => ({ enqueue: mocks.enqueue }));
+vi.mock('@/lib/raid-edit', () => ({ editRoleNumbers: mocks.editRoleNumbers }));
 vi.mock('@/lib/tick', () => ({ generateInstances: mocks.generate, rosterUserIds: async () => [] }));
 
 import { PATCH } from './route';
@@ -27,7 +28,8 @@ import { PATCH } from './route';
 const SERIES = { id: 's1', templateId: 'tier-b', weekday: 4, startTime: '20:00', durationMin: 180, notes: null, postAheadDays: 14, lockMinutesBefore: 120, horizonWeeks: 4, active: true, skippedDates: [], createdById: 'u' };
 const FUTURE = new Date('2099-03-04T12:00:00Z');
 const PAST = new Date('2001-03-04T12:00:00Z');
-const raid = (id: string, templateId: string | null, extra: Record<string, unknown> = {}) => ({ id, startsAt: FUTURE, discordThreadId: null, templateId, ...extra });
+const NUMBERS = { tank: 4, healer: 10, dps: 26 };
+const raid = (id: string, templateId: string | null, extra: Record<string, unknown> = {}) => ({ id, startsAt: FUTURE, discordThreadId: null, templateId, requirements: NUMBERS, ...extra });
 const patch = (body: Record<string, unknown> = {}) => PATCH(
   new Request('https://example.test/api/raid-series/s1', { method: 'PATCH', body: JSON.stringify(body) }),
   { params: Promise.resolve({ id: 's1' }) },
@@ -42,6 +44,7 @@ describe('PATCH /api/raid-series/:id moving future raids', () => {
     mocks.templateFind.mockReset().mockResolvedValue({ id: 'tier-b', name: 'Tier B', requirements: { tank: 4, healer: 10, melee: 12, ranged: 14 }, active: true });
     mocks.generate.mockReset().mockResolvedValue(0);
     mocks.transaction.mockReset().mockImplementation(async (fn: (tx: typeof mocks.tx) => unknown) => fn(mocks.tx));
+    mocks.editRoleNumbers.mockReset().mockImplementation((_tx, _id, _before, _after, write: () => unknown) => write());
   });
 
   it('moves raids that are already on the tier without a transaction or a tier lock', async () => {
@@ -52,6 +55,16 @@ describe('PATCH /api/raid-series/:id moving future raids', () => {
     expect(mocks.lock).not.toHaveBeenCalled();
     expect(mocks.raidUpdate).toHaveBeenCalledTimes(2);
     expect(mocks.enqueue).toHaveBeenCalledTimes(1);
+  });
+
+  it('moves a raid whose numbers the template raises in a transaction, through the role-number edit', async () => {
+    mocks.raidFindMany.mockResolvedValue([raid('r1', 'tier-b', { requirements: { tank: 3, healer: 10, dps: 26 } }), raid('r2', 'tier-b')]);
+    expect(await (await patch()).json()).toMatchObject({ moved: 2 });
+    expect(mocks.transaction).toHaveBeenCalledTimes(1);
+    expect(mocks.editRoleNumbers).toHaveBeenCalledTimes(1);
+    expect(mocks.editRoleNumbers.mock.calls[0].slice(1, 4)).toEqual(['r1', { tank: 3, healer: 10, dps: 26 }, NUMBERS]);
+    expect(mocks.tx.raid.update).toHaveBeenCalledTimes(1);
+    expect(mocks.raidUpdate).toHaveBeenCalledTimes(1);
   });
 
   it('copies an old-shape template onto its raids as exactly tank, healer and DPS', async () => {
