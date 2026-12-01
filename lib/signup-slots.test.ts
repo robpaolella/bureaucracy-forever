@@ -45,6 +45,10 @@ describe('slots', () => {
     expect(over).toEqual({ tank: 1, healer: 0, dps: 1 });
   });
 
+  it('counts held core slots above the number as over, even with no slot rows', () => {
+    expect(overBy({ tank: 1, healer: 2, dps: 1 }, { tank: 2, healer: 1, dps: 0 }, [{ standing: 'ROSTER', response: 'accept', role: 'healer' }])).toEqual({ tank: 1, healer: 0, dps: 0 });
+  });
+
   it('lists only the roles a new number raises', () => {
     expect(raisedRoles({ tank: 2, healer: 4, dps: 10 }, { tank: 3, healer: 3, dps: 10 })).toEqual(['tank']);
     expect(raisedRoles({ tank: 2, healer: 4, dps: 10 }, { tank: 1, healer: 4, dps: 9 })).toEqual([]);

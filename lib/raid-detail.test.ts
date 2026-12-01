@@ -76,7 +76,12 @@ describe('splitStanding', () => {
 describe('overByRole', () => {
   it('reports a lowered number as over by 1 without moving anyone', () => {
     const rows = [row({ userId: 'a', role: 'tank', response: 'accept' }), row({ userId: 'b', role: 'tank', response: 'accept' }), row({ userId: 'c', role: 'tank', standing: 'BENCH', response: 'accept' })];
-    expect(overByRole({ tank: 1, healer: 0, dps: 0 }, rows)).toEqual({ tank: 1, healer: 0, dps: 0 });
+    expect(overByRole({ tank: 1, healer: 0, dps: 0 }, { tank: 0, healer: 0, dps: 0 }, rows)).toEqual({ tank: 1, healer: 0, dps: 0 });
+  });
+
+  it('counts held core slots as taken', () => {
+    const rows = [row({ userId: 'a', role: 'tank', response: 'accept' })];
+    expect(overByRole({ tank: 1, healer: 0, dps: 0 }, { tank: 1, healer: 0, dps: 0 }, rows)).toEqual({ tank: 1, healer: 0, dps: 0 });
   });
 });
 

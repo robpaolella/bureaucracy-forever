@@ -1,6 +1,7 @@
 import 'server-only';
 
 import { db } from '@/lib/db';
+import { heldSlots } from '@/lib/core-hold';
 import { characterBrought, MAIN_CHARACTER } from '@/lib/signup-character';
 import { COMPOSITION_ROLES, type Role } from '@/lib/design/class-colors';
 import { lootEnabled } from '@/lib/flags';
@@ -18,8 +19,6 @@ const viewerCharacter = (c: { id: string; name: string; class: string; spec: str
 /** The brought character also carries its level (SYNC-SPEC §4); stale levels read as unknown. */
 type BroughtCharacter = ViewerCharacter & ReturnType<typeof levelForBot>;
 const BROUGHT = { select: { ...MAIN_CHARACTER.select, level: true, levelCheckedAt: true } } as const;
-/** Held core slots count as none until core characters (#617). */
-const NO_HELD: Composition = { tank: 0, healer: 0, dps: 0 };
 
 export type RaidView = {
   id: string;
@@ -55,11 +54,12 @@ export async function loadRaidView(id: string, viewerDiscordId: string | null): 
       id: true, templateId: true, reservesAllowed: true, name: true, status: true, startsAt: true, locksAt: true, durationMin: true, notes: true, cancelReason: true, requirements: true, postedAt: true, discordThreadId: true, discordMessageId: true,
       template: { select: { name: true, short: true, size: true } },
       series: { select: { postAheadDays: true } },
-      signups: { select: { standing: true, response: true, attended: true, movedOffAt: true, character: BROUGHT, user: { select: { discordId: true, rank: true, reserves: { where: { raidId: id }, select: { kind: true } }, characters: { ...MAIN_CHARACTER, ...BROUGHT } } } } },
+      core: { select: { userId: true, characterId: true, releasedAt: true, character: { select: { raidRole: true } } } },
+      signups: { select: { userId: true, standing: true, response: true, attended: true, movedOffAt: true, character: BROUGHT, user: { select: { discordId: true, rank: true, reserves: { where: { raidId: id }, select: { kind: true } }, characters: { ...MAIN_CHARACTER, ...BROUGHT } } } } },
     },
   });
   if (!r) return null;
-  const rows = r.signups.map((s) => ({ standing: s.standing, response: (s.response?.toLowerCase() as RaidResponse | undefined) ?? null, role: (characterBrought(s)?.raidRole.toLowerCase() as Role | undefined) ?? null, attended: s.attended, character: characterBrought(s), discordId: s.user.discordId, rank: s.user.rank, movedOffAt: s.movedOffAt, trial: s.user.rank === 'TRIAL', kinds: s.user.reserves.map((x) => x.kind) }));
+  const rows = r.signups.map((s) => ({ userId: s.userId, characterId: characterBrought(s)?.id ?? null, standing: s.standing, response: (s.response?.toLowerCase() as RaidResponse | undefined) ?? null, role: (characterBrought(s)?.raidRole.toLowerCase() as Role | undefined) ?? null, attended: s.attended, character: characterBrought(s), discordId: s.user.discordId, rank: s.user.rank, movedOffAt: s.movedOffAt, trial: s.user.rank === 'TRIAL', kinds: s.user.reserves.map((x) => x.kind) }));
   const roster = rows.filter((s) => s.standing === 'ROSTER');
   const mine = viewerDiscordId ? rows.find((s) => s.discordId === viewerDiscordId) : undefined;
   const characters = mine ? await db.character.findMany({ where: { user: { discordId: viewerDiscordId! } },
@@ -70,7 +70,8 @@ export async function loadRaidView(id: string, viewerDiscordId: string | null): 
   const postAhead = (r.series?.postAheadDays ?? 14) * 24 * 3_600_000;
   // Stand-by (SYNC-SPEC §3): bench rows with Accept or Tentative.
   const standby = rows.filter((s) => s.standing === 'BENCH' && (s.response === 'accept' || s.response === 'tentative')).length;
-  const free = freeSlots(toComposition(r.requirements), NO_HELD, rows);
+  const holds = r.core.map((c) => ({ userId: c.userId, characterId: c.characterId, releasedAt: c.releasedAt, role: c.character.raidRole.toLowerCase() as Role }));
+  const free = freeSlots(toComposition(r.requirements), heldSlots(holds, rows), rows);
   return {
     id: r.id,
     name: r.name,
