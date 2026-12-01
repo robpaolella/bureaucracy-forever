@@ -49,6 +49,8 @@ const ownRow = async (tx: Tx, raidId: string, userId: string) => {
   const s = await tx.signup.findUnique({ where: { raidId_userId: { raidId, userId } }, select: SLOT_ROW });
   return s ? slotRow(s) : null;
 };
+// One query at a time: a transaction's client runs them in turn.
+const slotRows = async (tx: Tx, raidId: string) => (await tx.signup.findMany({ where: { raidId }, select: SLOT_ROW })).map(slotRow);
 const slotRaid = (tx: Tx, raidId: string): Promise<SlotRaid> =>
   tx.raid.findUniqueOrThrow({ where: { id: raidId }, select: { id: true, requirements: true, startsAt: true, status: true, cancelledAt: true } });
 
@@ -80,7 +82,8 @@ async function fillSlots(tx: Tx, raid: SlotRaid, rows: SlotRow[], roles: (Compos
  */
 async function placeSignup(tx: Tx, raidId: string, userId: string, before: SlotRow | null) {
   const now = new Date();
-  const [raid, rows] = await Promise.all([slotRaid(tx, raidId), tx.signup.findMany({ where: { raidId }, select: SLOT_ROW }).then((all) => all.map(slotRow))]);
+  const raid = await slotRaid(tx, raidId);
+  const rows = await slotRows(tx, raidId);
   const own = rows.find((r) => r.userId === userId);
   if (!own?.response) throw new Error('placeSignup needs an answered row');
   const role = slotRole(own.role);
@@ -111,7 +114,8 @@ export async function withdrawSignup(tx: Tx, raidId: string, userId: string, set
     await tx.signup.delete({ where: { id: before.id } });
   }
   if (!holdsSlot(before)) return;
-  const [raid, rows] = await Promise.all([slotRaid(tx, raidId), tx.signup.findMany({ where: { raidId }, select: SLOT_ROW }).then((all) => all.map(slotRow))]);
+  const raid = await slotRaid(tx, raidId);
+  const rows = await slotRows(tx, raidId);
   await fillSlots(tx, raid, rows, [slotRole(before.role)], new Date());
 }
 
