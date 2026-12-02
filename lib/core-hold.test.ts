@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { endHold, heldSlots, holdState, placeCoreAnswer, type CoreHold, type HoldEvent, type HoldSignup } from './core-hold';
+import { answerEvent, coreCharacterToBring, coreGoAhead, endHold, heldSlots, holdState, placeCoreAnswer, type CoreHold, type HoldEvent, type HoldSignup } from './core-hold';
 import { freeSlots, placeAnswer } from './signup-slots';
 
 const hold = (over: Partial<CoreHold> = {}): CoreHold => ({ userId: 'u1', characterId: 'core', role: 'healer', releasedAt: null, ...over });
@@ -136,5 +136,48 @@ describe('endHold', () => {
     expect(placeCoreAnswer(released, { response: 'accept', characterId: 'core' })).toBeNull();
     // Taking it off the list, or the character being deleted, still removes the row.
     expect(endHold(released, null, 'removed', true)).toEqual({ remove: true });
+  });
+});
+
+describe('coreCharacterToBring', () => {
+  it('brings the core character on an Accept or a Tentative with none chosen, ahead of the default', () => {
+    expect(coreCharacterToBring(hold(), 'accept', null)).toBe('core');
+    expect(coreCharacterToBring(hold(), 'tentative', null)).toBe('core');
+  });
+
+  it('leaves a chosen character, a Decline, an ended hold and no hold to the ordinary rules', () => {
+    expect(coreCharacterToBring(hold(), 'accept', 'alt')).toBeNull();
+    expect(coreCharacterToBring(hold(), 'absent', null)).toBeNull();
+    expect(coreCharacterToBring(released, 'accept', null)).toBeNull();
+    expect(coreCharacterToBring(null, 'accept', null)).toBeNull();
+  });
+});
+
+describe('coreGoAhead', () => {
+  it('needs it to decline or bring another character while the hold occupies a slot, an unanswered one included', () => {
+    for (const before of [null, signup({ response: null }), signup(), signup({ response: 'tentative' })]) {
+      expect(coreGoAhead(hold(), before, { response: 'absent', characterId: 'core' })).toBe('declined');
+      expect(coreGoAhead(hold(), before, { response: 'accept', characterId: 'alt' })).toBe('switched');
+      expect(coreGoAhead(hold(), before, { response: 'tentative', characterId: 'alt' })).toBe('switched');
+    }
+  });
+
+  it('needs none for an Accept or a Tentative with the core character', () => {
+    for (const response of ['accept', 'tentative'] as const) expect(coreGoAhead(hold(), signup(), { response, characterId: 'core' })).toBeNull();
+    expect(coreGoAhead(hold(), null, { response: 'tentative', characterId: 'core' })).toBeNull();
+  });
+
+  it('leaves a pending or ended hold to the ordinary rules: no core slot to give up', () => {
+    expect(coreGoAhead(hold(), signup({ characterId: 'alt' }), { response: 'absent', characterId: 'alt' })).toBeNull();
+    expect(coreGoAhead(hold(), signup({ response: 'absent' }), { response: 'accept', characterId: 'alt' })).toBeNull();
+    expect(coreGoAhead(released, signup(), { response: 'absent', characterId: 'core' })).toBeNull();
+  });
+});
+
+describe('answerEvent', () => {
+  it('is a Decline, another character, or nothing for the core character', () => {
+    expect(answerEvent(hold(), { response: 'absent', characterId: 'core' })).toBe('declined');
+    expect(answerEvent(hold(), { response: 'accept', characterId: 'alt' })).toBe('switched');
+    expect(answerEvent(hold(), { response: 'tentative', characterId: 'core' })).toBeNull();
   });
 });

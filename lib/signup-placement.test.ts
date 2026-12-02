@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { goAheadWarning, placeOf, placement, placementSentence, type Change, type Placed } from './signup-placement';
+import { coreWarning, goAheadWarning, placeOf, placement, placementSentence, type Change, type Placed } from './signup-placement';
 
 const row = (over: Partial<Placed> = {}): Placed => ({ standing: 'ROSTER', response: 'accept', role: 'healer', rank: 'RAIDER', movedOffAt: null, ...over });
 
@@ -45,7 +45,7 @@ describe('placement sentences', () => {
   });
 });
 
-// Word for word from SYNC-SPEC §8, Warning texts (non-core; core variants come with #625).
+// Word for word from SYNC-SPEC §8, Warning texts.
 describe('go-ahead warnings', () => {
   const change = (over: Partial<Change> = {}): Change => ({
     before: { standing: 'ROSTER', response: 'accept', role: 'healer' }, response: 'tentative', standing: 'BENCH', character: { name: 'Paper Trail', role: 'healer' }, ...over,
@@ -95,5 +95,36 @@ describe('go-ahead warnings', () => {
     // A slot with no character (kept from before 609) has no role to give up.
     expect(goAheadWarning(change({ before: { standing: 'ROSTER', response: 'accept', role: null }, response: 'absent', standing: 'ROSTER' }))).toBeNull();
     expect(goAheadWarning(change({ before: { standing: 'ROSTER', response: 'accept', role: null } }))).toBeNull();
+  });
+});
+
+describe('core placement sentences', () => {
+  const core = (state: 'unanswered' | 'answered' | 'pending' | 'ended') => ({ characterName: 'Red Tape', state });
+
+  it('says a core Accept or Tentative is in the core slot', () => {
+    expect(placementSentence(row(), core('answered'))).toBe("You're on the roster in your core slot with Red Tape.");
+    expect(placementSentence(row({ response: 'tentative' }), core('answered'))).toBe("You're Tentative and keep your core slot with Red Tape until an officer decides.");
+  });
+
+  it('says an unanswered core slot is held until lock-in, with or without a row', () => {
+    const held = 'Your core slot with Red Tape is held for you until roster lock-in. Accept to keep it.';
+    expect(placement(row({ response: null }), core('unanswered'))).toEqual({ place: null, placement: held });
+  });
+
+  it('uses the ordinary sentences once the hold is pending or ended', () => {
+    expect(placementSentence(row(), core('ended'))).toBe("You're on the roster as a Healer.");
+    expect(placementSentence(row({ standing: 'BENCH' }), core('ended'))).toBe("Healers are full. You're on stand-by; we'll message you if a slot opens.");
+    expect(placementSentence(row({ role: 'tank' }), core('pending'))).toBe("You're on the roster as a Tank.");
+    expect(placementSentence(row({ response: 'absent' }), core('pending'))).toBeNull();
+  });
+});
+
+describe('core go-ahead warnings', () => {
+  it('warns declining a core slot', () => {
+    expect(coreWarning('declined', 'Red Tape', 'Red Tape')).toBe("Declining gives up your core slot with Red Tape. It may go to someone else, and it won't come back if you change your mind.");
+  });
+
+  it('warns switching away from the core character, naming both', () => {
+    expect(coreWarning('switched', 'Red Tape', 'Paper Trail')).toBe("Bringing Paper Trail gives up your core slot with Red Tape. Paper Trail signs up like anyone else, and the core slot won't come back if you change your mind.");
   });
 });
