@@ -185,6 +185,24 @@ describe.skipIf(process.env.RAID_SERIES_CORE_INTEGRATION !== '1')('series core l
     expect(await lists()).toEqual([['c1'], ['c2'], ['c2'], ['c1']]);
   });
 
+  it('a raid that starts while the edit waits on it is left alone', async () => {
+    const startsAt = new Date(Date.now() + 2000);
+    await db.raid.create({ data: { id: 'soon', name: 'soon', startsAt, locksAt: startsAt, durationMin: 180, templateId: 'tmpl', seriesId: 's1', requirements: { tank: 0, healer: 1, dps: 0 }, core: { create: { characterId: 'c1', userId: 'u1' } } } });
+    const other = await pool.connect();
+    try {
+      await other.query('BEGIN');
+      await other.query(`UPDATE "Raid" SET notes = 'held' WHERE id = 'soon'`);
+      const edit = editSeries({ core: ['c2'] });
+      await new Promise((resolve) => setTimeout(resolve, 3500));
+      await other.query('COMMIT');
+      expect((await edit).status).toBe(200);
+    } finally {
+      other.release();
+    }
+    expect(await coreOf('soon')).toEqual(['c1']);
+    expect(await lists()).toEqual([['c2'], ['c2'], ['c2'], ['c2']]);
+  });
+
   it('a failure on one raid rolls the whole edit back, messages included', async () => {
     await answer(raidIds[1], 2, { response: 'ACCEPT', standing: 'BENCH', characterId: 'c2', queuedAt: new Date() });
     // Adding c2 to the last raid fails after the earlier raids were already changed.

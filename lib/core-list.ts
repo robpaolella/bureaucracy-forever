@@ -213,9 +213,11 @@ export async function editSeriesCore(tx: Tx, seriesId: string, after: Date, next
   const warnings: CoreWarning[] = [];
   for (const { id } of later) {
     // Lock the raid row and read it again: one cancelled or started since the list was read is left alone.
-    const open = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "Raid" WHERE id = ${id} AND "cancelledAt" IS NULL AND status IN ('SCHEDULED', 'LOCKED') AND "startsAt" > ${now} FOR UPDATE`;
-    if (open.length === 0) continue;
-    warnings.push(...(await editCoreList(tx, id, next, now)));
+    // The clock is read after the lock is won: a wait on the row can run past a raid's start.
+    const [open] = await tx.$queryRaw<{ startsAt: Date }[]>`SELECT "startsAt" FROM "Raid" WHERE id = ${id} AND "cancelledAt" IS NULL AND status IN ('SCHEDULED', 'LOCKED') FOR UPDATE`;
+    const checkedAt = new Date();
+    if (!open || open.startsAt.getTime() <= checkedAt.getTime()) continue;
+    warnings.push(...(await editCoreList(tx, id, next, checkedAt)));
   }
   return warnings;
 }
