@@ -103,8 +103,9 @@ https://github.com/robpaolella/bureaucracy-forever/issues/609#issuecomment-73511
 
 With **Manage sign-ups** on, each stand-by row shows **Move to roster** (secondary button)
 and, on its own line below, the answer dropdown: a select labelled "Answer for them: <name>"
-with the options No answer yet, Accept, Tentative and Absent, as built in
-`components/raid/StandbyCard.tsx` (`AnswerFor`). This matches the phone hint "Shows answer
+with the options No answer yet, Accepted, Tentative and Absent, as built in
+`components/raid/StandbyCard.tsx` (`AnswerFor`). It is the same `AnswerFor` dropdown, with
+the same wording, as the roster rows. This matches the phone hint "Shows answer
 controls and moves on each row and on stand-by." Where the pictures in `index.html` and
 `screenshots/` show only Move to roster, this decision wins. The pictures are not redrawn.
 
