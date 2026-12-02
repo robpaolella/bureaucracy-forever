@@ -89,7 +89,7 @@ export function CorePicker({ options, failed = false, picked, onChange, requirem
                 className="flex min-h-11 w-full items-center gap-3 rounded-control border border-line-strong bg-ink-700 px-4 py-2.5 text-left transition-[filter] duration-[120ms] hover:brightness-110"
               >
                 <span className="flex-1 text-[15px] font-semibold text-fg">{CORE_PICKER.roles[role].plural}</span>
-                {rows.length > slots && <StatusPill tone="warn">{CORE_PICKER.over(rows.length - slots)}</StatusPill>}
+                {rows.length > slots && <StatusPill tone="warn" className="shrink-0 whitespace-nowrap">{CORE_PICKER.over(rows.length - slots)}</StatusPill>}
                 <span className="tabular whitespace-nowrap text-sm text-fg-2">{CORE_PICKER.rolePicked(rows.length, slots)}</span>
                 <svg width="8" height="12" viewBox="0 0 8 12" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" className="shrink-0 text-fg-3" aria-hidden>
                   <path d="M2 2l4 4-4 4" />
@@ -168,7 +168,7 @@ function RoleWindow({ role, options, picked, onChange, slots, onClose }: WindowP
           </h2>
           <p className="flex flex-wrap items-center gap-2 text-sm text-fg-2">
             <span className="tabular">{CORE_PICKER.rolePicked(count, slots)}</span>
-            {count > slots && <StatusPill tone="warn">{CORE_PICKER.over(count - slots)}</StatusPill>}
+            {count > slots && <StatusPill tone="warn" className="shrink-0 whitespace-nowrap">{CORE_PICKER.over(count - slots)}</StatusPill>}
           </p>
           <p className="text-small text-fg-3">{CORE_PICKER.windowHint}</p>
         </div>
