@@ -44,12 +44,12 @@ export async function unansweredCore(client: Pick<Tx, 'raidCore'>, raidId: strin
 }
 
 /** The lock-in step for one raid as read, so a raid edited since then (moved, cancelled, locked in) is left alone. */
-export type LockInRaid = { id: string; startsAt: Date; lockInHours: number };
+export type LockInRaid = { id: string; startsAt: Date; lockInHours: number; discordThreadId: string | null };
 
 /**
  * Locks a raid in (§6 step 3b) once: guarded on `lockedInAt` still null and the raid as read,
  * under the raid slot lock. Releases the unanswered holds with "core slot released", ends the
- * pending ones quietly and fills the freed slots, all in the same transaction. The officers'
+ * pending ones quietly, fills the freed slots and refreshes the raid post, all in the same transaction. The officers'
  * lock-in summary is #619. Returns whether this call locked it in.
  */
 export async function lockInRaid(raid: LockInRaid, now: Date): Promise<boolean> {
@@ -74,6 +74,7 @@ export async function lockInRaid(raid: LockInRaid, now: Date): Promise<boolean> 
       await enqueue('raid.core.released', { raidId: raid.id, discordId: discordIds.get(hold.userId), characterName: names.get(hold.characterId), role }, tx);
     }
     if (freed.length > 0) await fillSlots(tx, await slotRaid(tx, raid.id), rows, freed, now);
+    if (raid.discordThreadId) await enqueue('raid.update', { raidId: raid.id }, tx);
     return true;
   });
 }

@@ -103,10 +103,12 @@ describe.skipIf(process.env.CORE_LOCKIN_INTEGRATION !== '1')('lock-in and core r
       expect(await row(2)).toMatchObject({ standing: 'ROSTER' });
       expect(await row(3)).toMatchObject({ response: 'TENTATIVE', standing: 'ROSTER' });
       expect(await jobs('raid.slot.given')).toEqual([{ raidId, discordId: id(2), characterName: 'Sample Nc', role: 'healer', byOfficer: false }]);
+      expect(await jobs('raid.update')).toEqual([{ raidId }]);
       // A second tick does nothing.
       expect((await runTick(new Date(lockIn.getTime() + 60_000))).lockedIn).toBe(0);
       expect(await jobs('raid.core.released')).toHaveLength(1);
       expect(await jobs('raid.slot.given')).toHaveLength(1);
+      expect(await jobs('raid.update')).toHaveLength(1);
       expect((await raidRow()).lockedInAt).toEqual(lockIn);
     });
 
@@ -118,6 +120,13 @@ describe.skipIf(process.env.CORE_LOCKIN_INTEGRATION !== '1')('lock-in and core r
       expect(await jobs('raid.core.released')).toEqual([]);
     });
 
+    it('leaves the raid post alone when lock-in ends no hold', async () => {
+      await makeCore(['c3']);
+      await answer(3, { response: 'ACCEPT', standing: 'ROSTER', characterId: 'c3' });
+      expect((await runTick(lockIn)).lockedIn).toBe(1);
+      expect(await jobs('raid.update')).toEqual([]);
+    });
+
     it('queues each message in the same transaction as the change, so a failure changes and sends nothing', async () => {
       await lineUp();
       state.failOn = 'raid.slot.given';
@@ -125,6 +134,7 @@ describe.skipIf(process.env.CORE_LOCKIN_INTEGRATION !== '1')('lock-in and core r
       expect((await raidRow()).lockedInAt).toBeNull();
       expect((await core()).every((c) => c.releasedAt === null)).toBe(true);
       expect(await jobs('raid.core.released')).toEqual([]);
+      expect(await jobs('raid.update')).toEqual([]);
       expect(await row(2)).toMatchObject({ standing: 'BENCH' });
       state.failOn = null;
       expect((await runTick(lockIn)).lockedIn).toBe(1);
