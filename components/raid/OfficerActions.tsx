@@ -5,6 +5,8 @@ import { useId, useState, type FormEvent } from 'react';
 import { Button, ButtonLink, Field, Modal, Select, Sheet, Textarea, Toggle, useToast, type ToastData } from '@/components/ui';
 import { lockOffsetMinutes, raidToInput, RESPONSES, type RaidCard, type RaidInput, type RaidResponse, type RaidTemplateOption } from '@/lib/raids';
 import { cn } from '@/lib/cn';
+import { GUILD_TIMEZONE } from '@/lib/config';
+import { WEEKDAY_NAMES, zonedParts } from '@/lib/time';
 import { SAVE_FAILED } from '@/content/calendar';
 import { OFFICER_ACTIONS, onBehalfToast, RAID_TOASTS } from '@/content/raid';
 import { useManageSignups } from './ManageSignups';
@@ -61,13 +63,15 @@ export function OfficerActions({ raid, members, past, threadUrl, fromSeries, tem
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const { on: managing, setOn: setManaging } = useManageSignups();
+  // "Thursday Onyxia's Lair": the weekday in guild time and the template, as the series is named in the planner.
+  const seriesName = `${WEEKDAY_NAMES[zonedParts(new Date(raid.startsAt), GUILD_TIMEZONE).weekday]} ${template?.name ?? raid.name}`;
   const canManage = !past && !raid.cancelled;
   const sheetId = useId();
   const reasonId = useId();
 
-  async function saveEdit(input: RaidInput): Promise<string | null> {
+  async function saveEdit(input: RaidInput, coreScope?: 'this' | 'future'): Promise<string | null> {
     try {
-      const res = await patchRaid(raid.id, input);
+      const res = await patchRaid(raid.id, coreScope ? { ...input, coreScope } : input);
       if (!res.ok) return failureMessage(res);
       const saved = (await res.json().catch(() => null)) as { name?: string } | null;
       setEditing(false);
@@ -208,7 +212,7 @@ export function OfficerActions({ raid, members, past, threadUrl, fromSeries, tem
       </div>
 
       <Modal open={editing} onClose={() => setEditing(false)} title={OFFICER_ACTIONS.editTitle}>
-        {editing && <RaidForm raidId={raid.id} initial={raidToInput({ ...raid, templateId: template?.id })} templates={template ? [{ ...template, durationMin: raid.durationMin, requirements: raid.requirements }] : templates} templateLocked={template !== null} lootOn={lootOn} openUntilStart={openUntilStart} lockMinutes={raid.locksAt ? lockOffsetMinutes(new Date(raid.startsAt), new Date(raid.locksAt)) : undefined} submitLabel={OFFICER_ACTIONS.save} onSubmit={saveEdit} onCancel={() => setEditing(false)} />}
+        {editing && <RaidForm raidId={raid.id} seriesName={fromSeries ? seriesName : undefined} initial={raidToInput({ ...raid, templateId: template?.id })} templates={template ? [{ ...template, durationMin: raid.durationMin, requirements: raid.requirements }] : templates} templateLocked={template !== null} lootOn={lootOn} openUntilStart={openUntilStart} lockMinutes={raid.locksAt ? lockOffsetMinutes(new Date(raid.startsAt), new Date(raid.locksAt)) : undefined} submitLabel={OFFICER_ACTIONS.save} onSubmit={saveEdit} onCancel={() => setEditing(false)} />}
       </Modal>
 
       <Modal
