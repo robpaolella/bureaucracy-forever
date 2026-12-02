@@ -131,6 +131,30 @@ describe.skipIf(process.env.SIGNUP_CORE_INTEGRATION !== '1')('core characters in
       expect(await hold()).toEqual({ releasedAt: null, releaseReason: null });
     });
 
+    it('brings the core character the list names once the answer has the slot lock, after an officer\'s edit it waited on', async () => {
+      const holder = await pool.connect();
+      try {
+        await holder.query('BEGIN');
+        await holder.query("SELECT pg_advisory_xact_lock(hashtext('raid-slots'), hashtext('raid'))");
+        // The answer reads Sample Red as core, then waits while the officer replaces it with Sample Paper.
+        const answering = web(1, { response: 'accept' });
+        for (let i = 0; i < 200; i++) {
+          const { rows } = await pool.query("SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted");
+          if (rows[0].n > 0) break;
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+        await holder.query(`DELETE FROM "RaidCore" WHERE "raidId" = 'raid'`);
+        await holder.query(`INSERT INTO "RaidCore" ("id", "raidId", "characterId", "userId") VALUES ('core-b', 'raid', 'alt1', 'u1')`);
+        await holder.query('COMMIT');
+        const res = await answering;
+        expect(res.status).toBe(200);
+        expect(await res.json()).toMatchObject({ characterId: 'alt1', place: 'roster', placement: "You're on the roster in your core slot with Sample Paper." });
+      } finally {
+        holder.release();
+      }
+      expect(await db.raidCore.findMany({ select: { characterId: true, releasedAt: true } })).toEqual([{ characterId: 'alt1', releasedAt: null }]);
+    });
+
     it('makes a pending hold occupy when the member switches to the core character, with no go-ahead', async () => {
       await seed(1, { characterId: 'alt1', standing: 'ROSTER', queuedAt: at(100) });
       await seed(2, { characterId: 'c2', standing: 'ROSTER', queuedAt: at(90) });
