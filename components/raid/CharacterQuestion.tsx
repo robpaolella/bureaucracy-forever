@@ -23,8 +23,9 @@ type Respond = (raidId: string, response: RaidResponse | null, remember?: boolea
  * characters and no default makes a first Accept or Tentative (the answer that would
  * otherwise bring the default or the main).
  */
-export function asksCharacter(characters: readonly unknown[], defaultId: string | null, previous: RaidResponse | null, next: RaidResponse): boolean {
-  return characters.length > 1 && defaultId === null && isFirstAnswer(previous, next);
+export function asksCharacter(characters: readonly unknown[], defaultId: string | null, previous: RaidResponse | null, next: RaidResponse, coreHold = false): boolean {
+  // An active core hold brings the core character, ahead of the default (decision 17).
+  return characters.length > 1 && defaultId === null && !coreHold && isFirstAnswer(previous, next);
 }
 
 /** The window that asks before signing up with, or bringing, a character known to be under level 60. */
@@ -69,7 +70,7 @@ export function useCharacterQuestion(characters: QuestionCharacter[], defaultId:
   const [confirming, setConfirming] = useState<{ raid: RaidCard; response: Answer; character: QuestionCharacter } | null>(null);
 
   const answer = useCallback((raid: RaidCard, response: RaidResponse | null) => {
-    if (response && response !== 'absent' && asksCharacter(characters, defaultId, raid.mine, response)) {
+    if (response && response !== 'absent' && asksCharacter(characters, defaultId, raid.mine, response, raid.coreHold === true)) {
       setChosenId((characters.find((c) => c.isMain) ?? characters[0]).id);
       setMakeDefault(false);
       setAsked({ raid, response });

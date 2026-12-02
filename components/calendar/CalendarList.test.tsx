@@ -61,6 +61,23 @@ describe('CalendarList character question', () => {
   });
 });
 
+describe('CalendarList core hold', () => {
+  it('brings the core character with no question, even with several characters and no default', async () => {
+    fetcher.mockResolvedValue({ ok: true, status: 200, json: async () => ({ response: 'accept', characterId: 'alt', counts: raid.counts }) });
+    await render({ raids: [{ ...raid, coreHold: true }] });
+    await click(button('Accept'));
+    expect(host.querySelector('dialog')!.open).toBe(false);
+    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({ response: 'accept' });
+  });
+
+  it('still asks a member whose hold is not active', async () => {
+    await render({ raids: [{ ...raid, coreHold: false }] });
+    await click(button('Accept'));
+    expect(host.querySelector('dialog')!.open).toBe(true);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+});
+
 describe('CalendarList place', () => {
   const place = { tone: 'closed' as const, pill: 'Stand-by', text: 'x', answer: 'accept' as const };
   const pills = () => [...host.querySelectorAll('ol li')].map((li) => li.querySelector('h2 + div')?.textContent ?? null);
