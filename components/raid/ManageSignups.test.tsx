@@ -76,11 +76,12 @@ describe('Manage sign-ups', () => {
     expect(button('Nudge core members')).toBeDefined();
   });
 
-  it('on: slot rows with an answer get Move to stand-by, and rows without one do not', async () => {
+  it('on: slot rows with an answer and held core slots get Move to stand-by, and other rows without an answer do not', async () => {
     await render();
     expect(moveButtons()).toHaveLength(0);
     await flip();
-    expect(moveButtons()).toHaveLength(1);
+    expect(moveButtons()).toHaveLength(2);
+    expect(moveButtons().map((b) => b.closest('li')?.textContent)).toEqual([expect.stringContaining('Rostered'), expect.stringContaining('Held')]);
   });
 
   it('on: every slot row and the heading keep the move column\'s space, so rows line up', async () => {

@@ -186,7 +186,10 @@ export async function moveSignup(tx: Tx, input: { raidId: string; userId: string
   if (raid.cancelledAt || raid.status === 'DONE' || raid.status === 'CANCELLED') return { ok: false, status: 409, reason: MOVE_REASONS.over };
   const rows = await slotRows(tx, input.raidId);
   const row = rows.find((r) => r.userId === input.userId);
-  if (!row) return { ok: false, status: 404, reason: MOVE_REASONS.noRow };
+  // An unanswered core holder holds a slot without answering, and may have no row at all.
+  const hold = input.standing === 'BENCH' ? await ownHold(tx, raid.id, input.userId) : null;
+  const unansweredHold = hold && (!row || !holdsSlot(row)) && holdState(hold, row ?? null) === 'unanswered' ? hold : null;
+  if (!row && !unansweredHold) return { ok: false, status: 404, reason: MOVE_REASONS.noRow };
   const giveSlot = async (to: SlotRow): Promise<GivenSlot> => {
     await tx.signup.update({ where: { id: to.id }, data: { standing: 'ROSTER', movedOffAt: null } });
     to.standing = 'ROSTER';
@@ -195,10 +198,13 @@ export async function moveSignup(tx: Tx, input: { raidId: string; userId: string
     return { row: to, role: slotRole(to.role), byOfficer: true };
   };
   if (input.standing === 'ROSTER') {
+    if (!row) return { ok: false, status: 404, reason: MOVE_REASONS.noRow };
     if (row.standing === 'ROSTER') return { ok: true, changed: false };
     await giveSlot(row);
     return { ok: true, changed: true };
   }
+  if (unansweredHold) return moveUnansweredHold(tx, raid, rows, row, unansweredHold, input.replacementUserId, giveSlot);
+  if (!row) return { ok: false, status: 404, reason: MOVE_REASONS.noRow };
   if (!holdsSlot(row)) {
     if (row.standing === 'BENCH') return { ok: true, changed: false };
     return { ok: false, status: 409, reason: MOVE_REASONS.notAnswered };
@@ -215,6 +221,26 @@ export async function moveSignup(tx: Tx, input: { raidId: string; userId: string
   await enqueue('raid.standby.moved', { raidId: raid.id, discordId: row.discordId, characterName: row.characterName, role }, tx);
   const given = replacement ? [await giveSlot(replacement)] : [];
   await fillSlots(tx, raid, rows, replacement ? [freed] : [role, freed], now, { ended: [ended], given });
+  return { ok: true, changed: true };
+}
+
+/**
+ * Moving an unanswered core holder to stand-by: their hold ends (`OFFICER`) and the slot goes to
+ * the replacement or a fill. Their answer stays empty, so they get no "moved to stand-by" message
+ * (they aren't on stand-by); the row, made if they had none, keeps `movedOffAt` so they are never
+ * moved back automatically, as for a withdrawn answer. Call under the raid slot lock.
+ */
+async function moveUnansweredHold(tx: Tx, raid: SlotRaid, rows: SlotRow[], row: SlotRow | undefined, hold: Held, replacementUserId: string | null, giveSlot: (to: SlotRow) => Promise<GivenSlot>): Promise<MoveResult> {
+  const role = slotRole(hold.role);
+  const replacement = replacementUserId ? standbyLine(rows, role).find((r) => r.userId === replacementUserId) : null;
+  if (replacementUserId && !replacement) return { ok: false, status: 409, reason: MOVE_REASONS.replacement };
+  const now = new Date();
+  if (row) await tx.signup.update({ where: { id: row.id }, data: { movedOffAt: now } });
+  else await tx.signup.create({ data: { raidId: raid.id, userId: hold.userId, standing: 'ROSTER', response: null, source: 'WEB', movedOffAt: now } });
+  const { freed, ended } = await endOwnHold(tx, hold, row ?? null, 'officer', raid.lockedInAt !== null, now);
+  if (row) row.movedOffAt = now;
+  const given = replacement ? [await giveSlot(replacement)] : [];
+  await fillSlots(tx, raid, rows, [freed], now, { ended: [ended], given });
   return { ok: true, changed: true };
 }
 

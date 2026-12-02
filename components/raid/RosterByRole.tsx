@@ -108,7 +108,7 @@ export function RosterByRole({ raidId, rows, now, canAnswerFor, showAttendance, 
                       {canMove && <ManageGate managing={<span className="w-[148px]" />} viewing={null} />}
                     </li>
                     {group.rows.map((row) => (
-                      <Row key={row.userId} raidId={raidId} row={row} at={at} canAnswerFor={canAnswerFor} showAttendance={showAttendance} mine={row.userId === me} canMove={canMove} move={canMove && group.role !== 'none' && (row.response === 'accept' || row.response === 'tentative') ? { role: group.role, ...replacementChoices(standby, group.role) } : null} />
+                      <Row key={row.userId} raidId={raidId} row={row} at={at} canAnswerFor={canAnswerFor} showAttendance={showAttendance} mine={row.userId === me} canMove={canMove} move={canMove && group.role !== 'none' && (row.response === 'accept' || row.response === 'tentative' || row.held) ? { role: group.role, ...replacementChoices(standby, group.role) } : null} />
                     ))}
                   </ul>
                 )}
