@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { lockRaidSlots } from '@/lib/character-switch';
 import { checkedCoreList, editSeriesCore, overWarnings, sameCoreList, seriesOverlapWarnings, type CoreCandidate, type CoreWarning } from '@/lib/core-list';
 import { db } from '@/lib/db';
 import type { Prisma } from '@/lib/generated/prisma/client';
@@ -63,6 +64,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     const next = core;
     edited = await db.$transaction(async (tx) => {
       await tx.raidSeries.update({ where: { id }, data: value });
+      // Each changed posted raid, a detached or locked one too, gets its refresh here, with its change.
       return editSeriesCore(tx, id, now, next, now);
     }, { isolationLevel: 'ReadCommitted' });
   } else {
@@ -120,7 +122,9 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     for (;;) {
       const outcome = await db.$transaction(async (tx) => {
         for (const tier of held) await lockReserveTier(tx, tier);
-        const owned = await tx.raid.findMany({ where: ownedWhere, select: ownedSelect });
+        // Every raid's slot lock, by id, before any row changes (lockRaidSlots).
+        const owned = await tx.raid.findMany({ where: ownedWhere, select: ownedSelect, orderBy: { id: 'asc' } });
+        for (const raid of owned) await lockRaidSlots(tx, raid.id);
         const needed = tiersToLock(owned, template.id);
         if (needed.some((tier) => !held.includes(tier))) return { retry: needed, count: null };
         let count = 0;

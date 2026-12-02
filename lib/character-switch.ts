@@ -33,9 +33,12 @@ const slotsBefore = new WeakMap<Tx, Map<string, SlotState | null>>();
 /**
  * Slot changes for one raid happen one at a time (SYNC-SPEC §7: two Accepts for the last slot
  * end with one slot and one stand-by). Lock order everywhere: the member's sign-up lock
- * (`lockSignup`), the reserve tier lock, this raid slot lock, then the sign-up rows. Every slot
- * change takes it before changing anything, so the first lock in a transaction also notes a
- * locked-in raid's slots as they were before the change.
+ * (`lockSignup`), the reserve tier lock, this raid slot lock, then the Raid row (an update or
+ * `lockOpenRaid`), then the sign-up rows. A change to several raids takes every slot lock, by
+ * ascending raid id, before any Raid row, also by ascending id (#657: the reverse order
+ * deadlocks against lock-in, edits and roster settlement). Every slot change takes it before
+ * changing anything, so the first lock in a transaction also notes a locked-in raid's slots as
+ * they were before the change.
  */
 export async function lockRaidSlots(tx: Tx, raidId: string) {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('raid-slots'), hashtext(${raidId}))`;
