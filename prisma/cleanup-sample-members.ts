@@ -75,6 +75,9 @@ export type Dependents = {
   signups: { id: string; userId: string; characterId: string | null; setByUserId: string | null }[];
   /** Reserves of sample members or on sample characters. */
   reserves: { id: string; userId: string; characterId: string; setById: string | null }[];
+  /** Raid and series core-list places of sample members or on sample characters; they cascade with them. */
+  raidCore: { id: string; userId: string; characterId: string }[];
+  seriesCore: { id: string; userId: string; characterId: string }[];
   /** Awards to sample members or sample characters. */
   awards: { id: string; userId: string | null; characterId: string | null; characterName: string | null; itemId: number; recordedById: string; voidedById: string | null }[];
   /** Notes written by sample members, and every note on a sample application. */
@@ -87,7 +90,7 @@ export type Dependents = {
   realNames: Map<string, string>;
 };
 
-type MemberSummary = { name: string; characters: number; availability: number; signups: number; reserves: number; awards: number; notes: number };
+type MemberSummary = { name: string; characters: number; availability: number; signups: number; reserves: number; raidCore: number; seriesCore: number; awards: number; notes: number };
 type ApplicationSummary = { name: string; notes: number; messages: number; interviews: number };
 
 export type Plan = {
@@ -102,7 +105,7 @@ export type Plan = {
   deletes: { userIds: string[]; applicationIds: string[]; awardIds: string[]; noteIds: string[] };
   /** Every row the delete removes, cascades included, as `table:id`. */
   rowIds: string[];
-  totals: Record<'members' | 'characters' | 'availability' | 'signups' | 'reserves' | 'awards' | 'applications' | 'notes' | 'messages' | 'interviews', number>;
+  totals: Record<'members' | 'characters' | 'availability' | 'signups' | 'reserves' | 'raidCore' | 'seriesCore' | 'awards' | 'applications' | 'notes' | 'messages' | 'interviews', number>;
 };
 
 /** Sorts every dependent row into deleted with the sample, blocking, or for information. */
@@ -118,7 +121,7 @@ export function buildPlan(members: MemberRow[], applications: ApplicationRow[], 
   const blocking: string[] = [];
   const info: string[] = [];
   const rowIds = new Set<string>();
-  const perMember = new Map(members.map((m) => [m.id, { name: m.discordName, characters: 0, availability: 0, signups: 0, reserves: 0, awards: 0, notes: 0 }]));
+  const perMember = new Map(members.map((m) => [m.id, { name: m.discordName, characters: 0, availability: 0, signups: 0, reserves: 0, raidCore: 0, seriesCore: 0, awards: 0, notes: 0 }]));
   const perApp = new Map(applications.map((a) => [a.id, { name: a.character, notes: 0, messages: 0, interviews: 0 }]));
   const awardIds: string[] = [];
   const noteIds: string[] = [];
@@ -142,6 +145,9 @@ export function buildPlan(members: MemberRow[], applications: ApplicationRow[], 
     else if (r.setById && !isSample(r.setById)) blocking.push(`A reserve for ${char} (${who(r.userId)}) set by ${who(r.setById)}.`);
     else { perMember.get(r.userId)!.reserves++; rowIds.add(`reserve:${r.id}`); }
   }
+  // A core place is deleted with its member or its character, whichever is sample; it never blocks.
+  for (const c of d.raidCore) { perMember.get(isSample(c.userId) ? c.userId : characterOwner.get(c.characterId)!)!.raidCore++; rowIds.add(`raidCore:${c.id}`); }
+  for (const c of d.seriesCore) { perMember.get(isSample(c.userId) ? c.userId : characterOwner.get(c.characterId)!)!.seriesCore++; rowIds.add(`raidSeriesCore:${c.id}`); }
   for (const a of d.awards) {
     const owner = a.userId && isSample(a.userId) ? a.userId : characterOwner.get(a.characterId ?? '');
     const char = a.characterName ?? characterName.get(a.characterId ?? '') ?? 'a sample member';
@@ -190,7 +196,8 @@ export function buildPlan(members: MemberRow[], applications: ApplicationRow[], 
     rowIds: [...rowIds],
     totals: {
       members: memberList.length, characters: sum(memberList, 'characters'), availability: sum(memberList, 'availability'),
-      signups: sum(memberList, 'signups'), reserves: sum(memberList, 'reserves'), awards: sum(memberList, 'awards'),
+      signups: sum(memberList, 'signups'), reserves: sum(memberList, 'reserves'),
+      raidCore: sum(memberList, 'raidCore'), seriesCore: sum(memberList, 'seriesCore'), awards: sum(memberList, 'awards'),
       applications: appList.length, notes: sum(memberList, 'notes') + sum(appList, 'notes'),
       messages: sum(appList, 'messages'), interviews: sum(appList, 'interviews'),
     },
@@ -209,7 +216,7 @@ export function describePlan(plan: Plan, deleted = false): string[] {
   const lines: string[] = [];
   const counts = (parts: Array<[number, string, string?]>) => parts.filter(([n]) => n > 0).map(([n, one, many]) => plural(n, one, many)).join(', ') || 'nothing attached';
   lines.push(`Sample members ${verb}: ${plan.members.length}`);
-  for (const m of plan.members) lines.push(`  ${m.name}: ${counts([[m.characters, 'character'], [m.availability, 'availability week'], [m.signups, 'raid signup'], [m.reserves, 'reserve'], [m.awards, 'loot award'], [m.notes, 'officer note written']])}`);
+  for (const m of plan.members) lines.push(`  ${m.name}: ${counts([[m.characters, 'character'], [m.availability, 'availability week'], [m.signups, 'raid signup'], [m.reserves, 'reserve'], [m.raidCore, 'raid core place'], [m.seriesCore, 'series core place'], [m.awards, 'loot award'], [m.notes, 'officer note written']])}`);
   lines.push('', `Sample applications ${verb}: ${plan.applications.length}`);
   for (const a of plan.applications) lines.push(`  ${a.name}: ${counts([[a.notes, 'officer note'], [a.messages, 'message'], [a.interviews, 'interview']])}`);
   if (plan.unsure.length) lines.push('', ...describeUnsure(plan));
@@ -222,7 +229,7 @@ export function describePlan(plan: Plan, deleted = false): string[] {
     for (const i of plan.info) lines.push(`  ${i}`);
   }
   const t = plan.totals;
-  lines.push('', `Total: ${plural(t.members, 'member')}, ${plural(t.characters, 'character')}, ${plural(t.availability, 'availability week')}, ${plural(t.signups, 'signup')}, ${plural(t.reserves, 'reserve')}, ${plural(t.awards, 'loot award')}, ${plural(t.applications, 'application')}, ${plural(t.notes, 'note')}, ${plural(t.messages, 'message')}, ${plural(t.interviews, 'interview')}.`);
+  lines.push('', `Total: ${plural(t.members, 'member')}, ${plural(t.characters, 'character')}, ${plural(t.availability, 'availability week')}, ${plural(t.signups, 'signup')}, ${plural(t.reserves, 'reserve')}, ${plural(t.raidCore, 'raid core place')}, ${plural(t.seriesCore, 'series core place')}, ${plural(t.awards, 'loot award')}, ${plural(t.applications, 'application')}, ${plural(t.notes, 'note')}, ${plural(t.messages, 'message')}, ${plural(t.interviews, 'interview')}.`);
   return lines;
 }
 
@@ -249,6 +256,8 @@ export async function loadPlan(db: Db): Promise<Plan> {
     availability: await db.availability.findMany({ where: { userId: { in: userIds } }, select: { userId: true } }),
     signups: await db.signup.findMany({ where: { OR: [{ userId: { in: userIds } }, { characterId: { in: characterIds } }, { setByUserId: { in: userIds } }] }, select: { id: true, userId: true, characterId: true, setByUserId: true } }),
     reserves: await db.reserve.findMany({ where: { OR: [{ userId: { in: userIds } }, { characterId: { in: characterIds } }] }, select: { id: true, userId: true, characterId: true, setById: true } }),
+    raidCore: await db.raidCore.findMany({ where: { OR: [{ userId: { in: userIds } }, { characterId: { in: characterIds } }] }, select: { id: true, userId: true, characterId: true } }),
+    seriesCore: await db.raidSeriesCore.findMany({ where: { OR: [{ userId: { in: userIds } }, { characterId: { in: characterIds } }] }, select: { id: true, userId: true, characterId: true } }),
     awards: await db.lootAward.findMany({ where: { OR: [{ userId: { in: userIds } }, { characterId: { in: characterIds } }] }, select: { id: true, userId: true, characterId: true, characterName: true, itemId: true, recordedById: true, voidedById: true } }),
     notes: await db.officerNote.findMany({ where: { OR: [{ authorId: { in: userIds } }, { applicationId: { in: appIds } }] }, select: { id: true, applicationId: true, authorId: true } }),
     messages: await db.applicantMessage.findMany({ where: { applicationId: { in: appIds } }, select: { id: true, applicationId: true, authorUserId: true } }),
@@ -277,7 +286,7 @@ async function applyPlan(tx: Prisma.TransactionClient, plan: Plan) {
   await tx.officerNote.deleteMany({ where: { id: { in: noteIds } } });
   await tx.lootAward.deleteMany({ where: { id: { in: awardIds } } });
   // Applications take their notes, messages and interviews; members their characters,
-  // availability, signups and reserves.
+  // availability, signups, reserves and core places.
   const apps = await tx.application.deleteMany({ where: { id: { in: applicationIds } } });
   const users = await tx.user.deleteMany({ where: { id: { in: userIds } } });
   return { applications: apps.count, members: users.count };
