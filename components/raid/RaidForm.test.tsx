@@ -300,6 +300,12 @@ describe('RaidForm core members and roster lock-in', () => {
       await submit();
       expect(onSubmit).not.toHaveBeenCalled();
     }
+    await change(lockIn(), '24');
+    expect(lockIn().getAttribute('aria-invalid')).toBeNull();
+    expect(host.textContent).not.toContain('Roster lock-in is a whole number of hours');
+    await submit();
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ lockInHours: 24 }));
   });
 
   it('shows "Couldn’t save that — try again." when the save is refused', async () => {
