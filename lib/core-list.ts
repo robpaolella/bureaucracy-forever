@@ -201,7 +201,7 @@ export async function setSeriesCore(tx: Tx, seriesId: string, next: CoreCandidat
  * "This and future raids" (decision 12): the series' list changes, and every raid of the series
  * that starts after `after` and hasn't started, been cancelled or finished (a detached one too)
  * goes through `editCoreList` on its own, in the caller's transaction. A failure on any raid
- * rolls the whole edit back. Changing a core list never detaches a raid. Returns every raid's warnings.
+ * rolls the whole edit back; each raid is locked and checked again just before its change. Changing a core list never detaches a raid. Returns every raid's warnings.
  */
 export async function editSeriesCore(tx: Tx, seriesId: string, after: Date, next: CoreCandidate[], now = new Date()): Promise<CoreWarning[]> {
   await setSeriesCore(tx, seriesId, next);
@@ -211,7 +211,12 @@ export async function editSeriesCore(tx: Tx, seriesId: string, after: Date, next
     orderBy: { startsAt: 'asc' },
   });
   const warnings: CoreWarning[] = [];
-  for (const { id } of later) warnings.push(...(await editCoreList(tx, id, next, now)));
+  for (const { id } of later) {
+    // Lock the raid row and read it again: one cancelled or started since the list was read is left alone.
+    const open = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "Raid" WHERE id = ${id} AND "cancelledAt" IS NULL AND status IN ('SCHEDULED', 'LOCKED') AND "startsAt" > ${now} FOR UPDATE`;
+    if (open.length === 0) continue;
+    warnings.push(...(await editCoreList(tx, id, next, now)));
+  }
   return warnings;
 }
 

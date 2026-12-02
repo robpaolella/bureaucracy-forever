@@ -169,6 +169,22 @@ describe.skipIf(process.env.RAID_SERIES_CORE_INTEGRATION !== '1')('series core l
     expect(await db.outboxJob.count({ where: { type: 'raid.slot.given' } })).toBe(2);
   });
 
+  it('a raid cancelled while the edit runs is left alone', async () => {
+    const other = await pool.connect();
+    try {
+      await other.query('BEGIN');
+      await other.query(`UPDATE "Raid" SET "cancelledAt" = now(), status = 'CANCELLED' WHERE id = $1`, [raidIds[3]]);
+      // The edit reads the last raid as open, then waits on its row until the cancel commits.
+      const edit = editRaid(1, { core: ['c2'], coreScope: 'future' });
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      await other.query('COMMIT');
+      expect((await edit).status).toBe(200);
+    } finally {
+      other.release();
+    }
+    expect(await lists()).toEqual([['c1'], ['c2'], ['c2'], ['c1']]);
+  });
+
   it('a failure on one raid rolls the whole edit back, messages included', async () => {
     await answer(raidIds[1], 2, { response: 'ACCEPT', standing: 'BENCH', characterId: 'c2', queuedAt: new Date() });
     // Adding c2 to the last raid fails after the earlier raids were already changed.
