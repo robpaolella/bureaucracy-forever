@@ -69,6 +69,21 @@ describe.skipIf(process.env.RAID_VIEW_INTEGRATION !== '1')('GET /api/bot/raids/:
     if (container) docker('stop', container);
   });
 
+  it('sends lockInAt and lockedInAt before and after lock-in, with a non-default lockInHours', async () => {
+    const get = async (query = '') => (await GET(new Request(`http://localhost/api/bot/raids/r-one${query}`, { headers: { authorization: `Bearer ${SECRET}` } }), { params: Promise.resolve({ id: 'r-one' }) })).json();
+    const { startsAt } = await client.raid.findUniqueOrThrow({ where: { id: 'r-one' } });
+    await client.raid.update({ where: { id: 'r-one' }, data: { lockInHours: 36, lockedInAt: null } });
+    for (const query of ['', `?discordId=${ME}`]) {
+      const before = await get(query);
+      expect(before.lockInAt).toBe(new Date(startsAt.getTime() - 36 * HOUR).toISOString());
+      expect(before.lockedInAt).toBeNull();
+    }
+    const lockedAt = new Date(startsAt.getTime() - 36 * HOUR + 1000);
+    await client.raid.update({ where: { id: 'r-one' }, data: { lockedInAt: lockedAt } });
+    for (const query of ['', `?discordId=${ME}`]) expect((await get(query)).lockedInAt).toBe(lockedAt.toISOString());
+    await client.raid.update({ where: { id: 'r-one' }, data: { lockInHours: 24, lockedInAt: null } });
+  });
+
   it("counts only this raid's reserves, and is complete with both", async () => {
     expect(await viewer('r-one')).toEqual({
       standing: 'ROSTER',
