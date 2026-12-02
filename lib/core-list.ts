@@ -198,6 +198,17 @@ export async function setSeriesCore(tx: Tx, seriesId: string, next: CoreCandidat
 }
 
 /**
+ * Locks a raid's row and reads it again: the time it was checked at when it is still open to a
+ * core-list change (not cancelled, done or started), else null. The clock is read after the
+ * lock is won, because a wait on the row can run past the raid's start.
+ */
+export async function lockOpenRaid(tx: Tx, raidId: string): Promise<Date | null> {
+  const [open] = await tx.$queryRaw<{ startsAt: Date }[]>`SELECT "startsAt" FROM "Raid" WHERE id = ${raidId} AND "cancelledAt" IS NULL AND status IN ('SCHEDULED', 'LOCKED') FOR UPDATE`;
+  const checkedAt = new Date();
+  return open && open.startsAt.getTime() > checkedAt.getTime() ? checkedAt : null;
+}
+
+/**
  * "This and future raids" (decision 12): the series' list changes, and every raid of the series
  * that starts after `after` and hasn't started, been cancelled or finished (a detached one too)
  * goes through `editCoreList` on its own, in the caller's transaction. A failure on any raid
@@ -212,11 +223,8 @@ export async function editSeriesCore(tx: Tx, seriesId: string, after: Date, next
   });
   const warnings: CoreWarning[] = [];
   for (const { id } of later) {
-    // Lock the raid row and read it again: one cancelled or started since the list was read is left alone.
-    // The clock is read after the lock is won: a wait on the row can run past a raid's start.
-    const [open] = await tx.$queryRaw<{ startsAt: Date }[]>`SELECT "startsAt" FROM "Raid" WHERE id = ${id} AND "cancelledAt" IS NULL AND status IN ('SCHEDULED', 'LOCKED') FOR UPDATE`;
-    const checkedAt = new Date();
-    if (!open || open.startsAt.getTime() <= checkedAt.getTime()) continue;
+    const checkedAt = await lockOpenRaid(tx, id);
+    if (!checkedAt) continue;
     warnings.push(...(await editCoreList(tx, id, next, checkedAt)));
   }
   return warnings;

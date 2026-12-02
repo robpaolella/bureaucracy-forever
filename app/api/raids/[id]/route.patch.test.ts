@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   editRoleNumbers: vi.fn(),
   editCoreList: vi.fn(),
   editSeriesCore: vi.fn(),
+  lockOpenRaid: vi.fn(),
   characters: vi.fn(),
   coreElsewhere: vi.fn(),
 }));
@@ -20,7 +21,7 @@ vi.mock('@/lib/outbox', () => ({ enqueue: vi.fn() }));
 vi.mock('next/server', async (orig) => ({ ...(await orig<typeof import('next/server')>()), after: vi.fn() }));
 vi.mock('@/lib/raid-edit', () => ({ editRoleNumbers: mocks.editRoleNumbers }));
 // The edit rules themselves are lib/core-list.test.ts's and the integration test's; the checks and warnings run for real.
-vi.mock('@/lib/core-list', async (orig) => ({ ...(await orig<typeof import('@/lib/core-list')>()), editCoreList: mocks.editCoreList, editSeriesCore: mocks.editSeriesCore }));
+vi.mock('@/lib/core-list', async (orig) => ({ ...(await orig<typeof import('@/lib/core-list')>()), editCoreList: mocks.editCoreList, editSeriesCore: mocks.editSeriesCore, lockOpenRaid: mocks.lockOpenRaid }));
 vi.mock('@/lib/db', () => {
   const db = { raid: { findUnique: mocks.findUnique, update: mocks.update, updateMany: mocks.updateMany }, raidTemplate: { findFirst: mocks.findTemplate }, character: { findMany: mocks.characters }, raidCore: { findMany: mocks.coreElsewhere } };
   return { db: { ...db, $transaction: (fn: (tx: typeof db) => unknown) => fn(db) } };
@@ -55,6 +56,7 @@ describe('PATCH /api/raids/[id] (edit)', () => {
     mocks.update.mockReset().mockImplementation(async ({ data }) => ({ id: 'r1', name: data.name, startsAt: data.startsAt, discordThreadId: null }));
     mocks.editCoreList.mockReset().mockResolvedValue([]);
     mocks.editSeriesCore.mockReset().mockResolvedValue([]);
+    mocks.lockOpenRaid.mockReset().mockResolvedValue(new Date());
     mocks.characters.mockReset().mockResolvedValue([]);
     mocks.coreElsewhere.mockReset().mockResolvedValue([]);
   });
@@ -403,6 +405,15 @@ describe('PATCH /api/raids/[id] (edit)', () => {
         expect((await res.json()).error).toBe("This raid has already started, so its core list can't change.");
         expect(mocks.update).not.toHaveBeenCalled();
         expect(mocks.editCoreList).not.toHaveBeenCalled();
+      });
+
+      it('refuses, and changes nothing, when the raid started or was cancelled while the edit waited for its row', async () => {
+        mocks.lockOpenRaid.mockResolvedValue(null);
+        const res = await patch({ core: ['c1'], coreScope: 'future' });
+        expect(res.status).toBe(409);
+        expect(mocks.update).not.toHaveBeenCalled();
+        expect(mocks.editCoreList).not.toHaveBeenCalled();
+        expect(mocks.editSeriesCore).not.toHaveBeenCalled();
       });
 
       it('"this" changes only this raid', async () => {

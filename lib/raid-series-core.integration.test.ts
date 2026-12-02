@@ -15,6 +15,8 @@ import { POST } from '@/app/api/raids/route';
 import { PATCH } from '@/app/api/raids/[id]/route';
 import { POST as postSeries } from '@/app/api/raid-series/route';
 import { PATCH as patchSeries } from '@/app/api/raid-series/[id]/route';
+import { GUILD_TIMEZONE } from './config';
+import { zonedParts } from './time';
 import { generateInstances } from './tick';
 
 // A recurring raid's core list and lock-in hours (#618, decisions 12 and 18, critique findings 5
@@ -201,6 +203,27 @@ describe.skipIf(process.env.RAID_SERIES_CORE_INTEGRATION !== '1')('series core l
     }
     expect(await coreOf('soon')).toEqual(['c1']);
     expect(await lists()).toEqual([['c2'], ['c2'], ['c2'], ['c2']]);
+  });
+
+  it.each(['this', 'future'])('an edit with scope %s refuses a raid that starts while it waits on the raid row', async (coreScope) => {
+    const startsAt = new Date(Date.now() + 2000);
+    const p = zonedParts(startsAt, GUILD_TIMEZONE);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    await db.raid.create({ data: { id: 'soon', name: 'soon', startsAt, locksAt: startsAt, durationMin: 180, templateId: 'tmpl', seriesId: 's1', requirements: { tank: 0, healer: 1, dps: 0 }, core: { create: { characterId: 'c1', userId: 'u1' } } } });
+    const other = await pool.connect();
+    try {
+      await other.query('BEGIN');
+      await other.query(`UPDATE "Raid" SET notes = 'held' WHERE id = 'soon'`);
+      const edit = PATCH(new Request('http://localhost', { method: 'PATCH', body: JSON.stringify({ ...form('x'), date: `${p.year}-${pad(p.month)}-${pad(p.day)}`, time: `${pad(p.hour)}:${pad(p.minute)}`, notes: 'held', core: ['c2'], coreScope }) }), { params: Promise.resolve({ id: 'soon' }) });
+      await new Promise((resolve) => setTimeout(resolve, 3500));
+      await other.query('COMMIT');
+      expect((await edit).status).toBe(409);
+    } finally {
+      other.release();
+    }
+    expect(await coreOf('soon')).toEqual(['c1']);
+    expect(await lists()).toEqual([['c1'], ['c1'], ['c1'], ['c1']]);
+    expect(await seriesList()).toEqual(['c1']);
   });
 
   it('a failure on one raid rolls the whole edit back, messages included', async () => {
