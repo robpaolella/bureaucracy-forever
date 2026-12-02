@@ -61,6 +61,8 @@ export function useSignup(initial: RaidCard[], viewerRole: Role | null, onResult
   const [madeDefault, setMadeDefault] = useState<string | null>(null);
   const previous = useRef(new Map<string, RaidResponse | null>());
   const inflight = useRef(new Map<string, number>());
+  /** What the server last confirmed per raid while writes are in flight: a refused write puts the row back here, not on a queued answer's guess. */
+  const settled = useRef(new Map<string, LocalAnswer>());
   /** Per-raid promise chain so writes reach the server in click order. */
   const queue = useRef(new Map<string, Promise<void>>());
   // undo() runs from a toast created by respond(), and respond() hands undo to the toast:
@@ -92,6 +94,7 @@ export function useSignup(initial: RaidCard[], viewerRole: Role | null, onResult
       const brought = choice ? choice.role : defaultRole;
       const signupRole = brought ?? before.signupRole;
       setRaid(id, { mine: response, signupRole, counts: applyResponse(before.counts, brought && before.onRoster !== false ? brought : signupRoleFor(before, viewerRole), before.mine, response) });
+      if (!busy.current.has(id)) settled.current.set(id, { mine: before.mine, signupRole: before.signupRole, counts: before.counts });
       markPending(id, true);
 
       const seq = (inflight.current.get(id) ?? 0) + 1;
@@ -114,6 +117,7 @@ export function useSignup(initial: RaidCard[], viewerRole: Role | null, onResult
           throw new Refused(typeof body?.error === 'string' ? body.error : undefined, res.status === 409 && (body as { needsConfirm?: unknown } | null)?.needsConfirm === true);
         })
         .then((result) => {
+          settled.current.set(id, { mine: result.response, signupRole: result.role === undefined ? signupRole : result.role, counts: result.counts });
           // The default is saved whatever happens to the answer, even one a newer answer superseded.
           if (choice?.makeDefault) setMadeDefault(choice.characterId);
           if (inflight.current.get(id) !== seq) return;
@@ -123,7 +127,7 @@ export function useSignup(initial: RaidCard[], viewerRole: Role | null, onResult
         })
         .catch((error: unknown) => {
           if (inflight.current.get(id) !== seq) return;
-          setRaid(id, { mine: before.mine, signupRole: before.signupRole, counts: before.counts });
+          setRaid(id, settled.current.get(id) ?? { mine: before.mine, signupRole: before.signupRole, counts: before.counts });
           if (error instanceof Refused && error.needsConfirm && error.reason) {
             // Nothing changed: the next Undo is the one before this answer, and the window decides what happens next.
             if (hadPrevious) previous.current.set(id, earlier ?? null); else previous.current.delete(id);

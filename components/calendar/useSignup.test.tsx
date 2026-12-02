@@ -308,6 +308,22 @@ describe('useSignup give-up warning', () => {
     expect(onResult).toHaveBeenCalledWith(true, expect.anything(), 'tentative', expect.any(Function), false);
   });
 
+  it('puts a refused answer back on what the server last confirmed, not on a queued answer', async () => {
+    const first = deferred();
+    fetcher.mockReturnValueOnce(first.promise).mockResolvedValueOnce(refusal(TEXT)).mockResolvedValueOnce(response(200, { response: 'absent', counts: ZERO_COUNTS }));
+    await render();
+    await act(async () => { hook.respond('raid', 'tentative'); });
+    await act(async () => { hook.respond('raid', 'absent'); });
+    await act(async () => { first.resolve(refusal(TEXT)); });
+    expect(hook.warning).toMatchObject({ raidId: 'raid' });
+    expect(hook.raids[0]).toEqual(card()); // Keep my slot leaves the saved answer, not the unsaved Tentative
+    await act(async () => { hook.confirmWarning(); });
+    expect(bodies().slice(1)).toEqual([{ response: 'absent' }, { response: 'absent', confirm: true }]);
+    fetcher.mockResolvedValueOnce(response(200, { response: 'accept', counts: ZERO_COUNTS }));
+    await act(async () => { hook.undo('raid'); });
+    expect(bodies()[3]).toEqual({ response: 'accept', keepCharacter: true, confirm: true }); // Undo goes back to the saved Accept
+  });
+
   it('treats a 409 without needsConfirm as an ordinary refusal', async () => {
     fetcher.mockResolvedValue(response(409, { error: 'Sign-ups are locked.' }));
     await render();
