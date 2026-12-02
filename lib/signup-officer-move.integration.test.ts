@@ -6,11 +6,13 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient, type Prisma } from '@/lib/generated/prisma/client';
 
 const state = vi.hoisted(() => ({ db: null as unknown as PrismaClient, session: null as { discordId: string; role: string } | null }));
+vi.mock('server-only', () => ({}));
 vi.mock('@/lib/db', () => ({ get db() { return state.db; } }));
 vi.mock('@/lib/session', () => ({ getSession: async () => state.session && { ...state.session, name: 'Sample' } }));
 vi.mock('@/lib/flags', () => ({ lootEnabled: () => false, openUntilStart: () => false }));
 import { PATCH as MOVE } from '@/app/api/raids/[id]/signups/[userId]/route';
 import { PUT as WEB } from '@/app/api/raids/[id]/signup/route';
+import { runTick } from '@/lib/tick';
 
 // Officers' moves on and off the roster (SYNC-SPEC §7, #616), on a real PostgreSQL.
 // OFFICER_MOVE_INTEGRATION=1 npx vitest run lib/signup-officer-move.integration.test.ts
@@ -219,4 +221,29 @@ describe.skipIf(process.env.OFFICER_MOVE_INTEGRATION !== '1')('officer moves on 
       expect(await jobs('raid.slot.given')).toHaveLength(1);
     }
   }, 30_000);
+
+  it('ends a swap racing roster lock-in with each slot held once (#622)', async () => {
+    const raid = await db.raid.findUniqueOrThrow({ where: { id: 'raid' } });
+    const lockIn = new Date(raid.startsAt.getTime() - raid.lockInHours * HOUR);
+    await db.raid.update({ where: { id: 'raid' }, data: { requirements: { tank: 1, healer: 2, dps: 1 } } });
+    for (let round = 0; round < 10; round++) {
+      await pool.query('TRUNCATE "Signup", "RaidCore", "OutboxJob" CASCADE');
+      await db.raid.update({ where: { id: 'raid' }, data: { lockedInAt: null } });
+      // 1 is core and hasn't answered, so lock-in releases the held slot; 5 holds the other one.
+      await db.raidCore.create({ data: { raidId: 'raid', characterId: 'c1', userId: 'u1' } });
+      await seed(1, { standing: 'ROSTER' });
+      await seed(5, { standing: 'ROSTER', response: 'ACCEPT', queuedAt: at(100) });
+      await seed(4, { standing: 'BENCH', response: 'ACCEPT', queuedAt: at(80) });
+      await seed(3, { standing: 'BENCH', response: 'ACCEPT', queuedAt: at(50) });
+      const [swap, tick] = await Promise.all([move(5, { standing: 'BENCH', replacementUserId: 'u3' }), runTick(lockIn)]);
+      expect(swap.status).toBe(200);
+      expect(tick.lockedIn).toBe(1);
+      // Either order: the officer gives 5's slot to 3, and the released core slot goes to 4, next in line.
+      const holders = await db.signup.findMany({ where: { standing: 'ROSTER', response: { in: ['ACCEPT', 'TENTATIVE'] } }, orderBy: { userId: 'asc' }, select: { userId: true } });
+      expect(holders.map((h) => h.userId)).toEqual(['u3', 'u4']);
+      expect(await row(5)).toMatchObject({ standing: 'BENCH', response: 'ACCEPT', movedOffAt: expect.any(Date) });
+      expect(await jobs('raid.core.released')).toHaveLength(1);
+      expect((await jobs('raid.slot.given')).map((p) => (p as { discordId: string }).discordId).sort()).toEqual([id(3), id(4)]);
+    }
+  }, 60_000);
 });
