@@ -279,6 +279,8 @@ describe.skipIf(process.env.SIGNUP_CORE_INTEGRATION !== '1')('core characters in
       as(9);
       return MOVE(new Request('http://localhost', { method: 'PATCH', body: JSON.stringify(body) }), { params: Promise.resolve({ id: 'raid', userId }) });
     };
+    const officerPosts = () => db.outboxJob.findMany({ where: { type: 'raid.officers.post' } }).then((jobs) => jobs.map((j) => j.payload));
+    const coreSlot = (byOfficer: boolean) => ({ raidId: 'raid', kind: 'core_slot', mentionOfficers: false, character: 'Sample Red', role: 'tank', reason: 'moved_off', outcome: 'filled', filledBy: { character: 'Sample Two', name: 'Sample 2', byOfficer } });
     const types = () => db.outboxJob.findMany({ select: { type: true } }).then((jobs) => jobs.map((j) => j.type));
 
     it("an officer's move of an unanswered core holder with no row ends the hold, keeps the answer empty and fills the slot", async () => {
@@ -290,6 +292,7 @@ describe.skipIf(process.env.SIGNUP_CORE_INTEGRATION !== '1')('core characters in
       expect(await given()).toEqual([{ ...tankGiven, byOfficer: false }]);
       // No answer means no stand-by, so no "moved to stand-by" message.
       expect(await types()).not.toContain('raid.standby.moved');
+      expect(await officerPosts()).toEqual([coreSlot(false)]);
       expect(await viewer(1)).toMatchObject({ response: null, place: null, core: { held: false } });
       // Moving them again is refused: the hold is gone and nothing holds a slot.
       expect((await moveOff('u1')).status).toBe(409);
@@ -304,6 +307,7 @@ describe.skipIf(process.env.SIGNUP_CORE_INTEGRATION !== '1')('core characters in
       expect(await row(1)).toMatchObject({ response: null, movedOffAt: expect.any(Date) });
       expect(await row(2)).toMatchObject({ standing: 'ROSTER' });
       expect(await given()).toEqual([{ ...tankGiven, byOfficer: true }]);
+      expect(await officerPosts()).toEqual([coreSlot(true)]);
       // A later Accept goes on stand-by, as for anyone an officer moved off.
       await web(1, { response: 'accept', characterId: 'c1' });
       expect(await row(1)).toMatchObject({ standing: 'BENCH' });
