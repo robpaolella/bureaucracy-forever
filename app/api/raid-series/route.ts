@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
+import { checkedCoreList, overWarnings, seriesOverlapWarnings } from '@/lib/core-list';
 import { db } from '@/lib/db';
 import { parseSeriesInput } from '@/lib/raid-series-rules';
+import { parseRequirements } from '@/lib/raids';
 import { raidNameError } from '@/lib/series';
 import { generateInstances, rosterUserIds } from '@/lib/tick';
 import { ensureUser } from '@/lib/users';
@@ -24,12 +26,17 @@ export async function POST(request: Request) {
   if ('deny' in auth) return auth.deny;
   const parsed = parseSeriesInput(await jsonBody(request));
   if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: 400, headers: NO_STORE });
-  const template = await db.raidTemplate.findUnique({ where: { id: parsed.value.templateId }, select: { id: true, name: true, active: true } });
+  const template = await db.raidTemplate.findUnique({ where: { id: parsed.value.templateId }, select: { id: true, name: true, requirements: true, active: true } });
   if (!template || !template.active) return NextResponse.json({ error: 'Pick an active template.' }, { status: 400, headers: NO_STORE });
   const tooLong = raidNameError(template.name, parsed.value.titleAddition);
   if (tooLong) return NextResponse.json({ error: tooLong }, { status: 400, headers: NO_STORE });
+  const { core: ids, ...data } = parsed.value;
+  const checked = await checkedCoreList(db, ids ?? []);
+  if (!checked.ok) return NextResponse.json({ error: checked.error }, { status: 400, headers: NO_STORE });
   const officer = await ensureUser(auth.session);
-  const series = await db.raidSeries.create({ data: { ...parsed.value, createdById: officer.id }, select: { id: true } });
-  const generated = await generateInstances(new Date(), await rosterUserIds(), series.id);
-  return NextResponse.json({ id: series.id, generated }, { status: 201, headers: NO_STORE });
+  const series = await db.raidSeries.create({ data: { ...data, createdById: officer.id, core: { create: checked.list.map((c) => ({ characterId: c.id, userId: c.userId })) } }, select: { id: true } });
+  const now = new Date();
+  const generated = await generateInstances(now, await rosterUserIds(), series.id);
+  const warnings = [...await seriesOverlapWarnings(db, series.id, checked.list, now), ...overWarnings(parseRequirements(template.requirements), checked.list)];
+  return NextResponse.json({ id: series.id, generated, warnings }, { status: 201, headers: NO_STORE });
 }

@@ -2,6 +2,7 @@ import 'server-only';
 
 import { db } from '@/lib/db';
 import type { Prisma } from '@/lib/generated/prisma/client';
+import { coreCandidates } from '@/lib/core-list';
 import { enqueue } from '@/lib/outbox';
 import { settleSignups } from '@/lib/signup-fill';
 import { locksAtFor, parseRequirements } from '@/lib/raids';
@@ -62,8 +63,10 @@ export async function rosterSignups(userIds: string[]) {
  */
 export async function generateInstances(now: Date, roster: string[], seriesId?: string): Promise<number> {
   let generated = 0;
-  const seriesList = await db.raidSeries.findMany({ where: { id: seriesId, active: true, template: { active: true } }, include: { template: true, raids: { select: { startsAt: true } } } });
+  const seriesList = await db.raidSeries.findMany({ where: { id: seriesId, active: true, template: { active: true } }, include: { template: true, raids: { select: { startsAt: true } }, core: { select: { characterId: true } } } });
   for (const s of seriesList) {
+    // A core member who can no longer sign up (left the guild, now view-only) is left off the new raid's list.
+    const core = (await coreCandidates(db, s.core.map((c) => c.characterId))).filter((c) => c.canSignUp);
     const addition = fitTitleAddition(s.template.name, s.titleAddition);
     const wanted = occurrences({ weekday: s.weekday, startTime: s.startTime, horizonWeeks: s.horizonWeeks }, now);
     for (const startsAt of missingOccurrences(wanted, s.raids.map((r) => r.startsAt), s.skippedDates)) {
@@ -78,7 +81,9 @@ export async function generateInstances(now: Date, roster: string[], seriesId?: 
             notes: s.notes,
             requirements: parseRequirements(s.template.requirements) as unknown as Prisma.InputJsonValue,
             templateId: s.templateId,
+            lockInHours: s.lockInHours,
             seriesId: s.id,
+            core: { create: core.map((c) => ({ characterId: c.id, userId: c.userId })) },
             signups: { create: await rosterSignups(roster) },
           },
         });
