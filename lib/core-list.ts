@@ -135,11 +135,13 @@ export function additionEffect(character: { id: string; userId: string }, signup
  * slot lock. Characters still listed are left as they are, an ended hold included: only taking a
  * character off and adding it again brings its hold back. Replacing one member's character is a
  * removal, then an addition. "You're in" for a member moved onto the roster is queued in `tx`
- * (finding 9), and the slots that freed fill. Returns the warnings for the reply.
+ * (finding 9), and the slots that freed fill. A posted raid whose list changed gets its
+ * `raid.update` in `tx` too, unless the caller queues it (`refresh: false`). Returns the warnings
+ * for the reply.
  */
-export async function editCoreList(tx: Tx, raidId: string, next: CoreCandidate[], now = new Date()): Promise<CoreWarning[]> {
+export async function editCoreList(tx: Tx, raidId: string, next: CoreCandidate[], now = new Date(), options: { refresh?: boolean } = {}): Promise<CoreWarning[]> {
   await lockRaidSlots(tx, raidId);
-  const { lockedInAt } = await tx.raid.findUniqueOrThrow({ where: { id: raidId }, select: { lockedInAt: true } });
+  const { lockedInAt, discordThreadId } = await tx.raid.findUniqueOrThrow({ where: { id: raidId }, select: { lockedInAt: true, discordThreadId: true } });
   const current = await tx.raidCore.findMany({
     where: { raidId },
     select: { id: true, userId: true, characterId: true, releasedAt: true, character: { select: { name: true, raidRole: true } }, user: { select: { discordName: true } } },
@@ -180,6 +182,9 @@ export async function editCoreList(tx: Tx, raidId: string, next: CoreCandidate[]
   }
 
   if (freed.length > 0 || ended.length > 0) await fillSlots(tx, await slotRaid(tx, raidId), rows, freed, now, { ended, given });
+  // A posted raid whose list changed shows new held slots or a new roster (#657).
+  const changed = current.some((c) => !listed.has(c.characterId)) || next.some((n) => !had.has(n.id));
+  if (changed && discordThreadId && options.refresh !== false) await enqueue('raid.update', { raidId }, tx);
   return warnings;
 }
 
@@ -206,34 +211,63 @@ export async function setSeriesCore(tx: Tx, seriesId: string, next: CoreCandidat
 /**
  * Locks a raid's row and reads it again: the time it was checked at when it is still open to a
  * core-list change (not cancelled, done or started), else null. The clock is read after the
- * lock is won, because a wait on the row can run past the raid's start.
+ * lock is won, because a wait on the row can run past the raid's start. Take the raid's slot
+ * lock first (lockRaidSlots): `lockCoreRaids` does. NO KEY UPDATE, like an ordinary update, so
+ * a sign-up or core row added under the slot lock never waits on it.
  */
-export async function lockOpenRaid(tx: Tx, raidId: string): Promise<Date | null> {
-  const [open] = await tx.$queryRaw<{ startsAt: Date }[]>`SELECT "startsAt" FROM "Raid" WHERE id = ${raidId} AND "cancelledAt" IS NULL AND status IN ('SCHEDULED', 'LOCKED') FOR UPDATE`;
+async function lockOpenRaid(tx: Tx, raidId: string): Promise<Date | null> {
+  const [open] = await tx.$queryRaw<{ startsAt: Date }[]>`SELECT "startsAt" FROM "Raid" WHERE id = ${raidId} AND "cancelledAt" IS NULL AND status IN ('SCHEDULED', 'LOCKED') FOR NO KEY UPDATE`;
   const checkedAt = new Date();
   return open && open.startsAt.getTime() > checkedAt.getTime() ? checkedAt : null;
 }
 
 /**
- * "This and future raids" (decision 12): the series' list changes, and every raid of the series
- * that starts after `after` and hasn't started, been cancelled or finished (a detached one too)
- * goes through `editCoreList` on its own, in the caller's transaction. A failure on any raid
- * rolls the whole edit back; each raid is locked and checked again just before its change. Changing a core list never detaches a raid. Returns every raid's warnings.
+ * Locks the raids a core-list change reaches in the one lock order (lockRaidSlots): every slot
+ * lock by ascending raid id, then every Raid row by ascending id. Returns each raid still open,
+ * in the order given, with the time it was checked at.
  */
-export async function editSeriesCore(tx: Tx, seriesId: string, after: Date, next: CoreCandidate[], now = new Date()): Promise<CoreWarning[]> {
-  await setSeriesCore(tx, seriesId, next);
-  const later = await tx.raid.findMany({
+export async function lockCoreRaids(tx: Tx, raidIds: string[]): Promise<Map<string, Date>> {
+  const sorted = [...new Set(raidIds)].sort();
+  for (const id of sorted) await lockRaidSlots(tx, id);
+  const checked = new Map<string, Date | null>();
+  for (const id of sorted) checked.set(id, await lockOpenRaid(tx, id));
+  const open = new Map<string, Date>();
+  for (const id of raidIds) {
+    const at = checked.get(id);
+    if (at) open.set(id, at);
+  }
+  return open;
+}
+
+/**
+ * The raids "This and future raids" reaches (decision 12): every raid of the series that starts
+ * after `after` and hasn't started, been cancelled or finished (a detached one too), by start.
+ */
+export async function seriesRaidsAfter(client: Pick<Tx, 'raid'>, seriesId: string, after: Date, now = new Date()): Promise<string[]> {
+  const later = await client.raid.findMany({
     where: { seriesId, cancelledAt: null, status: { in: ['SCHEDULED', 'LOCKED'] }, startsAt: { gt: new Date(Math.max(after.getTime(), now.getTime())) } },
     select: { id: true },
     orderBy: { startsAt: 'asc' },
   });
+  return later.map((r) => r.id);
+}
+
+/**
+ * "This and future raids" (decision 12): the series' list changes, and each raid of `raids`
+ * (from lockCoreRaids, so locked and checked again) goes through `editCoreList` on its own, in
+ * the caller's transaction, its post refreshed if it changed. A failure on any raid rolls the
+ * whole edit back. Changing a core list never detaches a raid. Returns every raid's warnings.
+ */
+export async function applySeriesCore(tx: Tx, seriesId: string, raids: Map<string, Date>, next: CoreCandidate[]): Promise<CoreWarning[]> {
+  await setSeriesCore(tx, seriesId, next);
   const warnings: CoreWarning[] = [];
-  for (const { id } of later) {
-    const checkedAt = await lockOpenRaid(tx, id);
-    if (!checkedAt) continue;
-    warnings.push(...(await editCoreList(tx, id, next, checkedAt)));
-  }
+  for (const [id, checkedAt] of raids) warnings.push(...(await editCoreList(tx, id, next, checkedAt)));
   return warnings;
+}
+
+/** applySeriesCore over every raid of the series after `after` that is still open, locked in the one order. */
+export async function editSeriesCore(tx: Tx, seriesId: string, after: Date, next: CoreCandidate[], now = new Date()): Promise<CoreWarning[]> {
+  return applySeriesCore(tx, seriesId, await lockCoreRaids(tx, await seriesRaidsAfter(tx, seriesId, after, now)), next);
 }
 
 /** A series' core list as the routes read it: the candidates, or the plain refusal (one per member, owners who can sign up). */

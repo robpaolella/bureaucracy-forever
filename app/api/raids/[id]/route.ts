@@ -1,5 +1,5 @@
 import { after, NextResponse } from 'next/server';
-import { coreCandidates, coreListError, editCoreList, editSeriesCore, lockOpenRaid, overlapWarnings, overWarnings, sameCoreList, type CoreCandidate, type CoreWarning } from '@/lib/core-list';
+import { applySeriesCore, coreCandidates, coreListError, editCoreList, lockCoreRaids, overlapWarnings, overWarnings, sameCoreList, seriesRaidsAfter, type CoreCandidate, type CoreWarning } from '@/lib/core-list';
 import { setReservesAllowed } from '@/lib/loot-blocks';
 import { enqueue } from '@/lib/outbox';
 import { queueClosingPost } from '@/lib/officer-thread';
@@ -126,17 +126,21 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   // changes first, so that fill sees the slots it holds, and its messages commit with the edit (finding 9).
   let edited: CoreWarning[] = [];
   const updated = await db.$transaction(async (tx) => {
-    // Lock the row first and read it again: a raid that started or was cancelled while this request waited is not changed.
-    if (listChanges && !(await lockOpenRaid(tx, raid.id))) throw new RaidStarted();
+    // Lock this raid (and with "future" every later one) before changing any, slot locks then rows (lockRaidSlots),
+    // and read each again: a raid that started or was cancelled while this request waited is not changed.
+    const later = listChanges && scope === 'future' && raid.seriesId ? await seriesRaidsAfter(tx, raid.seriesId, raid.startsAt) : [];
+    const open = listChanges ? await lockCoreRaids(tx, [raid.id, ...later]) : null;
+    if (open && !open.delete(raid.id)) throw new RaidStarted();
     return editRoleNumbers(tx, raid.id, value.requirements, async () => {
       const saved = await tx.raid.update({
         where: { id: raid.id },
         data: { ...fields, ...(detach ? { detached: true } : {}) },
         select: { id: true, name: true, startsAt: true, discordThreadId: true },
       });
-      if (core) edited = await editCoreList(tx, raid.id, core);
+      // This raid's post is refreshed below, once the whole edit has landed.
+      if (core) edited = await editCoreList(tx, raid.id, core, undefined, { refresh: false });
       // Later raids (a detached one too) and the series' list follow, each raid on its own, all in this transaction.
-      if (core && scope === 'future' && raid.seriesId) edited = [...edited, ...await editSeriesCore(tx, raid.seriesId, raid.startsAt, core)];
+      if (core && open && scope === 'future' && raid.seriesId) edited = [...edited, ...await applySeriesCore(tx, raid.seriesId, open, core)];
       return saved;
     });
   }, { isolationLevel: 'ReadCommitted' }).catch((error) => {
