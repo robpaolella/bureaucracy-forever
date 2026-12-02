@@ -70,6 +70,35 @@ describe('CalendarList core hold', () => {
     expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({ response: 'accept' });
   });
 
+  it('warns about the held core character under 60, not the default main', async () => {
+    const under = [{ ...characters[0], level: 52 }, { ...characters[1], level: 60 }];
+    fetcher.mockResolvedValue({ ok: true, status: 200, json: async () => ({ response: 'accept', characterId: 'alt', counts: raid.counts }) });
+    await render({ characters: under, defaultCharacterId: 'main', raids: [{ ...raid, coreHold: true, coreCharacterId: 'alt' }] });
+    await click(button('Accept'));
+    expect(host.querySelector('dialog[open]')).toBeNull();
+    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({ response: 'accept' });
+  });
+
+  it('asks "Sign up anyway?" naming a core alt under 60, and writes nothing on Cancel', async () => {
+    const under = [{ ...characters[0], level: 60 }, { ...characters[1], level: 48 }];
+    await render({ characters: under, defaultCharacterId: 'main', raids: [{ ...raid, coreHold: true, coreCharacterId: 'alt' }] });
+    await click(button('Accept'));
+    const dialog = host.querySelector('dialog[open]')!;
+    expect(dialog.textContent).toContain('Triplicate');
+    expect(dialog.textContent).toContain('48');
+    expect(dialog.textContent).not.toContain('Redtape');
+    await click(button('Cancel', dialog));
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('asks nothing when the held core character is at an unknown level or not in the list', async () => {
+    fetcher.mockResolvedValue({ ok: true, status: 200, json: async () => ({ response: 'accept', characterId: 'alt', counts: raid.counts }) });
+    await render({ characters: [{ ...characters[0], level: 50 }, { ...characters[1], level: null }], defaultCharacterId: 'main', raids: [{ ...raid, id: 'r1', coreHold: true, coreCharacterId: 'alt' }, { ...raid, id: 'r2', coreHold: true, coreCharacterId: 'gone' }] });
+    for (const b of [...host.querySelectorAll('button')].filter((x) => x.textContent === 'Accept')) await click(b);
+    expect(host.querySelector('dialog[open]')).toBeNull();
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
   it('still asks a member whose hold is not active', async () => {
     await render({ raids: [{ ...raid, coreHold: false }] });
     await click(button('Accept'));

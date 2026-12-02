@@ -292,10 +292,12 @@ describe('RaidForm core members and roster lock-in', () => {
     expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ lockInHours: 0 }));
   });
 
-  it('refuses a lock-in that is not a whole number of hours', async () => {
+  it('refuses a lock-in that is not a whole number of hours, or is too big to be a time, without throwing', async () => {
     await render([mc], { initial: ready });
-    await change(lockIn(), '');
-    expect(host.textContent).toContain('Roster lock-in is a whole number of hours, up to 168.');
+    for (const value of ['9999999999', '1e400', '']) {
+      await change(lockIn(), value);
+      expect(host.textContent).toContain('Roster lock-in is a whole number of hours, up to 168.');
+    }
     await submit();
     expect(onSubmit).not.toHaveBeenCalled();
   });

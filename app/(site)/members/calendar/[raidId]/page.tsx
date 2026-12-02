@@ -164,6 +164,7 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
   // "Over by N" is for officers only (SYNC-SPEC §9.5).
   const over = officer ? overByRole(requirements, held, rows) : null;
   const coreUnanswered = rows.filter((r) => r.held).length;
+  const activeHold = raid.core.find((c) => c.user.discordId === session.discordId && c.releasedAt === null);
   const card: RaidCard = {
     id: raid.id,
     name: raid.name,
@@ -181,7 +182,8 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
     short: raid.template?.short ?? null,
     onRoster: mine?.standing === 'ROSTER',
     reservesAllowed: raid.reservesAllowed,
-    coreHold: raid.core.some((c) => c.user.discordId === session.discordId && c.releasedAt === null),
+    coreHold: activeHold !== undefined,
+    coreCharacterId: activeHold?.characterId ?? null,
     titleAddition: raid.titleAddition,
   };
   const past = !isUpcoming(card, now);

@@ -92,17 +92,30 @@ describe.skipIf(process.env.RAID_LOCK_INTEGRATION !== '1')('raid lock order on P
   /**
    * Another transaction takes the raid locks as lock-in, an ordinary edit or roster settlement
    * do: each raid's slot lock in turn, then (`row`) an update of the first raid's row, holding
-   * each a while so a core edit started meanwhile runs into it. Rejects if PostgreSQL aborts it.
+   * each a while so a core edit started meanwhile runs into it. Rejects if PostgreSQL aborts it,
+   * or if the edit never waits on this transaction's lock within 10 seconds (or finishes first).
    */
+  /** Polls until some session waits on a lock `pid` holds; throws if the edit finishes first or 10 seconds pass. */
+  const waitBlockedBy = async (pid: number, finished: () => boolean) => {
+    for (const end = Date.now() + 10_000; Date.now() < end; await sleep(20)) {
+      if (finished()) throw new Error('The edit finished without waiting on the held lock');
+      const { rows } = await pool.query('SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))) AS waiting', [pid]);
+      if (rows[0].waiting) return;
+    }
+    throw new Error('The edit never waited on the held lock');
+  };
+
   const holdLocks = async <T,>(raidIds: string[], options: { row: boolean }, started: () => Promise<T>): Promise<T> => {
     const other: PoolClient = await pool.connect();
     try {
       await other.query('BEGIN');
       await other.query(`SELECT pg_advisory_xact_lock(hashtext('raid-slots'), hashtext($1))`, [raidIds[0]]);
+      const { rows: [{ pid }] } = await other.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
       const edit = started();
       // A rejection is read once the other transaction has finished, not left unhandled meanwhile.
-      const settled = edit.then(() => null, (error: unknown) => error);
-      await sleep(500);
+      let done = false;
+      const settled = edit.then(() => null, (error: unknown) => error).finally(() => { done = true; });
+      await waitBlockedBy(pid, () => done);
       for (const raidId of raidIds.slice(1)) await other.query(`SELECT pg_advisory_xact_lock(hashtext('raid-slots'), hashtext($1))`, [raidId]);
       if (options.row) await other.query(`UPDATE "Raid" SET notes = notes WHERE id = $1`, [raidIds[0]]);
       await sleep(200);
