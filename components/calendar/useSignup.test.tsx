@@ -261,6 +261,15 @@ describe('useSignup default character', () => {
     expect(hook.raids[0]).toMatchObject({ mine: 'accept', signupRole: 'healer', counts: { healer: 3, ranged: 0 } });
   });
 
+  it('counts under the held core character even when the member has no default', async () => {
+    const noDefault = { characters: defaults.characters, defaultId: null };
+    function NoDefault() { const state = useSignup([{ ...unanswered(), coreHold: true, coreCharacterId: 'main' }], 'healer', onResult, noDefault); useLayoutEffect(() => { hook = state; }); return null; }
+    await act(async () => root.render(<NoDefault />));
+    fetcher.mockReturnValueOnce(deferred().promise);
+    await act(async () => { hook.respond('raid', 'accept'); });
+    expect(hook.raids[0]).toMatchObject({ signupRole: 'healer', counts: { healer: 3 } });
+  });
+
   it('still counts under the default role for a member without a core hold', async () => {
     await render([{ ...unanswered(), coreHold: false, coreCharacterId: null }], true);
     fetcher.mockReturnValueOnce(deferred().promise);

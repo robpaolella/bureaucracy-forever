@@ -91,8 +91,8 @@ export function useSignup(initial: RaidCard[], viewerRole: Role | null, onResult
       const defaultId = madeDefault ?? defaults?.defaultId ?? null;
       // An active core hold brings the held core character, not the default (it must be in the viewer's list).
       const coreRole = before.coreHold && before.coreCharacterId ? defaults?.characters.find((c) => c.id === before.coreCharacterId)?.role : undefined;
-      const defaultRole = !choice && remember && response && isFirstAnswer(before.mine, response) && before.onRoster !== false && defaultId
-        ? coreRole ?? defaults?.characters.find((c) => c.id === defaultId)?.role : undefined;
+      const defaultRole = !choice && remember && response && isFirstAnswer(before.mine, response) && before.onRoster !== false
+        ? coreRole ?? (defaultId ? defaults?.characters.find((c) => c.id === defaultId)?.role : undefined) : undefined;
       const brought = choice ? choice.role : defaultRole;
       const signupRole = brought ?? before.signupRole;
       setRaid(id, { mine: response, signupRole, counts: applyResponse(before.counts, brought && before.onRoster !== false ? brought : signupRoleFor(before, viewerRole), before.mine, response) });
