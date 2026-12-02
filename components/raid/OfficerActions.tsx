@@ -54,6 +54,11 @@ async function failureMessage(res: Response): Promise<string> {
  * with Restore; Delete removes the raid for good, quietly. On phones the row collapses
  * into one button that opens a sheet.
  */
+/** "Thursday Onyxia's Lair: Key Run": the weekday in guild time and the title as the planner names the series. */
+export function seriesNameFor(startsAt: string, template: { name: string } | null, raid: { name: string; titleAddition?: string | null }): string {
+  return `${WEEKDAY_NAMES[zonedParts(new Date(startsAt), GUILD_TIMEZONE).weekday]} ${template ? titleBase(template.name, raid.titleAddition ?? null) : raid.name}`;
+}
+
 export function OfficerActions({ raid, members, past, threadUrl, fromSeries, template, templates, lootOn, openUntilStart }: Props) {
   const router = useRouter();
   const setToast = useToast();
@@ -64,8 +69,6 @@ export function OfficerActions({ raid, members, past, threadUrl, fromSeries, tem
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const { on: managing, setOn: setManaging } = useManageSignups();
-  // "Thursday Onyxia's Lair": the weekday in guild time and the template, as the planner names the series.
-  const seriesName = `${WEEKDAY_NAMES[zonedParts(new Date(raid.startsAt), GUILD_TIMEZONE).weekday]} ${template ? titleBase(template.name, raid.titleAddition ?? null) : raid.name}`;
   const canManage = !past && !raid.cancelled;
   const sheetId = useId();
   const reasonId = useId();
@@ -213,7 +216,7 @@ export function OfficerActions({ raid, members, past, threadUrl, fromSeries, tem
       </div>
 
       <Modal open={editing} onClose={() => setEditing(false)} title={OFFICER_ACTIONS.editTitle}>
-        {editing && <RaidForm raidId={raid.id} seriesName={fromSeries ? seriesName : undefined} initial={raidToInput({ ...raid, templateId: template?.id })} templates={template ? [{ ...template, durationMin: raid.durationMin, requirements: raid.requirements }] : templates} templateLocked={template !== null} lootOn={lootOn} openUntilStart={openUntilStart} lockMinutes={raid.locksAt ? lockOffsetMinutes(new Date(raid.startsAt), new Date(raid.locksAt)) : undefined} submitLabel={OFFICER_ACTIONS.save} onSubmit={saveEdit} onCancel={() => setEditing(false)} />}
+        {editing && <RaidForm raidId={raid.id} seriesName={fromSeries ? seriesNameFor(raid.startsAt, template, raid) : undefined} initial={raidToInput({ ...raid, templateId: template?.id })} templates={template ? [{ ...template, durationMin: raid.durationMin, requirements: raid.requirements }] : templates} templateLocked={template !== null} lootOn={lootOn} openUntilStart={openUntilStart} lockMinutes={raid.locksAt ? lockOffsetMinutes(new Date(raid.startsAt), new Date(raid.locksAt)) : undefined} submitLabel={OFFICER_ACTIONS.save} onSubmit={saveEdit} onCancel={() => setEditing(false)} />}
       </Modal>
 
       <Modal
