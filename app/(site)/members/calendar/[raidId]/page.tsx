@@ -181,6 +181,7 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
     short: raid.template?.short ?? null,
     onRoster: mine?.standing === 'ROSTER',
     reservesAllowed: raid.reservesAllowed,
+    coreHold: raid.core.some((c) => c.user.discordId === session.discordId && c.releasedAt === null),
     titleAddition: raid.titleAddition,
   };
   const past = !isUpcoming(card, now);

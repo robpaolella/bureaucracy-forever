@@ -41,6 +41,8 @@ export type RaidCard = {
   onRoster?: boolean;
   /** Where the viewer stands (a pill beside the name); `answer` is the answer it was worked out for, so a newer local answer hides it until the page refreshes. */
   place?: (ViewerPlace & { answer: RaidResponse | null }) | null;
+  /** The viewer has an active (unreleased) core hold on this raid: a first answer brings the core character, so no character question (decision 17). */
+  coreHold?: boolean;
   /** Officers have not switched reserves off for this raid; the edit form shows it. */
   reservesAllowed?: boolean;
   /** The words after the template name in the title ("Key Run"); the edit form starts with them. */
