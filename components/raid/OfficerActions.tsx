@@ -6,6 +6,7 @@ import { Button, ButtonLink, Field, Modal, Select, Sheet, Textarea, Toggle, useT
 import { lockOffsetMinutes, raidToInput, RESPONSES, type RaidCard, type RaidInput, type RaidResponse, type RaidTemplateOption } from '@/lib/raids';
 import { cn } from '@/lib/cn';
 import { GUILD_TIMEZONE } from '@/lib/config';
+import { titleBase } from '@/lib/series';
 import { WEEKDAY_NAMES, zonedParts } from '@/lib/time';
 import { SAVE_FAILED } from '@/content/calendar';
 import { OFFICER_ACTIONS, onBehalfToast, RAID_TOASTS } from '@/content/raid';
@@ -63,8 +64,8 @@ export function OfficerActions({ raid, members, past, threadUrl, fromSeries, tem
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const { on: managing, setOn: setManaging } = useManageSignups();
-  // "Thursday Onyxia's Lair": the weekday in guild time and the template, as the series is named in the planner.
-  const seriesName = `${WEEKDAY_NAMES[zonedParts(new Date(raid.startsAt), GUILD_TIMEZONE).weekday]} ${template?.name ?? raid.name}`;
+  // "Thursday Onyxia's Lair": the weekday in guild time and the template, as the planner names the series.
+  const seriesName = `${WEEKDAY_NAMES[zonedParts(new Date(raid.startsAt), GUILD_TIMEZONE).weekday]} ${template ? titleBase(template.name, raid.titleAddition ?? null) : raid.name}`;
   const canManage = !past && !raid.cancelled;
   const sheetId = useId();
   const reasonId = useId();
