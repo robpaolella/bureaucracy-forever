@@ -11,10 +11,10 @@ const opt = (id: string, name: string, member: string, over: Partial<CoreOption>
   id, name, member, userId: member, wowClass: 'priest', spec: 'Holy', role: 'healer', rank: 'raider', core: false, eligible: true, removalMovesToStandby: false, notes: [], ...over,
 });
 const options: CoreOption[] = [
-  opt('mira', 'Mira Sollen', 'mira', { notes: [{ tone: 'warn', text: 'Also core in Hyjal Summit at 9:00 PM guild time. The times overlap.' }] }),
+  opt('mira', 'Mira Sollen', 'mira', { notes: [{ tone: 'warn', text: 'Also core in Hyjal Summit, Thu, Dec 3 · 9:00 PM. The times overlap.' }] }),
   opt('fern', 'Docka Fern', 'docka'),
   opt('wren', 'Docka Wren', 'docka', { wowClass: 'shaman', spec: 'Restoration' }),
-  opt('lumen', 'Lumen Ashby', 'lumen', { notes: [{ tone: 'warn', text: 'Signed up with Lumi Ashby. Holds no core slot unless they switch to Lumen Ashby before lock-in.' }] }),
+  opt('lumen', 'Lumen Ashby', 'lumen', { notes: [{ tone: 'warn', text: 'Signed up with Lumi Ashby, a Shadow Priest. Holds no core slot unless they switch to Lumen Ashby before lock-in.' }] }),
   opt('rece', 'Rece Thorn', 'rece', { notes: [{ tone: 'stop', text: 'Declined this raid. Stays declined unless they accept.' }] }),
   opt('kael', 'Kael Morrow', 'kaelm', { notes: [{ tone: 'muted', text: 'Accepted and on stand-by. Adding them gives them a slot.' }] }),
   opt('oakley', 'Oakley Brin', 'addendum', { core: true, removalMovesToStandby: true, rank: 'trial' }),
@@ -69,7 +69,7 @@ describe('CorePicker', () => {
 
   it('lists the picked characters’ notes under their role', async () => {
     await render({ start: ['mira', 'rece'] });
-    expect(host.textContent).toContain('Also core in Hyjal Summit at 9:00 PM guild time. The times overlap.');
+    expect(host.textContent).toContain('Also core in Hyjal Summit, Thu, Dec 3 · 9:00 PM. The times overlap.');
     expect(host.textContent).toContain('Declined this raid. Stays declined unless they accept.');
   });
 
@@ -140,7 +140,7 @@ describe('CorePicker', () => {
   it('shows each warning note on a picked row in the window', async () => {
     await render({ start: ['mira', 'lumen', 'rece', 'kael'] });
     await click(roleButton('Healers'));
-    for (const text of ['The times overlap.', 'Signed up with Lumi Ashby.', 'Declined this raid.', 'Accepted and on stand-by.']) expect(dialog().textContent).toContain(text);
+    for (const text of ['The times overlap.', 'Signed up with Lumi Ashby, a Shadow Priest.', 'Declined this raid.', 'Accepted and on stand-by.']) expect(dialog().textContent).toContain(text);
   });
 
   it('asks inline before removing a Tentative core member; Keep restores them', async () => {
@@ -149,15 +149,25 @@ describe('CorePicker', () => {
     await click(box('Oakley Brin'));
     const confirm = dialog().querySelector('[role=group]')!;
     expect(confirm.textContent).toContain('addendum is Tentative. Removing Oakley Brin moves them to stand-by.');
-    expect(box('Oakley Brin').checked).toBe(true);
+    expect(box('Oakley Brin').checked).toBe(false);
     await click([...confirm.querySelectorAll('button')].find((b) => b.textContent === 'Keep')!);
     expect(dialog().querySelector('[role=group]')).toBeNull();
     expect(box('Oakley Brin').checked).toBe(true);
     await click(box('Oakley Brin'));
+    expect(box('Oakley Brin').checked).toBe(false);
     await click([...dialog().querySelectorAll('[role=group] button')].find((b) => b.textContent === 'Remove')!);
     expect(latest).toEqual([]);
     expect(box('Oakley Brin').checked).toBe(false);
     expect(dialog().querySelector('[role=group]')).toBeNull();
+  });
+
+  it('ticking the box again while confirming acts like Keep, with no duplicate id', async () => {
+    await render({ start: ['oakley'] });
+    await click(roleButton('Healers'));
+    await click(box('Oakley Brin'));
+    await click(box('Oakley Brin'));
+    expect(dialog().querySelector('[role=group]')).toBeNull();
+    expect(box('Oakley Brin').checked).toBe(true);
   });
 
   describe('focus returns to the role button', () => {

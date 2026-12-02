@@ -20,6 +20,11 @@ describe('signupNote', () => {
   it('warns when the member signed up with another character', () => {
     expect(signupNote(lumen, row({}), false)).toEqual({ tone: 'warn', text: 'Signed up with Lumi Ashby. Holds no core slot unless they switch to Lumen Ashby before lock-in.' });
   });
+  it('names the other character\'s spec and class, as the design does, and falls back without them', () => {
+    expect(signupNote(lumen, row({ characterClass: 'priest', characterSpec: 'Shadow' }), false)?.text).toBe('Signed up with Lumi Ashby, a Shadow Priest. Holds no core slot unless they switch to Lumen Ashby before lock-in.');
+    expect(signupNote(lumen, row({ characterClass: 'warrior', characterSpec: 'Arms' }), false)?.text).toContain('Lumi Ashby, an Arms Warrior.');
+    expect(signupNote(lumen, row({ characterClass: null, characterSpec: null }), false)?.text).toMatch(/^Signed up with Lumi Ashby\. Holds/);
+  });
   it('notes an answered member on stand-by that adding would seat, but not once core', () => {
     const waiting = row({ characterId: 'c2', standing: 'BENCH' });
     expect(signupNote(lumen, waiting, false)).toEqual({ tone: 'muted', text: 'Accepted and on stand-by. Adding them gives them a slot.' });
