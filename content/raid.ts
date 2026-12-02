@@ -90,7 +90,6 @@ export const ROSTER = {
   noRole: 'No main set',
   slotsFilled: (filled: number, total: number) => `${filled} of ${total} slots filled`,
   coreNotAnswered: (n: number) => `${n} core not answered`,
-  roleSlots: (filled: number, total: number) => `${filled} of ${total} slots`,
   open: (n: number) => `· ${n} open`,
   emptyRole: { tank: 'No tanks have signed up yet.', healer: 'No healers have signed up yet.', dps: 'No DPS have signed up yet.' },
   noResponse: 'No response',

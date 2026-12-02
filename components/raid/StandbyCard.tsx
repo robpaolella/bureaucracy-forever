@@ -82,8 +82,9 @@ export function StandbyCard({ raidId, rows, showOrder, officer, me }: Props) {
                 return (
                   <li key={row.userId} className={cn('flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 py-2', row.userId === me && 'bg-teal-wash')}>
                     {showOrder && (
-                      <span className="tabular w-5 shrink-0 text-right text-sm font-semibold text-fg-3" aria-label={STANDBY.place(index + 1)}>
-                        {index + 1}
+                      <span className="tabular w-5 shrink-0 text-right text-sm font-semibold text-fg-3">
+                        <span className="sr-only">{STANDBY.place(index + 1)}</span>
+                        <span aria-hidden>{index + 1}</span>
                       </span>
                     )}
                     <ClassAvatar name={row.name} wowClass={row.wowClass} />

@@ -41,15 +41,15 @@ describe('StandbyCard', () => {
     await render();
     expect([...healerNames()].map((n) => n.textContent)).toEqual(['Amy', 'Bob', 'Cy', 'Zoe']);
     expect(host.querySelector('ol')).toBeNull();
-    expect(host.querySelector('[aria-label^="Place"]')).toBeNull();
+    expect(host.textContent).not.toContain('Place');
     expect(host.textContent).toContain('Signed up but not in a slot. They get a message if a slot opens for them.');
   });
 
   it('shows officers each role in line order with "Place N" numbers', async () => {
     await render({ showOrder: true });
     expect([...healerNames()].map((n) => n.textContent)).toEqual(['Zoe', 'Bob', 'Amy', 'Cy']);
-    const places = [...host.querySelectorAll('[aria-label^="Place"]')].map((n) => [n.getAttribute('aria-label'), n.textContent]);
-    expect(places).toEqual([['Place 1', '1'], ['Place 1', '1'], ['Place 2', '2'], ['Place 3', '3'], ['Place 4', '4']]);
+    const places = [...host.querySelectorAll('.sr-only')].map((n) => n.textContent);
+    expect(places).toEqual(['Place 1', 'Place 1', 'Place 2', 'Place 3', 'Place 4']);
     expect(host.querySelectorAll('ol')).toHaveLength(2);
     expect(host.textContent).toContain('in line order for each role');
   });

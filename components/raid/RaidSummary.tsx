@@ -74,7 +74,7 @@ export function RaidSummary({ taken: counts, requirements, standby, split, notes
       {core && (
         <div className="flex flex-col gap-1 border-t border-line-faint pt-4">
           <h3 className="text-label font-semibold uppercase tracking-[0.12em] text-fg-3">{SUMMARY.lockIn}</h3>
-          <LocalTime startsAt={lockInAt} durationMin={0} date />
+          <LocalTime startsAt={lockInAt} durationMin={0} date="short" />
           <p className="text-small text-fg-3">{lockedIn ? SUMMARY.lockedIn : SUMMARY.lockInPending}</p>
         </div>
       )}

@@ -76,7 +76,7 @@ export function RosterByRole({ raidId, rows, now, canAnswerFor, showAttendance, 
                   ) : (
                     <>
                       <span className="tabular font-normal text-fg-3">
-                        <span className="font-semibold text-fg-2">{group.rows.length}</span> of {slots} slots
+                        <span className="font-semibold text-fg-2">{group.rows.length}</span> of {slots} {slots === 1 ? 'slot' : 'slots'}
                       </span>
                       {live && slots > group.rows.length && <span className="tabular font-normal text-fg-3">{ROSTER.open(slots - group.rows.length)}</span>}
                     </>

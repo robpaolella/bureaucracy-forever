@@ -25,7 +25,7 @@ type Props = {
 };
 
 const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const TONE_TEXT = { ok: 'text-fg', warn: 'text-warn', stop: 'text-stop' } as const;
+const TONE_TEXT = { ok: 'text-ok', warn: 'text-warn', stop: 'text-stop' } as const;
 
 const RESPONSE_OPTIONS = [
   { value: 'accept', label: 'Accept', tone: 'ok' },

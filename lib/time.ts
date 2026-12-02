@@ -200,6 +200,12 @@ export function formatLongDate(date: Date, zone: string): string {
   return `${WEEKDAY_NAMES[p.weekday]} ${p.day} ${SHORT_MONTH[p.month - 1]}`;
 }
 
+/** "Wed, Dec 2": `date`'s calendar day in `zone`, short. */
+export function formatShortDate(date: Date, zone: string): string {
+  const p = zonedParts(date, zone);
+  return `${SHORT_WEEKDAY[p.weekday]}, ${SHORT_MONTH[p.month - 1]} ${p.day}`;
+}
+
 export type ViewerTimeOptions = {
   /**
    * When both times carry a weekday: only when the days differ (default), always, or never.
@@ -208,8 +214,8 @@ export type ViewerTimeOptions = {
   weekday?: 'differs' | 'always' | 'never' | 'guild';
   /** false drops the viewer's zone name from `text` (a column header names it); `label` keeps it. */
   zoneName?: boolean;
-  /** true leads each time with its own long date ("Saturday 17 Oct, 10:00 PM"), in place of a weekday. */
-  date?: boolean;
+  /** true leads each time with its own long date ("Saturday 17 Oct, 10:00 PM"), in place of a weekday; 'short' with a short one ("Wed, Dec 2 · 10:00 PM"). */
+  date?: boolean | 'short';
 };
 
 /**
@@ -224,7 +230,7 @@ export type ViewerTimeOptions = {
 export function viewerTime(start: Date, durationMin: number, viewerZone: string | null, locale = 'en-US', options: ViewerTimeOptions = {}): ViewerTime {
   const { weekday = 'differs', zoneName = true, date = false } = options;
   const end = new Date(start.getTime() + durationMin * 60_000);
-  const text = (zone: string) => `${date ? `${formatLongDate(start, zone)}, ` : ''}${durationMin > 0 ? formatRange(start, end, zone) : formatClock(start, zone)}`;
+  const text = (zone: string) => `${date === 'short' ? `${formatShortDate(start, zone)} · ` : date ? `${formatLongDate(start, zone)}, ` : ''}${durationMin > 0 ? formatRange(start, end, zone) : formatClock(start, zone)}`;
   const sameAsGuild = (zone: string) => [start, end].every((d) => tzOffsetMs(d, zone) === tzOffsetMs(d, GUILD_TIMEZONE));
   const home = zonedParts(start, GUILD_TIMEZONE);
   const local = viewerZone ? zonedParts(start, viewerZone) : home;

@@ -58,7 +58,7 @@ describe('composition displays', () => {
     const props = { raidId: 'r', now: '2030-01-02T00:00:00Z', canAnswerFor: false, showAttendance: false, officer: false, posted: true, open: true, ...roster, requirements: { tank: 1, healer: 3, dps: 1 } };
     const html = renderToStaticMarkup(<RosterByRole {...props} rows={[row('Mine', { core: true }), row('Held', { response: null, core: true, held: true }), row('Other')]} me="Mine" />);
     expect(html).toContain('<span class="font-semibold text-fg-2">3</span> of 3 slots');
-    expect(html).toContain('of 1 slots');
+    expect(html).toContain('of 1 slot<');
     expect(html).toContain('· 1 open');
     expect(html).not.toContain('· 0 open');
     expect(html).toContain('3 of 5 slots filled');
@@ -66,6 +66,12 @@ describe('composition displays', () => {
     expect(html).toContain('Not answered');
     expect(html).toContain('(you)');
     expect(html).not.toContain('2 core not answered');
+  });
+
+  it('says slot, not slots, for a role of one', () => {
+    const html = renderToStaticMarkup(<RosterByRole raidId="r" rows={[{ userId: 'a', name: 'A', character: 'A', wowClass: 'mage', spec: 'Fire', role: 'tank', level: null, standing: 'ROSTER', response: 'accept', attended: null, source: 'web', reason: null, setBy: null, updatedAt: '2030-01-01T00:00:00Z' }]} now="2030-01-02T00:00:00Z" canAnswerFor={false} showAttendance={false} officer={false} posted open requirements={{ tank: 1, healer: 2, dps: 0 }} coreUnanswered={0} lockedIn={false} live />);
+    expect(html).toContain('of 1 slot<');
+    expect(html).toContain('of 2 slots');
   });
 
   it('role headings show open slots only while the raid is live, and the roster heading names core members yet to answer', () => {
