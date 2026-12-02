@@ -48,7 +48,7 @@ describe('CalendarList character question', () => {
     await click(dialog.querySelector('input[value=alt]')!);
     await click(button('Tentative', dialog));
     expect(fetcher).toHaveBeenCalledTimes(1);
-    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({ response: 'tentative', characterId: 'alt', confirm: true });
+    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({ response: 'tentative', characterId: 'alt' });
   });
 
   it('does not ask a member with a default, and shows the route message on a refusal', async () => {
@@ -56,7 +56,7 @@ describe('CalendarList character question', () => {
     await render({ defaultCharacterId: 'alt' });
     await click(button('Accept'));
     expect(host.querySelector('dialog')!.open).toBe(false);
-    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({ response: 'accept', confirm: true });
+    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({ response: 'accept' });
     expect(host.textContent).toContain('Sign-ups are locked.');
   });
 });
@@ -83,5 +83,29 @@ describe('CalendarList place', () => {
     await render({ defaultCharacterId: 'main' });
     await click(button('Accept'));
     expect(refresh).toHaveBeenCalledOnce();
+  });
+});
+
+describe('CalendarList give-up warning', () => {
+  const TENTATIVE = 'Switching to Tentative gives up your Healer slot. It may go to someone on stand-by.';
+  const bodies = () => fetcher.mock.calls.map((call) => JSON.parse(call[1].body));
+
+  it('opens with the raid line, writes nothing on Keep my slot, and resends with confirm on Confirm', async () => {
+    const refused = { ok: false, status: 409, json: async () => ({ error: TENTATIVE, needsConfirm: true }) };
+    fetcher.mockResolvedValueOnce(refused).mockResolvedValueOnce(refused)
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ response: 'tentative', counts: raid.counts }) });
+    await render({ raids: [{ ...raid, mine: 'accept', signupRole: 'healer' }], defaultCharacterId: 'main' });
+    await click(button('Tentative'));
+    const dialog = [...host.querySelectorAll('dialog')].find((d) => d.querySelector('h2')?.textContent?.startsWith('Give up'))!;
+    expect(dialog.open).toBe(true);
+    expect(dialog.textContent).toContain('Give up your slot?');
+    expect(dialog.textContent).toContain('Molten Core · ');
+    expect(dialog.textContent).toContain(TENTATIVE);
+    await click(button('Keep my slot', dialog));
+    expect(dialog.open).toBe(false);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    await click(button('Tentative'));
+    await click(button('Confirm', dialog));
+    expect(bodies()).toEqual([{ response: 'tentative' }, { response: 'tentative' }, { response: 'tentative', confirm: true }]);
   });
 });
