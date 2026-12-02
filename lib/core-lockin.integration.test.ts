@@ -157,6 +157,24 @@ describe.skipIf(process.env.CORE_LOCKIN_INTEGRATION !== '1')('lock-in and core r
       expect(await core(late)).toEqual([{ characterId: 'c1', releasedAt: lockIn, releaseReason: 'NO_ANSWER' }]);
     });
 
+    it('locks in at the next tick a raid whose lock-in an edit put in the past: more hours, or an earlier start (#622)', async () => {
+      await lineUp();
+      // Thirty hours before the start, an officer sets 48 lock-in hours: lock-in was 18 hours ago.
+      await db.raid.update({ where: { id: raidId }, data: { lockInHours: 48 } });
+      expect((await runTick(before(30))).lockedIn).toBe(1);
+      expect((await raidRow()).lockedInAt).toEqual(before(30));
+      expect(await core()).toContainEqual({ characterId: 'c1', releasedAt: before(30), releaseReason: 'NO_ANSWER' });
+      expect(await row(2)).toMatchObject({ standing: 'ROSTER' });
+      // Another raid moved to start in ten hours: its 24-hour lock-in has passed.
+      const moved = await raid({ startsAt: new Date(start.getTime() + 7 * 24 * HOUR), locksAt: new Date(start.getTime() + 7 * 24 * HOUR - 2 * HOUR) });
+      await makeCore(['c1'], moved);
+      await db.raid.update({ where: { id: moved }, data: { startsAt: new Date(before(30).getTime() + 10 * HOUR), locksAt: new Date(before(30).getTime() + 8 * HOUR) } });
+      expect((await runTick(new Date(before(30).getTime() + 60_000))).lockedIn).toBe(1);
+      expect(await core(moved)).toEqual([{ characterId: 'c1', releasedAt: new Date(before(30).getTime() + 60_000), releaseReason: 'NO_ANSWER' }]);
+      // Neither gets a core reminder late.
+      expect(await jobs('raid.core.remind')).toEqual([]);
+    });
+
     it('never locks in a cancelled or finished raid', async () => {
       await db.raid.update({ where: { id: raidId }, data: { status: 'CANCELLED', cancelledAt: before(48) } });
       const done = await raid({ status: 'DONE' });

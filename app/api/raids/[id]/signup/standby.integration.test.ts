@@ -261,6 +261,28 @@ describe.skipIf(process.env.STANDBY_ANSWERS_INTEGRATION !== '1')('stand-by answe
     }
   });
 
+  it('repeated clicks keep the place, queue nothing and give one "You\'re in" (#622)', async () => {
+    await seed(2, { characterId: 'c2', standing: 'ROSTER', response: 'ACCEPT', queuedAt: at(100) });
+    await seed(1, { characterId: 'c1', standing: 'BENCH', response: 'ACCEPT', queuedAt: at(50) });
+    await seed(3, { characterId: 'c3', standing: 'BENCH', response: 'ACCEPT', queuedAt: at(40) });
+    const place = (await row(1))!.queuedAt;
+    // The same Accept again, on the web, in Discord, as a retry with the same key and as an old Join bench click.
+    expect((await web(1, { response: 'accept' })).status).toBe(200);
+    expect((await web(1, { response: 'accept' })).status).toBe(200);
+    expect((await bot(RESPOND, 1, { response: 'ACCEPT' }, 'click-1')).status).toBe(200);
+    expect((await bot(RESPOND, 1, { response: 'ACCEPT' }, 'click-1')).status).toBe(200);
+    expect((await bot(BENCH, 1)).status).toBe(200);
+    expect(await row(1)).toMatchObject({ standing: 'BENCH', response: 'ACCEPT', queuedAt: place });
+    expect(await db.outboxJob.count({ where: { type: { not: 'raid.update' } } })).toBe(0);
+    // The holder declines twice, once as a retry: 1 is next in line and gets the slot once.
+    expect((await bot(RESPOND, 2, { response: 'ABSENT', confirm: true }, 'decline-1')).status).toBe(200);
+    expect((await bot(RESPOND, 2, { response: 'ABSENT', confirm: true }, 'decline-1')).status).toBe(200);
+    expect((await web(2, { response: 'absent' })).status).toBe(200);
+    expect(await row(1)).toMatchObject({ standing: 'ROSTER', response: 'ACCEPT' });
+    expect(await row(3)).toMatchObject({ standing: 'BENCH' });
+    expect(await given()).toEqual([expect.objectContaining({ discordId: id(1) })]);
+  });
+
   it('GET /raids/:id reports stand-by, slots left and the viewer\'s place; signups report stand-by as BENCH', async () => {
     await seed(1, { characterId: 'c1', standing: 'ROSTER', response: 'ACCEPT', queuedAt: at(100) });
     await seed(2, { standing: 'BENCH', response: 'ACCEPT', queuedAt: at(90) });
