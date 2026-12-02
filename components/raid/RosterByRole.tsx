@@ -2,11 +2,12 @@ import { ClassAvatar, SourceBadge } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { CLASS_COLORS, COMPOSITION_LABELS } from '@/lib/design/class-colors';
 import { groupByRole, splitStanding, type DetailRow } from '@/lib/raid-detail';
+import type { Composition } from '@/lib/raids';
 import { relativeDate } from '@/lib/time';
 import { ANSWER_LABEL, ROSTER, SET_BY, UNKNOWN_MAIN } from '@/content/raid';
 import { AnswerFor } from './AnswerFor';
 import { ManageGate } from './ManageSignups';
-import { RosterLists } from './RosterLists';
+import { Nudge, RosterLists } from './RosterLists';
 import { raidRowMeta } from '@/lib/roster-level';
 
 type Props = {
@@ -18,75 +19,109 @@ type Props = {
   canAnswerFor: boolean;
   /** After the raid: show who was marked attended instead of the answer control. */
   showAttendance: boolean;
-  /** Officers get "Nudge in Discord" on the No response list while the raid is open and posted. */
+  /** Officers get "Nudge core members" on the heading while the raid is open and posted, before lock-in, with core members unanswered. */
   officer: boolean;
   posted: boolean;
   open: boolean;
+  /** Each role's number of slots. */
+  requirements: Composition;
+  /** Core members with a held slot who haven't answered. */
+  coreUnanswered: number;
+  lockedIn: boolean;
+  /** Raid not cancelled or finished: free slots are worth showing. */
+  live: boolean;
+  /** The viewer's own row is tinted and marked "(you)". */
+  me?: string;
 };
 
 const ANSWER_TONE: Record<string, string> = { accept: 'text-ok', tentative: 'text-warn', absent: 'text-stop' };
 
 /**
- * The roster (SYNC-SPEC §9.5): Tanks, Healers and DPS list only the members who accepted or are
- * tentative, grouped by the role of the character they bring, with an "No main set" group for an
- * answered member without one. Everyone else is in the No response and Absent lists below.
+ * The roster (SYNC-SPEC §9.5, design 613): Tanks, Healers and DPS list the slots, each with how many are
+ * filled and open: members who accepted or are tentative, grouped by the role of the character they bring,
+ * and core characters holding a slot with no answer yet ("Not answered"). An answered member without a main
+ * lands in "No main set". Everyone else is in the No response and Absent lists below.
  */
-export function RosterByRole({ raidId, rows, now, canAnswerFor, showAttendance, officer, posted, open }: Props) {
+export function RosterByRole({ raidId, rows, now, canAnswerFor, showAttendance, officer, posted, open, requirements, coreUnanswered, lockedIn, live, me }: Props) {
   const at = new Date(now);
   const groups = groupByRole(rows);
   const { noResponse, absent } = splitStanding(rows);
-  const signed = groups.reduce((n, g) => n + g.rows.length, 0);
+  const filled = groups.reduce((n, g) => (g.role === 'none' ? n : n + g.rows.length), 0);
+  const total = requirements.tank + requirements.healer + requirements.dps;
+  const pending = coreUnanswered > 0 && !lockedIn;
   return (
     <section className="flex flex-col gap-4" aria-labelledby="roster-heading">
-      <h2 id="roster-heading" className="flex items-baseline gap-2 text-label font-semibold uppercase tracking-[0.12em] text-fg-3">
-        {ROSTER.heading}
-        <span className="tabular text-fg-2 normal-case tracking-normal">{ROSTER.signedUp(signed, rows.length)}</span>
-      </h2>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 id="roster-heading" className="flex items-baseline gap-2 text-label font-semibold uppercase tracking-[0.12em] text-fg-3">
+          {ROSTER.heading}
+          <span className="tabular text-fg-2 normal-case tracking-normal">
+            {ROSTER.slotsFilled(filled, total)}
+            {pending && ` · ${ROSTER.coreNotAnswered(coreUnanswered)}`}
+          </span>
+        </h2>
+        {officer && open && pending && <Nudge raidId={raidId} count={coreUnanswered} posted={posted} />}
+      </div>
       {rows.length === 0 ? (
         <p className="px-1 text-sm text-fg-3">{ROSTER.empty}</p>
       ) : (
         <>
-          {groups.map((group) => (
-            <div key={group.role} className="flex flex-col gap-2">
-              <h3 className="flex items-baseline gap-2 px-1 text-small font-semibold text-fg-2">
-                {group.role === 'none' ? ROSTER.noRole : COMPOSITION_LABELS[group.role]}
-                <span className="tabular text-fg-3">{group.rows.length}</span>
-              </h3>
-              {group.rows.length === 0 ? (
-                <p className="rounded-card border border-line bg-ink-850 px-4 py-3 text-sm text-fg-3">{ROSTER.emptyRole[group.role as 'tank' | 'healer' | 'dps']}</p>
-              ) : (
-                <ul className="divide-y divide-line-faint rounded-card border border-line bg-ink-850">
-                  <li className="hidden items-center gap-x-3 px-4 py-1.5 text-label font-semibold uppercase tracking-[0.08em] text-fg-3 md:flex" aria-hidden>
-                    <span className="w-6" />
-                    <span className="flex-1">{ROSTER.member}</span>
-                    <span className="w-[132px]">{ROSTER.answer}</span>
-                    <span className="w-28">{ROSTER.via}</span>
-                    <span className="w-20 text-right">{ROSTER.updated}</span>
-                  </li>
-                  {group.rows.map((row) => (
-                    <Row key={row.userId} raidId={raidId} row={row} at={at} canAnswerFor={canAnswerFor} showAttendance={showAttendance} />
-                  ))}
-                </ul>
-              )}
-            </div>
-          ))}
-          <RosterLists raidId={raidId} noResponse={noResponse} absent={absent} canAnswerFor={canAnswerFor} officer={officer} posted={posted} open={open} />
+          {groups.map((group) => {
+            const slots = group.role === 'none' ? 0 : requirements[group.role];
+            return (
+              <div key={group.role} className="flex flex-col gap-2">
+                <h3 className="flex flex-wrap items-baseline gap-x-2 px-1 text-small font-semibold text-fg-2">
+                  {group.role === 'none' ? ROSTER.noRole : COMPOSITION_LABELS[group.role]}
+                  {group.role === 'none' ? (
+                    <span className="tabular text-fg-3">{group.rows.length}</span>
+                  ) : (
+                    <>
+                      <span className="tabular font-normal text-fg-3">
+                        <span className="font-semibold text-fg-2">{group.rows.length}</span>{` of ${slots} ${slots === 1 ? 'slot' : 'slots'}`}
+                      </span>
+                      {live && slots > group.rows.length && <span className="tabular font-normal text-fg-3">{ROSTER.open(slots - group.rows.length)}</span>}
+                    </>
+                  )}
+                </h3>
+                {group.rows.length === 0 ? (
+                  <p className="rounded-card border border-line bg-ink-850 px-4 py-3 text-sm text-fg-3">{ROSTER.emptyRole[group.role as 'tank' | 'healer' | 'dps']}</p>
+                ) : (
+                  <ul className="divide-y divide-line-faint rounded-card border border-line bg-ink-850">
+                    <li className="hidden items-center gap-x-3 px-4 py-1.5 text-label font-semibold uppercase tracking-[0.08em] text-fg-3 md:flex" aria-hidden>
+                      <span className="w-6" />
+                      <span className="flex-1">{ROSTER.member}</span>
+                      <span className="w-[132px]">{ROSTER.answer}</span>
+                      <span className="w-28">{ROSTER.via}</span>
+                      <span className="w-20 text-right">{ROSTER.updated}</span>
+                    </li>
+                    {group.rows.map((row) => (
+                      <Row key={row.userId} raidId={raidId} row={row} at={at} canAnswerFor={canAnswerFor} showAttendance={showAttendance} mine={row.userId === me} />
+                    ))}
+                  </ul>
+                )}
+              </div>
+            );
+          })}
+          <RosterLists raidId={raidId} noResponse={noResponse} absent={absent} canAnswerFor={canAnswerFor} />
         </>
       )}
     </section>
   );
 }
 
-function Row({ raidId, row, at, canAnswerFor, showAttendance }: { raidId: string; row: DetailRow; at: Date; canAnswerFor: boolean; showAttendance: boolean }) {
+function Row({ raidId, row, at, canAnswerFor, showAttendance, mine }: { raidId: string; row: DetailRow; at: Date; canAnswerFor: boolean; showAttendance: boolean; mine: boolean }) {
   const color = row.wowClass ? CLASS_COLORS[row.wowClass].onInk : undefined;
   const meta = row.wowClass ? raidRowMeta([row.character, CLASS_COLORS[row.wowClass].label, row.spec], row.level) : UNKNOWN_MAIN;
-  const answer = <span className={cn('text-sm font-semibold', row.response ? ANSWER_TONE[row.response] : 'text-fg-3')}>{row.response ? ANSWER_LABEL[row.response] : ROSTER.noAnswer}</span>;
+  const answer = <span className={cn('text-sm font-semibold', row.response ? ANSWER_TONE[row.response] : 'text-fg-3')}>{row.response ? ANSWER_LABEL[row.response] : row.held ? ROSTER.notAnswered : ROSTER.noAnswer}</span>;
   return (
-    <li className={cn('flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2', row.response === 'absent' && 'opacity-60')}>
+    <li className={cn('flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2', row.response === 'absent' && 'opacity-60', mine && 'bg-teal-wash')}>
       <ClassAvatar name={row.name} wowClass={row.wowClass} />
       <div className="flex min-w-0 basis-[calc(100%-36px)] flex-col md:flex-1 md:basis-0">
-        <span className="text-[15px] font-semibold [overflow-wrap:anywhere]" style={{ color }}>
-          {row.name}
+        <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="text-[15px] font-semibold [overflow-wrap:anywhere]" style={{ color }}>
+            {row.name}
+          </span>
+          {row.core && <span className="inline-flex items-center rounded-tag border border-teal-dim px-2 py-[3px] text-label font-semibold uppercase tracking-[0.06em] text-teal">{ROSTER.core}</span>}
+          {mine && <span className="text-small text-fg-3">{ROSTER.you}</span>}
         </span>
         <span className="text-small text-fg-3 [overflow-wrap:anywhere]">{meta}</span>
         {row.response === 'absent' && row.reason && (

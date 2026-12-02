@@ -69,8 +69,10 @@ export function CalendarList({ raids: initial, viewer, characters, defaultCharac
       // Accept or Tentative may then open the reserves window, which takes over the line and Undo.
       // An undo never prompts, and it stops a prompt still loading for the answer it reverted.
       void afterAnswer(raid, undone ? null : response, { text: copy.title, onUndo: undo }).then((opened) => { if (opened) setToast((shown) => (shown === toast ? null : shown)); });
+      // The slots and the viewer's place depend on everyone else's answers: take them from the server.
+      router.refresh();
     },
-    [zone, afterAnswer],
+    [zone, afterAnswer, router],
   );
   const { raids, respond, madeDefault } = useSignup(initial, viewer.raidRole, onResult, { characters, defaultId: defaultCharacterId });
   const { answer, question } = useCharacterQuestion(characters, madeDefault ?? defaultCharacterId, respond);

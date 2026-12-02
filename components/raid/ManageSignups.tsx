@@ -9,7 +9,7 @@ const ManageContext = createContext<Manage>({ on: false, setOn: () => {} });
 
 /**
  * The "Manage sign-ups" switch's state, shared by the officer actions, the roster, the lists and the
- * bench. React state only: off on every visit, nothing stored or put in the URL.
+ * stand-by. React state only: off on every visit, nothing stored or put in the URL.
  */
 export function ManageSignupsProvider({ children }: { children: ReactNode }) {
   const [on, setOn] = useState(false);

@@ -7,14 +7,18 @@ export const BACK_TO_CALENDAR = 'Back to the calendar';
 
 export const SUMMARY = {
   heading: 'Sign-ups',
-  acceptedOf: 'accepted of',
-  needed: 'needed',
+  slotsFilled: 'slots filled',
+  of: 'of',
+  onStandby: (n: number) => `${n} on stand-by`,
+  lockIn: 'Roster lock-in',
+  lockInPending: 'Core members answer by then to keep their slot.',
+  lockedIn: 'Core slots nobody answered for have opened up.',
   notes: 'Notes',
   noNotes: 'No notes for this raid yet.',
   cancelled: 'This raid was cancelled.',
   cancelReason: 'Reason:',
-  locksAt: 'Sign-ups lock',
-  locked: 'Sign-ups are locked',
+  locksAt: 'Sign-ups close',
+  locked: 'Sign-ups are closed',
   done: 'Finished',
 };
 
@@ -37,7 +41,7 @@ export const OFFICER_ACTIONS = {
   heading: 'Officer actions',
   headingManaging: 'Officer actions · Managing sign-ups',
   manage: 'Manage sign-ups',
-  manageHint: 'Shows answer controls on each row and the bench.',
+  manageHint: 'Shows answer controls on each row and on stand-by.',
   edit: 'Edit raid',
   editTitle: 'Edit raid',
   save: 'Save changes',
@@ -84,7 +88,9 @@ export const ROSTER = {
   heading: 'Roster',
   empty: 'Nobody is on this roster yet. The roster comes from rank: raiders, trials and officers.',
   noRole: 'No main set',
-  signedUp: (signed: number, total: number) => `${signed} of ${total} signed up`,
+  slotsFilled: (filled: number, total: number) => `${filled} of ${total} slots filled`,
+  coreNotAnswered: (n: number) => `${n} core not answered`,
+  open: (n: number) => `· ${n} open`,
   emptyRole: { tank: 'No tanks have signed up yet.', healer: 'No healers have signed up yet.', dps: 'No DPS have signed up yet.' },
   noResponse: 'No response',
   absent: 'Absent',
@@ -94,6 +100,9 @@ export const ROSTER = {
   answer: 'Answer',
   via: 'Via',
   noAnswer: 'No answer yet',
+  notAnswered: 'Not answered',
+  core: 'Core',
+  you: '(you)',
   answerFor: 'Answer for them',
   attended: 'Attended',
   missed: 'Did not attend',
@@ -102,18 +111,32 @@ export const ROSTER = {
 
 export const ANSWER_LABEL = { accept: 'Accepted', tentative: 'Tentative', absent: 'Absent' } as const;
 
-export const BENCH = {
-  heading: 'Bench',
-  lede: 'Members off the roster who answered. Bench answers do not fill a slot until an officer moves them.',
-  empty: 'Nobody on the bench.',
+export const STANDBY = {
+  heading: 'Stand-by',
+  ledeMember: 'Signed up but not in a slot. They get a message if a slot opens for them.',
+  ledeOfficer: 'Signed up but not in a slot, in line order for each role. The first Accept moves in when a slot opens; officers move Tentatives and socials.',
+  empty: 'Nobody on stand-by.',
+  social: 'Social',
+  place: (n: number) => `Place ${n}`,
   moveToRoster: 'Move to roster',
   moved: (name: string) => `${name} moved to the roster`,
 };
 
+/** The member's own place (SYNC-SPEC §8), as the pill beside their answer. */
+export const PLACE_PILL = {
+  coreHeld: 'Core slot held',
+  coreTentative: 'Core · Tentative',
+  core: 'Core slot',
+  roster: 'On the roster',
+  standby: 'Stand-by',
+  noSlots: 'No slots left',
+};
+export const NO_SLOTS_LINE = "Accept to join stand-by; we'll message you if a slot opens.";
+
 export const UNANSWERED = {
   empty: 'Everyone on the roster has answered.',
-  nudge: 'Nudge in Discord',
-  nudgeHint: 'Sends each of them a Discord DM.',
+  nudge: 'Nudge core members',
+  nudgeHint: (n: number) => `Sends a Discord DM to each of the ${n} core member${n === 1 ? '' : 's'} who haven't answered.`,
   nudged: (n: number) => (n === 1 ? 'Nudged 1 member in Discord' : `Nudged ${n} members in Discord`),
   noThread: 'The raid is not posted to Discord yet.',
 };
@@ -122,7 +145,7 @@ export const ATTENDANCE = {
   heading: 'Mark attendance',
   lede: 'Tick everyone who showed up. Accepted members are ticked to start with; tentative ones are not.',
   empty: 'Nobody accepted or was tentative, so there is nobody to mark.',
-  bench: 'bench',
+  standby: 'stand-by',
   save: 'Save attendance',
   saved: (n: number) => (n === 1 ? 'Attendance saved for 1 member' : `Attendance saved for ${n} members`),
 };
@@ -130,8 +153,7 @@ export const ATTENDANCE = {
 export const RESPONSE_NOTES = {
   bringing: 'Bringing',
   characterChanged: 'Character changed',
-  locked: 'Sign-ups are locked. Ask an officer if something changed.',
-  offRoster: "You're not on this roster. Accepting puts you on the bench.",
+  locked: 'Sign-ups are closed. Ask an officer if something changed.',
   youAnswered: 'You answered',
 };
 

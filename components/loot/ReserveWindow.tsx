@@ -93,7 +93,7 @@ export function ReserveWindow({ open, onClose, raid, data, targetId, confirm, no
     const switchAfterClear = cleared && draft.characterId !== originalCharacter;
     let picksCleared = false;
     const fail = (reason: string, status?: number) => {
-      if (status === 409 && /^(Sign-ups|Reserves) are locked\./.test(reason)) {
+      if (status === 409 && /^(Sign-ups are (closed|locked)|Reserves are locked)\./.test(reason)) {
         setLockedUser(target.userId);
         if (!picksCleared) setDraft(draftFor(targets, target.userId));
       }

@@ -1419,24 +1419,33 @@ are in §13 Rendering, so the contract reads in one place.
    series. Lock-in hours follow the series as its other fields do.
 4. **Calendar** — month grid + list toggle (list is the mobile default). Chips show
    `short · time`, a sand edge when the viewer has answered. Upcoming list beside the grid,
-   sorted with "needs your answer" first. **Changed (609), in outline:** the list lines show
-   the viewer's place (on the roster, on stand-by, or a held core slot) in place of the bench;
-   the approved design (https://github.com/robpaolella/bureaucracy-forever/issues/613) decides
-   the details.
+   sorted with "needs your answer" first. **Changed (609):** each list line shows the viewer's place (on the roster, on stand-by, a held
+   core slot, or "No slots left" when they haven't answered and every slot is taken) as a status
+   pill beside the raid name, in place of the bench, and the role counts are slots filled (Accept
+   and Tentative on the roster, plus held core slots) rather than accepts. A member's answer
+   refreshes the list. The approved design
+   (https://github.com/robpaolella/bureaucracy-forever/issues/613) decides the details.
 5. **Raid detail** — viewer's own response control first; composition bars; roster grouped
    by role (Tanks, Healers, DPS, plus "No main set") listing only members who accepted or are
    tentative, with Answer and Via columns; below them two collapsible lists, closed by
    default, **No response** (roster members with no answer, holding **Nudge in Discord**,
    which enqueues `raid.remind`) and **Absent** (with reasons); Bench card with "Move to
    roster"; "Answer for them" per member and "Move to roster" (officers, behind a **Manage sign-ups** switch that is off whenever the page opens); "Mark attendance" after the raid ends; Cancel with reason (officers).
-   **Changed (609), in outline:** the viewer's control shows the placement sentence and warns
-   before a change that gives up a slot or core slot (sending `confirm` only after the member
-   agrees); the role groups show core slots, held ones included, and "over by N"; a
-   **Stand-by** list replaces the Bench card, in place-in-line order for officers and without
-   order for members; officers move people on and off the roster there, choosing the
-   replacement; **Nudge in Discord** reaches only unanswered core members (enqueuing
-   `raid.core.remind`) and is hidden when there are none; the invite line shows when no slots
-   are left. The approved design
+   **Changed (609):** the viewer's control shows their place: a status pill and the placement
+   sentence (§8), and for a member who hasn't answered while every slot is taken, "Accept to join
+   stand-by; we'll message you if a slot opens." (site only: Discord has no line before an answer).
+   The role groups show each role's slots, filled and open ("Healer 12 of 12 slots", "· 2 open"),
+   with core characters tagged **Core** for everyone and core slots that haven't answered shown as
+   "Not answered"; "over by N" and the officers' moves are a later change. The summary card counts
+   "N of 40 slots filled", with a meter per role, "N on stand-by", a **Roster lock-in** block (only
+   on a raid with core members, shown to everyone; after lock-in it says "Core slots nobody answered
+   for have opened up.") and **Sign-ups close**, which replaces "Sign-ups lock". A **Stand-by** card
+   replaces the Bench card, grouped by role: officers see each role's line in order with "Place N",
+   members see the names alphabetically and no order. Nudge moves from the No response list to the
+   roster heading as **Nudge core members**: officers only, on an open raid before lock-in, only
+   while core members haven't answered; it reaches only them (enqueuing `raid.core.remind`). Warnings
+   before a change that gives up a slot (sending `confirm` only after the member agrees) and the
+   officers' moves and choosing the replacement are a later change. The approved design
    (https://github.com/robpaolella/bureaucracy-forever/issues/613) decides the details.
 6. **Roster editor** — lists everyone in the guild on Discord; a rank change (on a main, or the
    rank select on a member without one) enqueues `member.roles.sync` for the Raider, Trial and
@@ -1970,3 +1979,11 @@ the rows that exist.
   https://github.com/robpaolella/bureaucracy-forever-discord-bot/issues/490, then builds it
   (B2 to B4). The site builds it in S2A to S7, which follow these names; a build that finds one
   unworkable changes it here, with the bot's copy, in its own PR.
+- **Raid page and calendar: roster, Stand-by and your place** (site
+  https://github.com/robpaolella/bureaucracy-forever/issues/620): §9.4's calendar line and §9.5's
+  raid-detail line now describe what the site built (slots filled, Core tags, the Stand-by card,
+  the place pill and sentence, Roster lock-in and Sign-ups close, Nudge core members). It is a site
+  screen only; no endpoint, field or status changes, and the bot sends and reads what it does today.
+  Consumer: `bureaucracy-forever-discord-bot` copies the §9.4 and §9.5 wording word for word into
+  its `package/609-raid-standby` branch, in the same change as the rest of this file (the copy in
+  https://github.com/robpaolella/bureaucracy-forever-discord-bot/issues/490's PR).

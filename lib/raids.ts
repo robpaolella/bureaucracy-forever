@@ -5,6 +5,7 @@
  */
 import type { CompositionRole, Role, WowClass } from '@/lib/design/class-colors';
 import { GUILD_TIMEZONE, SITE_URL } from '@/lib/config';
+import type { ViewerPlace } from '@/lib/raid-detail';
 import { openUntilStart } from '@/lib/flags';
 import { reservesLocked } from '@/lib/loot-rules';
 import { parseTitleAddition } from '@/lib/series';
@@ -25,7 +26,7 @@ export type RaidCard = {
   notes: string | null;
   cancelled: boolean;
   requirements: Composition;
-  /** Accepted sign-ups per role. */
+  /** Slots filled per role (SYNC-SPEC §3): Accept and Tentative on the roster, and core slots held. DPS is melee plus ranged. */
   counts: RoleCounts;
   /** The viewer's own response, if any. */
   mine: RaidResponse | null;
@@ -38,6 +39,8 @@ export type RaidCard = {
   short?: string | null;
   /** The viewer holds a roster row on this raid (answered or not). */
   onRoster?: boolean;
+  /** Where the viewer stands (a pill beside the name); `answer` is the answer it was worked out for, so a newer local answer hides it until the page refreshes. */
+  place?: (ViewerPlace & { answer: RaidResponse | null }) | null;
   /** Officers have not switched reserves off for this raid; the edit form shows it. */
   reservesAllowed?: boolean;
   /** The words after the template name in the title ("Key Run"); the edit form starts with them. */
