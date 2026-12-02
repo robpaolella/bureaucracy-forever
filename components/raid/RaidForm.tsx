@@ -120,13 +120,15 @@ export function RaidForm({ initial, templates, templateLocked = false, lootOn = 
       : null;
 
   // Lock-in can't be later than "Sign-ups close"; the route checks it too (`lockInError`).
+  const lockInInRange = Number.isInteger(lockHours) && lockHours >= 0 && lockHours <= MAX_LOCK_IN_HOURS;
   const lockInIssue =
     !sendLockIn || !preview
       ? null
-      : !Number.isInteger(lockHours) || lockHours < 0 || lockHours > MAX_LOCK_IN_HOURS
+      : !lockInInRange
         ? `Roster lock-in is a whole number of hours, up to ${MAX_LOCK_IN_HOURS}.`
         : lockInError(preview, closeOn && closeAt ? closeAt : preview, lockHours);
-  const lockAt = preview && Number.isInteger(lockHours) && lockHours >= 0 ? new Date(preview.getTime() - lockHours * 3_600_000) : null;
+  // Only an in-range value: a huge one makes an invalid date that formatting throws on.
+  const lockAt = preview && lockInInRange ? new Date(preview.getTime() - lockHours * 3_600_000) : null;
   const lockInHint = lockAt
     ? SCHEDULE_FORM.lockInHint(
         `${formatClock(lockAt, GUILD_TIMEZONE)} guild time on ${new Intl.DateTimeFormat('en-US', { timeZone: GUILD_TIMEZONE, weekday: 'short', month: 'short', day: 'numeric' }).format(lockAt)}${viewer ? ` (${formatClock(lockAt, viewer.zone)} yours)` : ''}`,

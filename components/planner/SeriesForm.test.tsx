@@ -132,6 +132,19 @@ describe('SeriesForm core members and roster lock-in', () => {
     expect(onSubmit).toHaveBeenCalledTimes(1);
   });
 
+  it('shows the range message for a huge or non-finite lock-in instead of throwing, and saves nothing', async () => {
+    await render();
+    for (const value of ['9999999999', '1e400', '-5', '1.5']) {
+      await change(field('Roster lock-in'), value);
+      expect(field('Roster lock-in').getAttribute('aria-invalid')).toBe('true');
+      expect(host.textContent).toContain('Roster lock-in is a whole number of hours, up to');
+    }
+    await submit();
+    expect(onSubmit).not.toHaveBeenCalled();
+    await change(field('Roster lock-in'), '36');
+    expect(host.textContent).toContain('36 hours before: Monday 8:00 AM guild');
+  });
+
   it('shows the route’s refusal in the form’s error line', async () => {
     onSubmit.mockResolvedValueOnce('Pick at most 40 core characters.' as never);
     await render();

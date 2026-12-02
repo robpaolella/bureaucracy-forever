@@ -70,10 +70,12 @@ export function SeriesForm({ seriesId, templates, initial, submitLabel, hint, on
   const additionError = additionCheck.ok ? (template ? raidNameError(template.name, addition) : null) : additionCheck.error;
   const preview = /^\d{2}:\d{2}$/.test(input.startTime) ? nextOccurrence(input.weekday as Weekday, input.startTime, GUILD_TIMEZONE) : null;
   // Lock-in can't be later than "Sign-ups close"; parseSeriesInput checks it again on save.
-  const lockInIssue = !Number.isInteger(lockHours) || lockHours < 0 || lockHours > MAX_LOCK_IN_HOURS
+  const lockInInRange = Number.isInteger(lockHours) && lockHours >= 0 && lockHours <= MAX_LOCK_IN_HOURS;
+  const lockInIssue = !lockInInRange
     ? `Roster lock-in is a whole number of hours, up to ${MAX_LOCK_IN_HOURS}.`
     : Number.isInteger(input.lockMinutesBefore) && input.lockMinutesBefore >= 0 ? lockInError(new Date(0), locksAtFor(new Date(0), input.lockMinutesBefore), lockHours) : null;
-  const lockAt = preview && !Number.isNaN(lockHours) && lockHours >= 0 ? new Date(preview.getTime() - lockHours * 3_600_000) : null;
+  // Only an in-range value: a huge one makes an invalid date that formatting throws on.
+  const lockAt = preview && lockInInRange ? new Date(preview.getTime() - lockHours * 3_600_000) : null;
   const lockInHint = lockAt
     ? SERIES.lockInHint(durationLabel(lockHours * 60), `${WEEKDAY_NAMES[zonedParts(lockAt, GUILD_TIMEZONE).weekday]} ${formatClock(lockAt, GUILD_TIMEZONE)} ${SERIES.guild}${viewer ? ` · ${formatClock(lockAt, viewer.zone)} ${SERIES.yours}` : ''}`)
     : SERIES.lockInHintBare;
