@@ -239,7 +239,7 @@ export function ReserveWindow({ open, onClose, raid, data, targetId, confirm, no
         </form>
       )}
     </Modal>
-    <GiveUpSlotModal warning={giveUp} onKeep={() => giveUp?.onKeep()} onConfirm={() => giveUp?.onConfirm()} />
+    {giveUp && <GiveUpSlotModal warning={giveUp} onKeep={giveUp.onKeep} onConfirm={giveUp.onConfirm} />}
     </>
   );
 }
