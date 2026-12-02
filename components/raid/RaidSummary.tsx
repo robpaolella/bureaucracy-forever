@@ -76,9 +76,9 @@ export function RaidSummary({ taken: counts, classes, requirements, standby, spl
         <h3 id="raid-classes" className="text-label font-semibold uppercase tracking-[0.12em] text-fg-3">{SUMMARY.classes}</h3>
         <ul aria-labelledby="raid-classes" className="grid grid-cols-3 gap-x-6 gap-y-1.5">
           {CLASSES.map((c) => (
-            <li key={c} className="flex items-baseline justify-between gap-2 text-sm" style={{ color: CLASS_COLORS[c].onInk }}>
-              <span>{CLASS_COLORS[c].label}</span>
-              <span className={cn('tabular', classes[c] === 0 ? 'text-fg-2' : 'font-semibold')}>{classes[c]}</span>
+            <li key={c} className="flex items-baseline justify-between gap-2 text-sm">
+              <span style={{ color: classes[c] === 0 ? `color-mix(in srgb, ${CLASS_COLORS[c].onInk} 85%, var(--ink-850))` : CLASS_COLORS[c].onInk }}>{CLASS_COLORS[c].label}</span>
+              <span className={cn('tabular', classes[c] === 0 ? 'text-fg-muted' : 'font-semibold text-fg')}>{classes[c]}</span>
             </li>
           ))}
         </ul>
