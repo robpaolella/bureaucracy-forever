@@ -90,3 +90,45 @@ Revert the site package's merge on `main` (a revert PR). Do **not** undo the mig
 
 The test matrix (critique finding 13) and where each item is covered are in
 https://github.com/robpaolella/bureaucracy-forever/issues/622's pull request.
+
+### Staging walkthrough (2026-12-02)
+
+The package was merged into `staging`; its deploy applied the three migrations (and `main`'s two
+from November 25). Sample raids came from `staging-raids.ts` here (insert-only, ids starting
+`wt622-`, sample names); answers went through the signed bot API, and the test bot ran the bot
+package in the test server.
+
+- **Conversion:** the two raids answered on the old site, and staging's finished raids, converted
+  as in the table above: Tank Accepts past the number kept their slots, a raider's Tentative and
+  both socials went to stand-by, raiders the old site had benched were flagged as moved off,
+  unanswered and declined rows held nothing. The migrations queued no job.
+- **New site with the new bot:** two Accepts at once for the last DPS slot gave one slot and one
+  stand-by; the same Accept again (same key, and an old Join bench click) kept the place; a
+  Decline from a slot was refused without the go-ahead, then freed the slot; a holder's Decline
+  gave the next raider "You're in" once (the bot checked and skipped a sample member not in the
+  server); lock-in released an unanswered core slot, filled it, and opened the raid's thread in
+  #officer-chat with the summary; after the thread was archived, a free-slot post reopened it
+  and posted once. No job failed.
+
+### Robert's steps with a real Discord login
+
+On https://staging.bureauguild.com and the test Discord server:
+
+1. As an officer, open **Walkthrough 622 — old shapes 2** on the calendar: Quill Ashgrove and
+   Rubric Stonevale on the roster as Tanks with Tanks over by 1, Cipher Oakhart as DPS; Tally
+   Brightwater (Tentative), Stamp Fernhill and Folio Duskmere on Stand-by; Ledger Mossfoot
+   declined. Nobody was messaged about it.
+2. Open **Walkthrough 622 — new site** and move Margin Holloway to stand-by, choosing Inkwell
+   Thornby to get the slot: Inkwell Thornby is on the roster and Margin Holloway on Stand-by.
+3. With your member test account, click **Accept** on that raid's post in #raid-signups: a
+   private reply says whether you're on the roster or on stand-by. If you're on the roster,
+   click **Decline**: **Confirm** and **Keep my slot** appear; Keep my slot changes nothing.
+4. As the officer, move your test account onto the roster (or to stand-by): the test account
+   gets the DM from the test bot. Turn off DMs from the test server for that account, move it
+   again: the message appears as a ping in the raid's thread instead.
+5. In the test server's #officer-chat, open the thread **Walkthrough 622 — lock-in**: the
+   lock-in summary with @Officer (Quill Ashgrove's core slot released, Tally Brightwater waiting)
+   and one free-slot post naming Stamp Fernhill.
+
+The missing-permission fallback in #officer-chat is covered by the bot's unit tests only; trying
+it would mean removing the bot's permissions.
