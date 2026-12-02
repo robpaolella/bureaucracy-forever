@@ -61,6 +61,33 @@ export function placeCoreAnswer(hold: CoreHold, answer: { response: RaidResponse
 }
 
 /**
+ * The character an answer brings because of the hold (decision 17), or null to leave it to the
+ * ordinary rules: an Accept or a Tentative with no character chosen, while the hold is active,
+ * brings the core character, ahead of the default character.
+ */
+export function coreCharacterToBring(hold: CoreHold | null, response: RaidResponse, chosenId: string | null): string | null {
+  if (!hold || hold.releasedAt || response === 'absent' || chosenId) return null;
+  return hold.characterId;
+}
+
+/**
+ * Whether the member's own change gives up a core slot, so it needs the go-ahead (SYNC-SPEC §7,
+ * Go-ahead): a Decline, or bringing another character, while the hold occupies a slot (the
+ * member hasn't answered, or answered with the core character). A pending or ended hold holds
+ * no slot, so the ordinary rules decide. Null when the change keeps it.
+ */
+export function coreGoAhead(hold: CoreHold, before: HoldSignup | null, after: { response: RaidResponse; characterId: string | null }): 'declined' | 'switched' | null {
+  const state = holdState(hold, before);
+  return state === 'unanswered' || state === 'answered' ? answerEvent(hold, after) : null;
+}
+
+/** The event a member's answer or switch is for the hold (endHold): a Decline, another character, or none. */
+export function answerEvent(hold: CoreHold, after: { response: RaidResponse; characterId: string | null }): 'declined' | 'switched' | null {
+  if (after.response === 'absent') return 'declined';
+  return after.characterId !== hold.characterId ? 'switched' : null;
+}
+
+/**
  * The events that end a hold (critique finding 1):
  * - `declined`: the member declines.
  * - `switched`: the member answers or switches to another character.

@@ -1,8 +1,9 @@
 /**
  * Placement (SYNC-SPEC §8, from 609): where an answer put the member, as `place` and the sentence
- * the raid page and the bot show as sent. Pure, so each sentence is tested word for word. The
- * core variants come with core characters (#625). The stand-by order is never explained.
+ * the raid page and the bot show as sent. Pure, so each sentence is tested word for word, core
+ * variants included. The stand-by order is never explained.
  */
+import type { HoldState } from '@/lib/core-hold';
 import type { CompositionRole, Role } from '@/lib/design/class-colors';
 import type { RaidResponse } from '@/lib/raids';
 import type { Standing } from '@/lib/signup-rules';
@@ -10,6 +11,8 @@ import { holdsSlot, isRaider, slotRole, type Rank } from '@/lib/signup-slots';
 
 export type Place = 'roster' | 'standby';
 export type Placed = { standing: Standing; response: RaidResponse | null; role: Role | null; rank: Rank | null; movedOffAt: Date | null };
+/** The member's core hold on the raid, if any: its character's name and lib/core-hold.ts holdState. */
+export type CorePlace = { characterName: string; state: HoldState } | null;
 
 const A_ROLE: Record<CompositionRole, string> = { tank: 'a Tank', healer: 'a Healer', dps: 'DPS' };
 const ROLES: Record<CompositionRole, string> = { tank: 'Tanks', healer: 'Healers', dps: 'DPS' };
@@ -22,11 +25,18 @@ export function placeOf(row: { standing: Standing; response: RaidResponse | null
 }
 
 /**
- * The placement sentence, or null when unanswered or declined. A slot with no character (one
- * kept from before 609) names no role. On stand-by, the sentence says what would move them in.
+ * The placement sentence, or null when unanswered or declined, except a held core slot. A slot
+ * with no character (one kept from before 609) names no role. On stand-by, the sentence says what
+ * would move them in. A slot held for the core character has its own sentences.
  */
-export function placementSentence(row: Placed): string | null {
+export function placementSentence(row: Placed, core: CorePlace = null): string | null {
+  if (core?.state === 'unanswered') return `Your core slot with ${core.characterName} is held for you until roster lock-in. Accept to keep it.`;
   const place = placeOf(row);
+  if (core?.state === 'answered' && place === 'roster') {
+    return row.response === 'tentative'
+      ? `You're Tentative and keep your core slot with ${core.characterName} until an officer decides.`
+      : `You're on the roster in your core slot with ${core.characterName}.`;
+  }
   const role = slotRole(row.role);
   if (place === 'roster') return role ? `You're on the roster as ${A_ROLE[role]}.` : "You're on the roster.";
   if (place === null) return null;
@@ -36,8 +46,8 @@ export function placementSentence(row: Placed): string | null {
   return `${ROLES[role]} are full. You're on stand-by; we'll message you if a slot opens.`;
 }
 
-export function placement(row: Placed): { place: Place | null; placement: string | null } {
-  return { place: placeOf(row), placement: placementSentence(row) };
+export function placement(row: Placed, core: CorePlace = null): { place: Place | null; placement: string | null } {
+  return { place: placeOf(row), placement: placementSentence(row, core) };
 }
 
 export type Change = {
@@ -65,4 +75,13 @@ export function goAheadWarning({ before, response, standing, character }: Change
   const to = slotRole(character.role);
   if (!to) return null;
   return `${ROLES[to]} are full. Bringing ${character.name} gives up your ${SLOT[held]} slot, and you'll go on stand-by for ${ROLES[to]}.`;
+}
+
+/**
+ * The go-ahead warning for giving up a core slot (SYNC-SPEC §8, Warning texts), by
+ * lib/core-hold.ts coreGoAhead: declining, or bringing `broughtName` in place of the core character.
+ */
+export function coreWarning(kind: 'declined' | 'switched', coreName: string, broughtName: string): string {
+  if (kind === 'declined') return `Declining gives up your core slot with ${coreName}. It may go to someone else, and it won't come back if you change your mind.`;
+  return `Bringing ${broughtName} gives up your core slot with ${coreName}. ${broughtName} signs up like anyone else, and the core slot won't come back if you change your mind.`;
 }
