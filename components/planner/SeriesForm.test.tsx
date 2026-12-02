@@ -7,9 +7,13 @@ import { SeriesForm } from './SeriesForm';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const ubrs = { id: 'ubrs', name: 'Upper Blackrock Spire', durationMin: 180 };
-const long = { id: 'long', name: 'T'.repeat(60), durationMin: 180 };
+const requirements = { tank: 1, healer: 1, dps: 3 };
+const ubrs = { id: 'ubrs', name: 'Upper Blackrock Spire', durationMin: 180, requirements };
+const long = { id: 'long', name: 'T'.repeat(60), durationMin: 180, requirements };
 const initial: SeriesInput = { templateId: 'ubrs', weekday: 2, startTime: '20:00', durationMin: 180, notes: '', titleAddition: '', postAheadDays: 14, lockMinutesBefore: 120, horizonWeeks: 4, active: true };
+
+const mira = { id: 'mira', name: 'Mira Sollen', member: 'mira', userId: 'mira', wowClass: 'priest', spec: 'Holy', role: 'healer', rank: 'raider', core: false, removalMovesToStandby: false, notes: [] };
+const fetchMock = vi.fn();
 
 let root: Root, host: HTMLDivElement;
 const onSubmit = vi.fn(async () => null);
@@ -28,8 +32,12 @@ beforeEach(() => {
   document.body.append(host);
   root = createRoot(host);
   onSubmit.mockClear();
+  fetchMock.mockReset();
+  fetchMock.mockResolvedValue({ ok: true, json: async () => ({ characters: [mira], lockInHours: null }) });
+  vi.stubGlobal('fetch', fetchMock);
 });
 afterEach(() => {
+  vi.unstubAllGlobals();
   act(() => root.unmount());
   host.remove();
 });
@@ -58,5 +66,56 @@ describe('SeriesForm title addition', () => {
     await submit();
     expect(onSubmit).not.toHaveBeenCalled();
     expect(host.querySelector('[role=alert]')?.textContent).toMatch(/100 characters or fewer/);
+  });
+});
+
+describe('SeriesForm core members and roster lock-in', () => {
+  const field = (label: string) => [...host.querySelectorAll('label')].find((l) => l.textContent?.startsWith(label))!.parentElement!.querySelector('input') as HTMLInputElement;
+  const click = (el: Element) => act(async () => (el as HTMLElement).click());
+
+  it('calls the sign-ups field "Sign-ups close (minutes before)"', async () => {
+    await render();
+    expect(host.textContent).toContain('Sign-ups close (minutes before)');
+    expect(host.textContent).not.toContain('Lock sign-ups');
+  });
+
+  it('sends the stored core list and lock-in on Edit, and says raids copy the list', async () => {
+    await render({ initial: { ...initial, core: ['mira'], lockInHours: 36 } });
+    expect(field('Roster lock-in').value).toBe('36');
+    expect(host.textContent).toContain('1 picked');
+    expect(host.textContent).toContain('Every raid the series makes copies this core list. Change it on one raid later with Edit raid.');
+    expect(host.textContent).toContain('36 hours before: Monday 8:00 AM guild');
+    await submit();
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ core: ['mira'], lockInHours: 36 }));
+  });
+
+  it('starts a new series with no core members and a 24-hour lock-in, and sends what is picked', async () => {
+    await render();
+    expect(field('Roster lock-in').value).toBe('24');
+    await click([...host.querySelectorAll('button')].find((b) => b.textContent?.startsWith('Healers'))!);
+    await click([...host.querySelectorAll('dialog label')].find((l) => l.textContent?.includes('Mira Sollen'))!.querySelector('input')!);
+    await click([...host.querySelectorAll('dialog button')].find((b) => b.textContent === 'Done')!);
+    await change(field('Roster lock-in'), '36');
+    await submit();
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ core: ['mira'], lockInHours: 36 }));
+  });
+
+  it('refuses a lock-in later than sign-ups close before saving', async () => {
+    await render();
+    await change(field('Roster lock-in'), '1');
+    expect(field('Roster lock-in').getAttribute('aria-invalid')).toBe('true');
+    expect(host.textContent).toContain("Lock-in can't be later than sign-ups close");
+    await submit();
+    expect(onSubmit).not.toHaveBeenCalled();
+    await change(field('Roster lock-in'), '2');
+    await submit();
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the route’s refusal in the form’s error line', async () => {
+    onSubmit.mockResolvedValueOnce('Pick at most 40 core characters.' as never);
+    await render();
+    await submit();
+    expect(host.querySelector('[role=alert]')?.textContent).toBe('Pick at most 40 core characters.');
   });
 });

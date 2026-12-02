@@ -5,6 +5,9 @@ import { useId, useState, type FormEvent } from 'react';
 import { Button, ButtonLink, Field, Modal, Select, Sheet, Textarea, Toggle, useToast, type ToastData } from '@/components/ui';
 import { lockOffsetMinutes, raidToInput, RESPONSES, type RaidCard, type RaidInput, type RaidResponse, type RaidTemplateOption } from '@/lib/raids';
 import { cn } from '@/lib/cn';
+import { GUILD_TIMEZONE } from '@/lib/config';
+import { titleBase } from '@/lib/series';
+import { WEEKDAY_NAMES, zonedParts } from '@/lib/time';
 import { SAVE_FAILED } from '@/content/calendar';
 import { OFFICER_ACTIONS, onBehalfToast, RAID_TOASTS } from '@/content/raid';
 import { useManageSignups } from './ManageSignups';
@@ -51,6 +54,11 @@ async function failureMessage(res: Response): Promise<string> {
  * with Restore; Delete removes the raid for good, quietly. On phones the row collapses
  * into one button that opens a sheet.
  */
+/** "Thursday Onyxia's Lair: Key Run": the weekday in guild time and the title as the planner names the series. */
+export function seriesNameFor(startsAt: string, template: { name: string } | null, raid: { name: string; titleAddition?: string | null }): string {
+  return `${WEEKDAY_NAMES[zonedParts(new Date(startsAt), GUILD_TIMEZONE).weekday]} ${template ? titleBase(template.name, raid.titleAddition ?? null) : raid.name}`;
+}
+
 export function OfficerActions({ raid, members, past, threadUrl, fromSeries, template, templates, lootOn, openUntilStart }: Props) {
   const router = useRouter();
   const setToast = useToast();
@@ -65,9 +73,9 @@ export function OfficerActions({ raid, members, past, threadUrl, fromSeries, tem
   const sheetId = useId();
   const reasonId = useId();
 
-  async function saveEdit(input: RaidInput): Promise<string | null> {
+  async function saveEdit(input: RaidInput, coreScope?: 'this' | 'future'): Promise<string | null> {
     try {
-      const res = await patchRaid(raid.id, input);
+      const res = await patchRaid(raid.id, coreScope ? { ...input, coreScope } : input);
       if (!res.ok) return failureMessage(res);
       const saved = (await res.json().catch(() => null)) as { name?: string } | null;
       setEditing(false);
@@ -208,7 +216,7 @@ export function OfficerActions({ raid, members, past, threadUrl, fromSeries, tem
       </div>
 
       <Modal open={editing} onClose={() => setEditing(false)} title={OFFICER_ACTIONS.editTitle}>
-        {editing && <RaidForm raidId={raid.id} initial={raidToInput({ ...raid, templateId: template?.id })} templates={template ? [{ ...template, durationMin: raid.durationMin, requirements: raid.requirements }] : templates} templateLocked={template !== null} lootOn={lootOn} openUntilStart={openUntilStart} lockMinutes={raid.locksAt ? lockOffsetMinutes(new Date(raid.startsAt), new Date(raid.locksAt)) : undefined} submitLabel={OFFICER_ACTIONS.save} onSubmit={saveEdit} onCancel={() => setEditing(false)} />}
+        {editing && <RaidForm raidId={raid.id} seriesName={fromSeries ? seriesNameFor(raid.startsAt, template, raid) : undefined} initial={raidToInput({ ...raid, templateId: template?.id })} templates={template ? [{ ...template, durationMin: raid.durationMin, requirements: raid.requirements }] : templates} templateLocked={template !== null} lootOn={lootOn} openUntilStart={openUntilStart} lockMinutes={raid.locksAt ? lockOffsetMinutes(new Date(raid.startsAt), new Date(raid.locksAt)) : undefined} submitLabel={OFFICER_ACTIONS.save} onSubmit={saveEdit} onCancel={() => setEditing(false)} />}
       </Modal>
 
       <Modal

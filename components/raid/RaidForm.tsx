@@ -13,6 +13,8 @@ import { SCHEDULE_FORM } from '@/content/calendar';
 import type { CoreOption, CoreOptions } from '@/lib/core-options';
 import { CorePicker } from './CorePicker';
 
+const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((id) => b.includes(id));
+
 type Props = {
   initial: RaidInput;
   /** The templates to pick from: the active ones, or just the raid's own when `templateLocked`. */
@@ -28,8 +30,10 @@ type Props = {
   /** The raid being edited: its core list and lock-in load with the picker. Left out for a new raid. */
   raidId?: string;
   submitLabel: string;
-  /** Resolve with an error message to show, or null when saved. */
-  onSubmit: (input: RaidInput) => Promise<string | null>;
+  /** The raid is part of a weekly series, named like "Thursday Onyxia's Lair": changing its core list asks which raids it is for. */
+  seriesName?: string;
+  /** Resolve with an error message to show, or null when saved. `coreScope` is sent only when the choice was shown. */
+  onSubmit: (input: RaidInput, coreScope?: 'this' | 'future') => Promise<string | null>;
   onCancel: () => void;
 };
 
@@ -39,7 +43,7 @@ type Props = {
  * the officer's own zone beneath, so nothing is ever a bare time. Validation is the same
  * `parseRaidInput` the route runs, so the form never shows an error the server would not.
  */
-export function RaidForm({ initial, templates, templateLocked = false, lootOn = false, openUntilStart = false, lockMinutes, raidId, submitLabel, onSubmit, onCancel }: Props) {
+export function RaidForm({ initial, templates, templateLocked = false, lootOn = false, openUntilStart = false, lockMinutes, raidId, seriesName, submitLabel, onSubmit, onCancel }: Props) {
   const [input, setInput] = useState(initial);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -49,6 +53,10 @@ export function RaidForm({ initial, templates, templateLocked = false, lootOn = 
   const [core, setCore] = useState<string[] | null>(raidId ? null : []);
   const [coreOptions, setCoreOptions] = useState<CoreOption[] | null>(null);
   const [coreFailed, setCoreFailed] = useState(false);
+  // The list the raid had when the form loaded it, to tell whether the officer changed it; and which raids a change is for.
+  const [storedCore, setStoredCore] = useState<string[] | null>(null);
+  const [scope, setScope] = useState<'this' | 'future'>('this');
+  const scopeId = useId();
   // Null until the officer types; then the raid's own lock-in (once loaded), else the default.
   const [lockIn, setLockIn] = useState<string | null>(null);
   const [loadedLockIn, setLoadedLockIn] = useState<number | null>(null);
@@ -84,6 +92,7 @@ export function RaidForm({ initial, templates, templateLocked = false, lootOn = 
         setCoreOptions(data.characters);
         setCoreFailed(false);
         setCore((now) => now ?? data.characters.filter((c) => c.core).map((c) => c.id));
+        if (raidId) setStoredCore((now) => now ?? data.characters.filter((c) => c.core).map((c) => c.id));
         if (raidId && data.lockInHours !== null) setLoadedLockIn(data.lockInHours);
       })
       .catch(() => {
@@ -93,6 +102,7 @@ export function RaidForm({ initial, templates, templateLocked = false, lootOn = 
       stale = true;
     };
   }, [raidId, previewKey]);
+  const coreChanged = !!seriesName && !!core && !!storedCore && !sameList(core, storedCore);
   const noTemplates = templates.length === 0;
   const additionCheck = parseTitleAddition(input.titleAddition);
   const addition = additionCheck.ok ? additionCheck.value : null;
@@ -135,7 +145,8 @@ export function RaidForm({ initial, templates, templateLocked = false, lootOn = 
     setSaving(true);
     setError(null);
     const { reservesAllowed, ...rest } = parsed.value;
-    const message = await onSubmit(lootOn ? { ...rest, reservesAllowed: reservesAllowed ?? true } : rest);
+    const sent = lootOn ? { ...rest, reservesAllowed: reservesAllowed ?? true } : rest;
+    const message = await (coreChanged ? onSubmit(sent, scope) : onSubmit(sent));
     setSaving(false);
     if (message) setError(message);
   }
@@ -211,7 +222,23 @@ export function RaidForm({ initial, templates, templateLocked = false, lootOn = 
         </div>
       </fieldset>
 
-      <CorePicker options={coreOptions} failed={coreFailed} picked={core ?? []} onChange={(ids) => { setCore(ids); setError(null); }} requirements={input.requirements} />
+      <CorePicker options={coreOptions} failed={coreFailed} picked={core ?? []} onChange={(ids) => { setCore(ids); if (storedCore && sameList(ids, storedCore)) setScope('this'); setError(null); }} requirements={input.requirements} />
+
+      {coreChanged && (
+        <fieldset className="flex flex-col gap-2.5 rounded-card border border-line bg-ink-900 p-3.5">
+          <legend className="sr-only">{SCHEDULE_FORM.scopeLegend}</legend>
+          <p className="text-sm text-fg">{SCHEDULE_FORM.scopeIntro(seriesName)}</p>
+          {([['this', SCHEDULE_FORM.scopeThis, ''], ['future', SCHEDULE_FORM.scopeFuture, SCHEDULE_FORM.scopeFutureHint]] as const).map(([value, label, hint]) => (
+            <label key={value} className="flex min-h-11 items-start gap-3 rounded-control border border-line-strong bg-ink-700 px-3.5 py-2.5 has-[:checked]:border-teal-dim has-[:checked]:bg-teal-wash">
+              <input type="radio" name={`${scopeId}-scope`} value={value} checked={scope === value} onChange={() => setScope(value)} className="mt-0.5 h-4 w-4 shrink-0 accent-teal" />
+              <span className="flex flex-col">
+                <span className="text-sm font-semibold text-fg">{label}</span>
+                {hint && <span className="text-small text-fg-3">{hint}</span>}
+              </span>
+            </label>
+          ))}
+        </fieldset>
+      )}
 
       <Field label={SCHEDULE_FORM.notes} hint={SCHEDULE_FORM.notesHint}>
         <Textarea rows={3} maxLength={RAID_NOTES_MAX} value={input.notes} onChange={(e) => set('notes', e.target.value)} />
