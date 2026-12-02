@@ -5,12 +5,14 @@ const mocks = vi.hoisted(() => ({
   findTemplate: vi.fn(),
   create: vi.fn(),
   cards: vi.fn(),
+  characters: vi.fn(),
+  coreElsewhere: vi.fn(),
 }));
 
 vi.mock('@/lib/session', () => ({ getSession: async () => mocks.session }));
 vi.mock('@/lib/raid-cards', () => ({ loadRaidCards: mocks.cards }));
 vi.mock('@/lib/tick', () => ({ rosterUserIds: async () => [], rosterSignups: async () => [] }));
-vi.mock('@/lib/db', () => ({ db: { raidTemplate: { findFirst: mocks.findTemplate }, raid: { create: mocks.create } } }));
+vi.mock('@/lib/db', () => ({ db: { raidTemplate: { findFirst: mocks.findTemplate }, raid: { create: mocks.create }, character: { findMany: mocks.characters }, raidCore: { findMany: mocks.coreElsewhere } } }));
 
 import { GET, POST } from './route';
 
@@ -47,7 +49,9 @@ describe('POST /api/raids', () => {
   beforeEach(() => {
     mocks.session = { role: 'officer', discordId: '1' };
     mocks.findTemplate.mockReset().mockResolvedValue({ id: 't1', name: 'Molten Core', size: 30 });
-    mocks.create.mockReset().mockImplementation(async ({ data }) => ({ id: 'r1', name: data.name, startsAt: data.startsAt }));
+    mocks.create.mockReset().mockImplementation(async ({ data }) => ({ id: 'r1', name: data.name, startsAt: data.startsAt, durationMin: data.durationMin }));
+    mocks.characters.mockReset().mockResolvedValue([]);
+    mocks.coreElsewhere.mockReset().mockResolvedValue([]);
   });
 
   it('refuses a request without a template', async () => {
@@ -153,5 +157,61 @@ describe('POST /api/raids', () => {
   it('is for officers only', async () => {
     mocks.session = { role: 'member', discordId: '2' };
     expect((await post()).status).toBe(403);
+  });
+
+  describe('core members and roster lock-in', () => {
+    const character = (id: string, userId: string, over: Record<string, unknown> = {}) => ({ id, name: `Char ${id}`, userId, raidRole: 'HEALER', user: { discordName: `owner-${userId}`, role: 'MEMBER', inGuild: true }, ...over });
+
+    it('saves lock-in hours, 24 when left out, and no core list', async () => {
+      expect((await post()).status).toBe(201);
+      expect(mocks.create.mock.calls[0][0].data).toMatchObject({ lockInHours: 24, core: { create: [] } });
+      expect((await post({ lockInHours: 36 })).status).toBe(201);
+      expect(mocks.create.mock.calls[1][0].data.lockInHours).toBe(36);
+    });
+
+    it('saves the core list with each character’s owner, and replies with no warnings when none apply', async () => {
+      mocks.characters.mockResolvedValue([character('c1', 'u1'), character('c2', 'u2')]);
+      const res = await post({ core: ['c1', 'c2'] });
+      expect(res.status).toBe(201);
+      expect(mocks.create.mock.calls[0][0].data.core).toEqual({ create: [{ characterId: 'c1', userId: 'u1' }, { characterId: 'c2', userId: 'u2' }] });
+      expect((await res.json()).warnings).toEqual([]);
+    });
+
+    it('refuses a second character for the same member, and saves nothing', async () => {
+      mocks.characters.mockResolvedValue([character('c1', 'u1'), character('c2', 'u1')]);
+      const res = await post({ core: ['c1', 'c2'] });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: "Char c1 and Char c2 are both owner-u1's characters. Pick one character per member." });
+      expect(mocks.create).not.toHaveBeenCalled();
+    });
+
+    it.each([['view-only on the site', { role: 'SOCIAL', inGuild: true }], ['not in the guild', { role: 'MEMBER', inGuild: false }]])('refuses a character whose owner is %s', async (_name, user) => {
+      mocks.characters.mockResolvedValue([character('c1', 'u1', { user: { discordName: 'owner-u1', ...user } })]);
+      const res = await post({ core: ['c1'] });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: "Char c1 can't be core: owner-u1 can't sign up for raids." });
+      expect(mocks.create).not.toHaveBeenCalled();
+    });
+
+    it('refuses a lock-in later than sign-ups close, and saves nothing', async () => {
+      const res = await post({ lockInHours: 1 });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: "Lock-in can't be later than sign-ups close, 2 hours before the start. Use 2 hours or more." });
+      expect(mocks.create).not.toHaveBeenCalled();
+      // With sign-ups open until the start, a short lock-in is fine.
+      expect((await post({ lockInHours: 0, closeBeforeStart: false })).status).toBe(201);
+    });
+
+    it('replies with the overlap and outnumber warnings, and still saves', async () => {
+      mocks.characters.mockResolvedValue([character('c1', 'u1'), character('c2', 'u2')]);
+      mocks.coreElsewhere.mockResolvedValue([{ userId: 'u1', raid: { id: 'r9', name: 'Onyxia — Wed Nov 4', startsAt: new Date('2099-11-05T04:00:00.000Z'), durationMin: 120 } }]);
+      const res = await post({ core: ['c1', 'c2'], requirements: { tank: 2, healer: 1, dps: 27 } });
+      expect(res.status).toBe(201);
+      expect(mocks.create).toHaveBeenCalledTimes(1);
+      expect((await res.json()).warnings).toEqual([
+        { kind: 'overlap', characterId: 'c1', raidId: 'r9', message: 'Also core in Onyxia — Wed Nov 4 at 8:00 PM guild time. The times overlap.' },
+        { kind: 'over', role: 'healer', message: '2 core Healers for 1 slot. Core members always get in, so Healers will be over by 1.' },
+      ]);
+    });
   });
 });
