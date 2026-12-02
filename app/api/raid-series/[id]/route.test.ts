@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => {
     tx,
     seriesFind: vi.fn(), seriesUpdate: vi.fn(), templateFind: vi.fn(),
     raidFindMany: vi.fn(), raidUpdate: vi.fn(), raidDeleteMany: vi.fn(),
+    characters: vi.fn(), storedCore: vi.fn(), editSeriesCore: vi.fn(), seriesTx: { raidSeries: { update: vi.fn() } },
     transaction: vi.fn(), lock: vi.fn(), enqueue: vi.fn(), generate: vi.fn(), editRoleNumbers: vi.fn(),
   };
 });
@@ -15,9 +16,11 @@ vi.mock('@/lib/session', () => ({ getSession: async () => ({ role: 'officer' }) 
 vi.mock('@/lib/db', () => ({ db: {
   raidSeries: { findUnique: mocks.seriesFind, update: mocks.seriesUpdate },
   raidTemplate: { findUnique: mocks.templateFind },
+  character: { findMany: mocks.characters }, raidSeriesCore: { findMany: mocks.storedCore },
   raid: { findMany: mocks.raidFindMany, update: mocks.raidUpdate, deleteMany: mocks.raidDeleteMany },
   $transaction: mocks.transaction,
 } }));
+vi.mock('@/lib/core-list', async (orig) => ({ ...(await orig<typeof import('@/lib/core-list')>()), editSeriesCore: mocks.editSeriesCore, seriesOverlapWarnings: async () => [] }));
 vi.mock('@/lib/loot-blocks', () => ({ lockReserveTier: mocks.lock }));
 vi.mock('@/lib/outbox', () => ({ enqueue: mocks.enqueue }));
 vi.mock('@/lib/raid-edit', () => ({ editRoleNumbers: mocks.editRoleNumbers }));
@@ -177,6 +180,57 @@ describe('PATCH /api/raid-series/:id moving future raids', () => {
       expect(mocks.transaction).toHaveBeenCalledTimes(2);
       expect(mocks.lock.mock.calls.map((call) => call[1])).toEqual(['tier-a', 'tier-b', 'tier-a', 'tier-b', 'tier-c']);
       expect(mocks.tx.raid.update).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('lock-in hours and the core list', () => {
+    const character = (id: string, userId: string, over: Record<string, unknown> = {}) => ({ id, name: `Char ${id}`, userId, raidRole: 'HEALER', user: { discordName: `owner-${userId}`, role: 'MEMBER', inGuild: true }, ...over });
+    beforeEach(() => {
+      mocks.characters.mockReset().mockResolvedValue([character('c1', 'u1')]);
+      mocks.storedCore.mockReset().mockResolvedValue([]);
+      mocks.editSeriesCore.mockReset().mockResolvedValue([{ kind: 'declined', characterId: 'c1', message: 'x' }]);
+      mocks.seriesTx.raidSeries.update.mockReset();
+    });
+
+    it('moves lock-in hours onto the owned raids with the rest of the series', async () => {
+      mocks.raidFindMany.mockResolvedValue([raid('r1', 'tier-b')]);
+      await patch({ lockInHours: 36 });
+      expect(mocks.seriesUpdate.mock.calls[0][0].data.lockInHours).toBe(36);
+      expect(mocks.tx.raid.update.mock.calls[0][0].data.lockInHours).toBe(36);
+      expect(mocks.editSeriesCore).not.toHaveBeenCalled();
+    });
+
+    it('refuses a lock-in later than sign-ups close, changing nothing', async () => {
+      const res = await patch({ lockInHours: 1 });
+      expect(res.status).toBe(400);
+      expect(mocks.seriesUpdate).not.toHaveBeenCalled();
+    });
+
+    it('a changed core list updates the series and applies to its future raids in one transaction, from now', async () => {
+      mocks.transaction.mockImplementation(async (fn: (tx: unknown) => unknown) => fn({ raidSeries: { update: mocks.seriesUpdate } }));
+      mocks.raidFindMany.mockResolvedValue([]);
+      const res = await patch({ core: ['c1'] });
+      expect(res.status).toBe(200);
+      expect(mocks.seriesUpdate).toHaveBeenCalledTimes(1);
+      expect(mocks.seriesUpdate.mock.calls[0][0].data).not.toHaveProperty('core');
+      expect(mocks.editSeriesCore).toHaveBeenCalledWith(expect.anything(), 's1', expect.any(Date), [expect.objectContaining({ id: 'c1' })], expect.any(Date));
+      expect((await res.json()).warnings).toContainEqual({ kind: 'declined', characterId: 'c1', message: 'x' });
+    });
+
+    it('leaves every raid alone when the list is unchanged or left out', async () => {
+      mocks.storedCore.mockResolvedValue([{ characterId: 'c1' }]);
+      mocks.raidFindMany.mockResolvedValue([]);
+      await patch({ core: ['c1'] });
+      await patch({});
+      expect(mocks.editSeriesCore).not.toHaveBeenCalled();
+    });
+
+    it('refuses a bad core list, changing nothing', async () => {
+      mocks.characters.mockResolvedValue([character('c1', 'u1'), character('c2', 'u1')]);
+      const res = await patch({ core: ['c1', 'c2'] });
+      expect(res.status).toBe(400);
+      expect(mocks.seriesUpdate).not.toHaveBeenCalled();
+      expect(mocks.editSeriesCore).not.toHaveBeenCalled();
     });
   });
 });
