@@ -7,11 +7,12 @@ import { settleSignups } from '@/lib/signup-fill';
 import { locksAtFor, parseRequirements } from '@/lib/raids';
 import { fitTitleAddition, instanceName, isRosterRank, missingOccurrences, occurrences } from '@/lib/series';
 import { trialCheckInDue } from '@/lib/rank-rules';
-import { applicationReminderDue, dueForClose, dueForLock, dueForPost, HOUR_MS, interviewDone, interviewExpired, interviewHeadsUpDue, interviewReminderDue, joinNoticeDue, pacificDay, proposalLapsed, reminderActivityTime, reminderDue, INTERVIEW_JOIN_EARLY_MS, INTERVIEW_JOIN_LATE_MS } from '@/lib/tick-rules';
+import { applicationReminderDue, dueForClose, dueForLock, dueForPost, HOUR_MS, interviewDone, interviewExpired, interviewHeadsUpDue, interviewReminderDue, joinNoticeDue, pacificDay, proposalLapsed, reminderActivityTime, coreReminderDue, dueForLockIn, lockInAt, INTERVIEW_JOIN_EARLY_MS, INTERVIEW_JOIN_LATE_MS } from '@/lib/tick-rules';
 import { lootEnabled } from '@/lib/flags';
 import { reserveLockMinutes, reservesLockAt } from '@/lib/loot-rules';
 import { DIGEST_ORDER, DIGEST_SELECT, digestKey, digestPayload, digestUsers, digestWindow } from '@/lib/interview-digest';
 import { refreshCharacterLevels } from '@/lib/character-level-refresh';
+import { lockInRaid, unansweredCore } from '@/lib/core-lockin';
 import { reserveReminderDue, reserveReminderRecipients } from '@/lib/reserve-reminder';
 
 const RECONCILE_MARKER = 'tick:reconcile';
@@ -23,7 +24,8 @@ export type TickCounts = {
   rosterAdded: number;
   rosterRemoved: number;
   posted: number;
-  reminded: number;
+  coreReminded: number;
+  lockedIn: number;
   reservesReminded: number;
   locked: number;
   closed: number;
@@ -98,7 +100,7 @@ function isUniqueViolation(error: unknown): boolean {
  * missed or doubled tick changes nothing but timing.
  */
 export async function runTick(now = new Date()): Promise<TickCounts> {
-  const counts: TickCounts = { generated: 0, rosterAdded: 0, rosterRemoved: 0, posted: 0, reminded: 0, reservesReminded: 0, locked: 0, closed: 0, trialsRaised: 0, interviewsReminded: 0, interviewsExpired: 0, interviewsHeadsUp: 0, interviewsLapsed: 0, interviewsDone: 0, interviewDigests: 0, remindersQueued: 0, reconciled: 0, levelsRefreshed: 0 };
+  const counts: TickCounts = { generated: 0, rosterAdded: 0, rosterRemoved: 0, posted: 0, coreReminded: 0, lockedIn: 0, reservesReminded: 0, locked: 0, closed: 0, trialsRaised: 0, interviewsReminded: 0, interviewsExpired: 0, interviewsHeadsUp: 0, interviewsLapsed: 0, interviewsDone: 0, interviewDigests: 0, remindersQueued: 0, reconciled: 0, levelsRefreshed: 0 };
   const roster = await rosterUserIds();
 
   // 1. Generate instances for every active series.
@@ -129,11 +131,11 @@ export async function runTick(now = new Date()): Promise<TickCounts> {
   });
   for (const { userId } of leftHolding) await db.$transaction((tx) => settleSignups(tx, [userId], async () => {}, { now }));
 
-  // 2–5. Post, remind, lock, close. One pass over the raids that are not finished.
+  // 2–5. Post, core reminders, lock-in, lock, close. One pass over the raids that are not finished.
   const live = await db.raid.findMany({
     where: { status: { in: ['SCHEDULED', 'LOCKED'] } },
     orderBy: { startsAt: 'asc' },
-    select: { id: true, status: true, startsAt: true, durationMin: true, locksAt: true, postedAt: true, remind72At: true, remind24At: true, discordThreadId: true, series: { select: { postAheadDays: true } } },
+    select: { id: true, status: true, startsAt: true, durationMin: true, locksAt: true, postedAt: true, lockInHours: true, lockedInAt: true, coreRemind48At: true, coreRemind24At: true, discordThreadId: true, series: { select: { postAheadDays: true } } },
   });
   for (const raid of live) {
     const postAheadDays = raid.series?.postAheadDays ?? 14;
@@ -146,14 +148,27 @@ export async function runTick(now = new Date()): Promise<TickCounts> {
       });
       counts.posted += 1;
     }
-    const reminder = reminderDue(raid, now);
+    // 3a. Core reminders, 48 and 24 hours before lock-in, conditional on the raid as read.
+    const reminder = coreReminderDue(raid, now);
     if (reminder) {
-      const unanswered = await db.signup.findMany({ where: { raidId: raid.id, standing: 'ROSTER', response: null }, select: { user: { select: { discordId: true } } } });
-      await db.$transaction(async (tx) => {
-        await tx.raid.update({ where: { id: raid.id }, data: reminder === 72 ? { remind72At: now } : { remind24At: now } });
-        await enqueue('raid.remind', { raidId: raid.id, hours: reminder, discordIds: unanswered.map((s) => s.user.discordId) }, tx);
+      const sent = await db.$transaction(async (tx) => {
+        const { count } = await tx.raid.updateMany({
+          where: { id: raid.id, status: 'SCHEDULED', lockedInAt: null, startsAt: raid.startsAt, lockInHours: raid.lockInHours, coreRemind24At: null, ...(reminder === 48 ? { coreRemind48At: null } : {}) },
+          // The 24-hour reminder also marks the 48, so a missed one is never sent late.
+          data: reminder === 24 ? { coreRemind24At: now, coreRemind48At: raid.coreRemind48At ?? now } : { coreRemind48At: now },
+        });
+        if (count === 0) return false;
+        const members = await unansweredCore(tx, raid.id);
+        if (members.length === 0) return false;
+        await enqueue('raid.core.remind', { raidId: raid.id, members, hours: reminder, lockInAt: lockInAt(raid).toISOString() }, tx);
+        return true;
       });
-      counts.reminded += 1;
+      if (sent) counts.coreReminded += 1;
+    }
+    // 3b. Lock-in, before the lock.
+    if (dueForLockIn(raid, now) && (await lockInRaid(raid, now))) {
+      raid.lockedInAt = now;
+      counts.lockedIn += 1;
     }
     if (dueForLock(raid, now)) {
       // Checked again as it writes: an edit may have reopened the raid since it was read.

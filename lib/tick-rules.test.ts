@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { applicationReminderDue, pacificDay, dueForClose, dueForLock, dueForPost, interviewDone, interviewExpired, interviewHeadsUpDue, interviewReminderDue, joinNoticeDue, latestAttempt, proposalLapsed, reminderActivityTime, reminderDue, reminderLine, reminderQuiet, type ReminderApplication, type ReminderInterview, type ReminderSchedule, type TickInterview, type TickRaid } from './tick-rules';
+import { applicationReminderDue, pacificDay, dueForClose, dueForLock, dueForPost, interviewDone, interviewExpired, interviewHeadsUpDue, interviewReminderDue, joinNoticeDue, latestAttempt, proposalLapsed, reminderActivityTime, coreReminderDue, dueForLockIn, lockInAt, reminderLine, reminderQuiet, type ReminderApplication, type ReminderInterview, type ReminderSchedule, type TickInterview, type TickRaid } from './tick-rules';
 
 const startsAt = new Date('2026-10-16T03:00:00.000Z');
-const raid = (over: Partial<TickRaid> = {}): TickRaid => ({ status: 'SCHEDULED', startsAt, durationMin: 180, locksAt: new Date(startsAt.getTime() - 120 * 60_000), postedAt: null, remind72At: null, remind24At: null, ...over });
+const raid = (over: Partial<TickRaid> = {}): TickRaid => ({ status: 'SCHEDULED', startsAt, durationMin: 180, locksAt: new Date(startsAt.getTime() - 120 * 60_000), postedAt: null, lockInHours: 24, lockedInAt: null, coreRemind48At: null, coreRemind24At: null, ...over });
 const h = (n: number) => new Date(startsAt.getTime() - n * 3_600_000);
 
 describe('tick rules', () => {
@@ -13,17 +13,41 @@ describe('tick rules', () => {
     expect(dueForPost(raid(), h(-1), 14)).toBe(false);
   });
 
-  it('reminds at 72 h then 24 h, only once each, only when posted and unlocked', () => {
+  it('sends core reminders 48 and 24 hours before lock-in, once each, only when posted, scheduled and not locked in', () => {
+    // Lock-in is 24 hours before the start, so the reminders are due 72 and 48 hours before it.
     const posted = raid({ postedAt: h(14 * 24) });
-    expect(reminderDue(posted, h(73))).toBeNull();
-    expect(reminderDue(posted, h(72))).toBe(72);
-    expect(reminderDue({ ...posted, remind72At: h(72) }, h(30))).toBeNull();
-    expect(reminderDue({ ...posted, remind72At: h(72) }, h(24))).toBe(24);
-    expect(reminderDue({ ...posted, remind72At: h(72), remind24At: h(24) }, h(3))).toBeNull();
-    expect(reminderDue({ ...posted, status: 'LOCKED' }, h(1))).toBeNull();
-    expect(reminderDue(raid(), h(24))).toBeNull();
-    // A raid posted late gets the 24 h reminder straight away, not the stale 72 h one first.
-    expect(reminderDue(posted, h(20))).toBe(24);
+    expect(coreReminderDue(posted, h(72.01))).toBeNull();
+    expect(coreReminderDue(posted, h(72))).toBe(48);
+    expect(coreReminderDue({ ...posted, coreRemind48At: h(72) }, h(50))).toBeNull();
+    expect(coreReminderDue({ ...posted, coreRemind48At: h(72) }, h(48))).toBe(24);
+    expect(coreReminderDue({ ...posted, coreRemind48At: h(72), coreRemind24At: h(48) }, h(30))).toBeNull();
+    expect(coreReminderDue({ ...posted, status: 'LOCKED' }, h(30))).toBeNull();
+    expect(coreReminderDue({ ...posted, status: 'CANCELLED' }, h(30))).toBeNull();
+    expect(coreReminderDue({ ...posted, lockedInAt: h(24) }, h(30))).toBeNull();
+    expect(coreReminderDue(raid(), h(30))).toBeNull();
+    // Never at or after lock-in.
+    expect(coreReminderDue(posted, h(24))).toBeNull();
+    // Both due: only the later one.
+    expect(coreReminderDue(posted, h(30))).toBe(24);
+  });
+
+  it('moves the core reminders with the lock-in hours', () => {
+    const posted = raid({ postedAt: h(14 * 24), lockInHours: 48 });
+    expect(lockInAt(posted)).toEqual(h(48));
+    expect(coreReminderDue(posted, h(96.01))).toBeNull();
+    expect(coreReminderDue(posted, h(96))).toBe(48);
+    expect(coreReminderDue(posted, h(72))).toBe(24);
+    expect(coreReminderDue(posted, h(48))).toBeNull();
+  });
+
+  it('locks in once from lock-in on, for scheduled and locked raids only', () => {
+    expect(dueForLockIn(raid(), h(24.01))).toBe(false);
+    expect(dueForLockIn(raid(), h(24))).toBe(true);
+    // A raid created or moved past its lock-in locks in at the next tick.
+    expect(dueForLockIn(raid({ status: 'LOCKED' }), h(1))).toBe(true);
+    expect(dueForLockIn(raid({ lockedInAt: h(24) }), h(20))).toBe(false);
+    expect(dueForLockIn(raid({ status: 'CANCELLED' }), h(20))).toBe(false);
+    expect(dueForLockIn(raid({ status: 'DONE' }), h(-5))).toBe(false);
   });
 
   it('locks at locksAt and closes an hour after the night', () => {
