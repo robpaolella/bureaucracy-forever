@@ -157,6 +157,21 @@ export const RESPONSE_NOTES = {
   youAnswered: 'You answered',
 };
 
+/**
+ * The window before a change that gives up a slot. The server sends the warning text (SYNC-SPEC §8)
+ * in Discord's words; the site says Absent where Discord says Declining.
+ */
+export const GIVE_UP = {
+  title: 'Give up your slot?',
+  coreTitle: 'Give up your core slot?',
+  keep: 'Keep my slot',
+  confirm: 'Confirm',
+  /** The window's title: a core slot is named as one. */
+  titleFor: (warning: string) => (/ core slot\b/.test(warning) ? GIVE_UP.coreTitle : GIVE_UP.title),
+  /** The warning as the site words it. */
+  text: (warning: string) => warning.replace(/^Declining gives up/, 'Answering Absent gives up'),
+};
+
 /** The character question a member with alts answers before a first Accept or Tentative. */
 export const CHARACTER_QUESTION = {
   title: 'Which character are you bringing?',

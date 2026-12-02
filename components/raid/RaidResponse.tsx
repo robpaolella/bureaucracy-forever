@@ -13,6 +13,7 @@ import { SAVE_FAILED } from '@/content/calendar';
 import { RESPONSE_NOTES, UNDER_60 } from '@/content/raid';
 import { isUnderRaidLevel } from '@/lib/roster-level';
 import { RESERVES } from '@/content/reserves';
+import { GiveUpSlotModal } from './GiveUpSlotModal';
 import { PlacePill } from './PlacePill';
 import { UnderLevelWindow, useCharacterQuestion, type QuestionCharacter } from './CharacterQuestion';
 
@@ -51,6 +52,8 @@ export function RaidResponseControl({ raid: initial, viewer, characters, default
   const [selectedId, setSelectedId] = useState(broughtId ?? '');
   const [selectedBroughtId, setSelectedBroughtId] = useState(broughtId);
   const [lockedBySwitch, setLockedBySwitch] = useState(false);
+  /** A switch the server wants a go-ahead for, with the warning it sent. */
+  const [switchWarning, setSwitchWarning] = useState<{ text: string; character: QuestionCharacter } | null>(null);
   /** A switch to a character under level 60, waiting for the member's go-ahead. */
   const [bringAsk, setBringAsk] = useState<QuestionCharacter | null>(null);
   // A router refresh supplies the saved choice as a new prop. Reset during render so the
@@ -77,7 +80,7 @@ export function RaidResponseControl({ raid: initial, viewer, characters, default
     },
     [zone, router, afterAnswer],
   );
-  const { raids, respond, switchCharacter, pending, madeDefault } = useSignup([initial], viewer.raidRole, onResult, { characters, defaultId: defaultCharacterId });
+  const { raids, respond, switchCharacter, pending, madeDefault, warning, confirmWarning, dismissWarning } = useSignup([initial], viewer.raidRole, onResult, { characters, defaultId: defaultCharacterId });
   const raid = raids[0];
   const { answer, question } = useCharacterQuestion(characters, madeDefault ?? defaultCharacterId, respond);
 
@@ -99,11 +102,11 @@ export function RaidResponseControl({ raid: initial, viewer, characters, default
     void switchTo(character);
   }
 
-  async function switchTo(character: QuestionCharacter) {
+  async function switchTo(character: QuestionCharacter, confirmed = false) {
     const characterId = character.id;
     const previousId = selectedId;
     setSelectedId(characterId);
-    const result = await switchCharacter(raid.id, character.id, character.role);
+    const result = await switchCharacter(raid.id, character.id, character.role, confirmed);
     if (result.ok) {
       if (result.removed.length) {
         setToast({
@@ -116,6 +119,10 @@ export function RaidResponseControl({ raid: initial, viewer, characters, default
       return;
     }
     setSelectedId(previousId);
+    if (result.needsConfirm) {
+      setSwitchWarning({ text: result.error, character });
+      return;
+    }
     if (result.status === 409 && /^Sign-ups are (closed|locked)\./.test(result.error)) setLockedBySwitch(true);
     setToast({ tone: 'stop', title: result.error });
   }
@@ -163,6 +170,16 @@ export function RaidResponseControl({ raid: initial, viewer, characters, default
           const character = bringAsk;
           setBringAsk(null);
           if (character) void switchTo(character);
+        }}
+      />
+      <GiveUpSlotModal
+        warning={switchWarning ?? warning}
+        onKeep={() => (switchWarning ? setSwitchWarning(null) : dismissWarning())}
+        onConfirm={() => {
+          if (!switchWarning) return confirmWarning();
+          const { character } = switchWarning;
+          setSwitchWarning(null);
+          void switchTo(character, true);
         }}
       />
       {reserveWindow}

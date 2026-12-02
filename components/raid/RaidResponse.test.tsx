@@ -71,7 +71,7 @@ describe('RaidResponseControl character choice', () => {
     expect(select().textContent).toContain('Triplicate · Mage');
     await choose('main');
     expect(fetcher).toHaveBeenCalledWith('/api/raids/raid/signup/character', expect.objectContaining({
-      method: 'PUT', body: JSON.stringify({ characterId: 'main', confirm: true }), credentials: 'same-origin',
+      method: 'PUT', body: JSON.stringify({ characterId: 'main' }), credentials: 'same-origin',
     }));
     expect(refresh).toHaveBeenCalledOnce();
   });
@@ -165,7 +165,7 @@ describe('RaidResponseControl character question', () => {
     await click(button('Accept', dialog()));
     expect(fetcher).toHaveBeenCalledTimes(1);
     expect(fetcher.mock.calls[0][0]).toBe('/api/raids/raid/signup');
-    expect(bodyOf()).toEqual({ response: 'accept', characterId: 'alt', confirm: true });
+    expect(bodyOf()).toEqual({ response: 'accept', characterId: 'alt' });
   });
 
   it('sends makeDefault when ticked, and does not ask again for the next raid answer', async () => {
@@ -174,11 +174,11 @@ describe('RaidResponseControl character question', () => {
     await click(button('Tentative'));
     await click(dialog().querySelector('input[type=checkbox]')!);
     await click(button('Tentative', dialog()));
-    expect(bodyOf()).toEqual({ response: 'tentative', characterId: 'main', makeDefault: true, confirm: true });
+    expect(bodyOf()).toEqual({ response: 'tentative', characterId: 'main', makeDefault: true });
     await click(button('Absent'));
     await click(button('Accept'));
     expect(dialog().open).toBe(false);
-    expect(bodyOf(2)).toEqual({ response: 'accept', confirm: true });
+    expect(bodyOf(2)).toEqual({ response: 'accept' });
   });
 
   it('shows the route message and rolls back on a refused write', async () => {
@@ -199,7 +199,7 @@ describe('RaidResponseControl character question', () => {
     await render(props);
     await click(button('Accept'));
     expect(dialog().open).toBe(false);
-    expect(bodyOf()).toEqual({ response: 'accept', confirm: true });
+    expect(bodyOf()).toEqual({ response: 'accept' });
   });
 
   it('does not ask for Absent, or when moving between Accept and Tentative', async () => {
@@ -207,11 +207,11 @@ describe('RaidResponseControl character question', () => {
     await render({ raid: card({ mine: 'accept' }), broughtId: 'main' });
     await click(button('Tentative'));
     expect(dialog().open).toBe(false);
-    expect(bodyOf()).toEqual({ response: 'tentative', confirm: true });
+    expect(bodyOf()).toEqual({ response: 'tentative' });
     await render(unanswered);
     await click(button('Absent'));
     expect(dialog().open).toBe(false);
-    expect(bodyOf(1)).toEqual({ response: 'absent', confirm: true });
+    expect(bodyOf(1)).toEqual({ response: 'absent' });
   });
 
   it('asks again on Accept after Absent', async () => {
@@ -226,7 +226,7 @@ describe('RaidResponseControl character question', () => {
     await render({ raid: card({ mine: 'absent' }), broughtId: 'main' });
     await click(button('Accept'));
     await click(button('Accept', dialog()));
-    expect(bodyOf()).toEqual({ response: 'accept', characterId: 'main', confirm: true });
+    expect(bodyOf()).toEqual({ response: 'accept', characterId: 'main' });
     await click(button('Undo'));
     expect(dialog().open).toBe(false);
     expect(bodyOf(1)).toEqual({ response: 'absent', keepCharacter: true, confirm: true });
@@ -260,7 +260,7 @@ describe('RaidResponseControl under level 60', () => {
     expect(fetcher).not.toHaveBeenCalled();
     await click(button('Tentative'));
     await click(button('Sign up anyway', openDialog()));
-    expect(sent()).toEqual([JSON.stringify({ response: 'tentative', confirm: true })]);
+    expect(sent()).toEqual([JSON.stringify({ response: 'tentative' })]);
   });
 
   it('asks about the default character, and not when the default is 60', async () => {
@@ -299,7 +299,7 @@ describe('RaidResponseControl under level 60', () => {
     expect(dialog.textContent).toContain('Grimbo Ash is level 52, not yet 60.');
     expect(button('Accept', dialog)).toBeUndefined();
     await click(button('Sign up anyway', dialog));
-    expect(JSON.parse(sent()[0])).toEqual({ response: 'accept', characterId: 'alt', confirm: true });
+    expect(JSON.parse(sent()[0])).toEqual({ response: 'accept', characterId: 'alt' });
     expect(dialogs().filter((d) => d.open)).toHaveLength(0);
   });
 
@@ -314,7 +314,7 @@ describe('RaidResponseControl under level 60', () => {
     expect(select().value).toBe('main');
     await choose('alt');
     await click(button('Bring Triplicate', openDialog()));
-    expect(fetcher).toHaveBeenCalledWith('/api/raids/raid/signup/character', expect.objectContaining({ body: JSON.stringify({ characterId: 'alt', confirm: true }) }));
+    expect(fetcher).toHaveBeenCalledWith('/api/raids/raid/signup/character', expect.objectContaining({ body: JSON.stringify({ characterId: 'alt' }) }));
   });
 
   it.each([[60], [null]])('does not ask on a switch to a level %s character', async (value) => {
@@ -352,5 +352,99 @@ describe('RaidResponseControl place', () => {
     expect(host.querySelector('#my-place')).toBeNull();
     expect([...host.querySelectorAll('button')].map((b) => b.textContent)).toContain('Absent');
     expect(host.textContent).not.toContain('bench');
+  });
+});
+
+describe('RaidResponseControl give-up warning', () => {
+  const dialog = () => [...host.querySelectorAll('dialog')].find((d) => d.querySelector('h2')?.textContent?.startsWith('Give up'))!;
+  const button = (label: string, within: ParentNode = host) => [...within.querySelectorAll('button')].find((b) => b.textContent === label)!;
+  const click = (el: Element) => act(async () => { el.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+  const bodies = () => fetcher.mock.calls.map((call) => JSON.parse(call[1].body));
+  const refusal = (error: string) => response(409, { error, needsConfirm: true });
+  const TENTATIVE = 'Switching to Tentative gives up your Tank slot. It may go to someone on stand-by.';
+
+  it('warns on Tentative, writes nothing on Keep my slot, Escape or the backdrop', async () => {
+    fetcher.mockResolvedValue(refusal(TENTATIVE));
+    await render();
+    await click(button('Tentative'));
+    expect(bodies()).toEqual([{ response: 'tentative' }]);
+    expect(dialog().open).toBe(true);
+    expect(dialog().textContent).toContain('Give up your slot?');
+    expect(dialog().textContent).toContain(TENTATIVE);
+    expect(host.textContent).not.toContain('Saved');
+    expect(host.querySelector('[aria-checked=true]')?.textContent).toBe('Accept');
+    for (const close of [
+      () => click(button('Keep my slot', dialog())),
+      () => act(async () => { dialog().dispatchEvent(new Event('cancel', { cancelable: true })); }),
+      () => click(dialog()),
+    ]) {
+      await close();
+      expect(dialog().open).toBe(false);
+      await click(button('Tentative'));
+      expect(dialog().open).toBe(true);
+    }
+    await click(button('Keep my slot', dialog()));
+    expect(bodies().filter((b) => b.confirm)).toEqual([]);
+  });
+
+  it('resends the same answer with confirm on Confirm', async () => {
+    fetcher.mockResolvedValueOnce(refusal(TENTATIVE)).mockResolvedValueOnce(response(200, { response: 'tentative', counts: card().counts }));
+    await render();
+    await click(button('Tentative'));
+    await click(button('Confirm', dialog()));
+    expect(dialog().open).toBe(false);
+    expect(bodies()).toEqual([{ response: 'tentative' }, { response: 'tentative', confirm: true }]);
+  });
+
+  it('words a refused Absent answer as Absent and titles a core slot as one', async () => {
+    fetcher.mockResolvedValue(refusal("Declining gives up your core slot with Red Tape. It may go to someone else, and it won't come back if you change your mind."));
+    await render();
+    await click(button('Absent'));
+    expect(dialog().textContent).toContain('Give up your core slot?');
+    expect(dialog().textContent).toContain("Answering Absent gives up your core slot with Red Tape.");
+    expect(dialog().textContent).not.toContain('Declining');
+    expect(dialog().textContent).not.toContain('Molten Core ·');
+  });
+
+  it('saves Accept at once with no window, and Undo never asks', async () => {
+    fetcher.mockResolvedValue(response(200, { response: 'accept', counts: card().counts }));
+    await render({ raid: card({ mine: 'tentative' }) });
+    await click(button('Accept'));
+    expect(dialog().open).toBe(false);
+    expect(bodies()).toEqual([{ response: 'accept' }]);
+    await click(button('Undo'));
+    expect(bodies()[1]).toEqual({ response: 'tentative', keepCharacter: true, confirm: true });
+    expect(dialog().open).toBe(false);
+  });
+
+  it('shows an error that is not a go-ahead refusal as a toast, with no window', async () => {
+    fetcher.mockResolvedValue(response(409, { error: 'Sign-ups are locked.' }));
+    await render();
+    await click(button('Tentative'));
+    expect(dialog().open).toBe(false);
+    expect(host.textContent).toContain('Sign-ups are locked.');
+  });
+
+  it('warns before a character change into a full role, then sends it again with confirm', async () => {
+    const text = "Healers are full. Bringing Triplicate gives up your Tank slot, and you'll go on stand-by for Healers.";
+    fetcher.mockResolvedValueOnce(refusal(text)).mockResolvedValueOnce(refusal(text)).mockResolvedValueOnce(response());
+    await render();
+    await choose('alt');
+    expect(dialog().open).toBe(true);
+    expect(dialog().textContent).toContain(text);
+    expect(select().value).toBe('main');
+    await click(button('Keep my slot', dialog()));
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    await choose('alt');
+    await click(button('Confirm', dialog()));
+    expect(bodies()).toEqual([{ characterId: 'alt' }, { characterId: 'alt' }, { characterId: 'alt', confirm: true }]);
+    expect(select().value).toBe('alt');
+  });
+
+  it('titles a core character switch as a core slot', async () => {
+    fetcher.mockResolvedValue(refusal('Bringing Triplicate gives up your core slot with Red Tape. Triplicate signs up like anyone else, and the core slot won\'t come back if you change your mind.'));
+    await render();
+    await choose('alt');
+    expect(dialog().textContent).toContain('Give up your core slot?');
   });
 });
