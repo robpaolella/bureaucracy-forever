@@ -383,6 +383,29 @@ describe.skipIf(process.env.OFFICER_THREAD_INTEGRATION !== '1')("officers' raid 
       expect((await db.outboxJob.findMany({ where: { type: 'raid.delete' } })).map((j) => j.payload)).toEqual([{ raidId: 'raid', threadId: null, messageId: null, officerThreadId: 'officers-late' }]);
     });
 
+    it('keeps a thread id stored while a delete is under way', async () => {
+      // Another transaction holds the raid's row, so the delete reads the raid, then waits to delete it.
+      const blocker = await pool.connect();
+      try {
+        await blocker.query('BEGIN');
+        await blocker.query('SELECT 1 FROM "Raid" WHERE id = $1 FOR UPDATE', ['raid']);
+        as(9);
+        const deleting = RAID_DELETE(new Request('http://localhost', { method: 'DELETE' }), params);
+        await vi.waitFor(async () => {
+          const { rows } = await pool.query(`SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query ILIKE 'DELETE FROM "public"."Raid"%'`);
+          expect(rows[0].n).toBe(1);
+        }, { timeout: 10_000 });
+        // The first post's ack lands in between.
+        await blocker.query('UPDATE "Raid" SET "officerThreadId" = $1 WHERE id = $2', ['officers-mid', 'raid']);
+        await blocker.query('COMMIT');
+        expect((await deleting).status).toBe(200);
+      } finally {
+        blocker.release();
+      }
+      const [job] = await db.outboxJob.findMany({ where: { type: 'raid.delete' } });
+      expect(job.payload).toEqual({ raidId: 'raid', threadId: 'thread', messageId: null, officerThreadId: 'officers-mid' });
+    });
+
     it('sends the thread id with raid.delete', async () => {
       await db.raid.update({ where: { id: 'raid' }, data: { officerThreadId: 'officers-1' } });
       as(9);

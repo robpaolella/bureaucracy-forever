@@ -168,7 +168,7 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
   if (session.role !== 'officer') return NextResponse.json({ error: 'Officers manage raids.' }, { status: 403, headers: NO_STORE });
 
   const { id } = await params;
-  const raid = await db.raid.findUnique({ where: { id }, select: { id: true, name: true, startsAt: true, seriesId: true, discordThreadId: true, discordMessageId: true, officerThreadId: true } });
+  const raid = await db.raid.findUnique({ where: { id }, select: { id: true, name: true, startsAt: true, seriesId: true } });
   if (!raid) return NextResponse.json({ error: 'No such raid.' }, { status: 404, headers: NO_STORE });
   // Loot records are never deleted, so neither is their raid (the foreign key restricts it too).
   if ((await db.lootAward.count({ where: { raidId: raid.id } })) > 0) return NextResponse.json({ error: LOOT_RECORDED }, { status: 409, headers: NO_STORE });
@@ -186,9 +186,10 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
       // the ack path (lib/outbox.ts): a late raid.post takes its post down again, and any
       // other raid job that fails against the missing raid is closed rather than retried.
       await tx.outboxJob.updateMany({ where: { status: 'PENDING', type: { startsWith: 'raid.' }, payload: { path: ['raidId'], equals: raid.id } }, data: { status: 'DONE', lastError: 'raid deleted' } });
-      await tx.raid.delete({ where: { id: raid.id } });
-      if (raid.discordThreadId || raid.discordMessageId || raid.officerThreadId) {
-        await enqueue('raid.delete', { raidId: raid.id, threadId: raid.discordThreadId, messageId: raid.discordMessageId, officerThreadId: raid.officerThreadId }, tx);
+      // The ids as deleted, not as first read: an ack that stored one in between is kept.
+      const gone = await tx.raid.delete({ where: { id: raid.id }, select: { discordThreadId: true, discordMessageId: true, officerThreadId: true } });
+      if (gone.discordThreadId || gone.discordMessageId || gone.officerThreadId) {
+        await enqueue('raid.delete', { raidId: raid.id, threadId: gone.discordThreadId, messageId: gone.discordMessageId, officerThreadId: gone.officerThreadId }, tx);
       }
     });
   } catch (error) {
