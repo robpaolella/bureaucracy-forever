@@ -58,8 +58,8 @@ export function UnderLevelWindow({ ask, onCancel, onConfirm }: { ask: UnderLevel
  * Wraps `respond` for the viewer's own answers. Returns `answer`, which either writes
  * straight away or opens the question, and the `question` window to render. Cancelling
  * writes nothing; confirming writes the answer with the character in one request.
- * A first answer that would bring a character known to be under level 60 (the only
- * character, or the default) asks "Sign up anyway?" first; the question itself warns
+ * A first answer that would bring a character known to be under level 60 (the held core
+ * character, else the only character or the default) asks "Sign up anyway?" first; the question itself warns
  * about the character it lists.
  * Undo does not go through here, so it never opens the question.
  */
@@ -77,7 +77,9 @@ export function useCharacterQuestion(characters: QuestionCharacter[], defaultId:
       return;
     }
     if (response && response !== 'absent' && isFirstAnswer(raid.mine, response)) {
-      const bringing = defaultId ? characters.find((c) => c.id === defaultId) : characters.length === 1 ? characters[0] : undefined;
+      // An active core hold brings the held character, ahead of the default (decision 17); one not in the list asks nothing.
+      const bringing = raid.coreHold ? characters.find((c) => c.id === raid.coreCharacterId)
+        : defaultId ? characters.find((c) => c.id === defaultId) : characters.length === 1 ? characters[0] : undefined;
       if (bringing && isUnderRaidLevel(bringing.level)) {
         setConfirming({ raid, response, character: bringing });
         return;

@@ -37,6 +37,13 @@ describe('loadRaidCards coreHold', () => {
     expect((await load(raid({ core: [core(2)] }))).coreHold).toBe(false);
     expect((await load(raid({ core: [core(1)] }), null)).coreHold).toBe(false);
   });
+
+  it('names the character the viewer’s active hold brings, and none otherwise', async () => {
+    expect((await load(raid({ core: [core(2), core(1)] }))).coreCharacterId).toBe('c1');
+    expect((await load(raid({ core: [core(1, { releasedAt: new Date(0) })] }))).coreCharacterId).toBeNull();
+    expect((await load(raid({ core: [core(2)] }))).coreCharacterId).toBeNull();
+    expect((await load(raid({ core: [core(1)] }), null)).coreCharacterId).toBeNull();
+  });
 });
 
 describe('loadRaidCards place', () => {
