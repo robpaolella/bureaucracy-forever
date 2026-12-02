@@ -105,9 +105,10 @@ export function RosterByRole({ raidId, rows, now, canAnswerFor, showAttendance, 
                       <span className="w-[132px]">{ROSTER.answer}</span>
                       <span className="w-28">{ROSTER.via}</span>
                       <span className="w-20 text-right">{ROSTER.updated}</span>
+                      {canMove && <ManageGate managing={<span className="w-[148px]" />} viewing={null} />}
                     </li>
                     {group.rows.map((row) => (
-                      <Row key={row.userId} raidId={raidId} row={row} at={at} canAnswerFor={canAnswerFor} showAttendance={showAttendance} mine={row.userId === me} move={canMove && group.role !== 'none' && (row.response === 'accept' || row.response === 'tentative') ? { role: group.role, ...replacementChoices(standby, group.role) } : null} />
+                      <Row key={row.userId} raidId={raidId} row={row} at={at} canAnswerFor={canAnswerFor} showAttendance={showAttendance} mine={row.userId === me} canMove={canMove} move={canMove && group.role !== 'none' && (row.response === 'accept' || row.response === 'tentative') ? { role: group.role, ...replacementChoices(standby, group.role) } : null} />
                     ))}
                   </ul>
                 )}
@@ -121,7 +122,7 @@ export function RosterByRole({ raidId, rows, now, canAnswerFor, showAttendance, 
   );
 }
 
-function Row({ raidId, row, at, canAnswerFor, showAttendance, mine, move }: { raidId: string; row: DetailRow; at: Date; canAnswerFor: boolean; showAttendance: boolean; mine: boolean; move: { role: CompositionRole; rows: DetailRow[]; next: string | null } | null }) {
+function Row({ raidId, row, at, canAnswerFor, showAttendance, mine, canMove, move }: { raidId: string; row: DetailRow; at: Date; canAnswerFor: boolean; showAttendance: boolean; mine: boolean; canMove: boolean; move: { role: CompositionRole; rows: DetailRow[]; next: string | null } | null }) {
   const color = row.wowClass ? CLASS_COLORS[row.wowClass].onInk : undefined;
   const meta = row.wowClass ? raidRowMeta([row.character, CLASS_COLORS[row.wowClass].label, row.spec], row.level) : UNKNOWN_MAIN;
   const answer = <span className={cn('text-sm font-semibold', row.response ? ANSWER_TONE[row.response] : 'text-fg-3')}>{row.response ? ANSWER_LABEL[row.response] : row.held ? ROSTER.notAnswered : ROSTER.noAnswer}</span>;
@@ -161,7 +162,17 @@ function Row({ raidId, row, at, canAnswerFor, showAttendance, mine, move }: { ra
         <time dateTime={row.updatedAt} className="text-small text-fg-3 empty:hidden md:w-20 md:text-right md:empty:block">
           {row.response === null ? '' : relativeDate(new Date(row.updatedAt), at)}
         </time>
-        {move && <ManageGate managing={<div className="basis-full md:basis-auto"><MoveToStandbyButton raidId={raidId} row={row} role={move.role} choices={move.rows} next={move.next} /></div>} viewing={null} />}
+        {canMove && (
+          <ManageGate
+            managing={
+              // Rows with no answer keep the column's space so every row lines up under its heading.
+              <div className="basis-full empty:hidden md:w-[148px] md:basis-auto md:empty:block">
+                {move && <MoveToStandbyButton raidId={raidId} row={row} role={move.role} choices={move.rows} next={move.next} />}
+              </div>
+            }
+            viewing={null}
+          />
+        )}
       </div>
     </li>
   );

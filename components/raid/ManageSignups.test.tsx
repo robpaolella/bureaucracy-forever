@@ -83,6 +83,15 @@ describe('Manage sign-ups', () => {
     expect(moveButtons()).toHaveLength(1);
   });
 
+  it('on: every slot row and the heading keep the move column\'s space, so rows line up', async () => {
+    await render();
+    const column = () => host.querySelectorAll('[class~="w-[148px]"], [class~="md:w-[148px]"]').length;
+    expect(column()).toBe(0);
+    await flip();
+    // The heading's spacer plus the answered row and the held core row.
+    expect(column()).toBe(3);
+  });
+
   it('turning it off again hides the controls; a fresh mount starts off', async () => {
     await render();
     await flip();
