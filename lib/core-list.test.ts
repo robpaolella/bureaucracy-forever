@@ -51,10 +51,16 @@ describe('overlapWarnings', () => {
       { userId: 'u1', raid: { id: 'r3', name: 'Onyxia — Wed Nov 4', startsAt: at(-3), durationMin: 180 } },
     ]);
     expect(await overlapWarnings(c, { id: 'r1', startsAt: start, durationMin: 180 }, [char('a', 'u1'), char('b', 'u2')])).toEqual([
-      { kind: 'overlap', characterId: 'a', raidId: 'r2', message: 'Also core in Hyjal Summit — Wed Nov 4, Wed, Nov 4 · 10:00 PM. The times overlap.' },
+      { kind: 'overlap', characterId: 'a', raidId: 'r2', message: 'Also core in Hyjal Summit, Wed, Nov 4 · 10:00 PM. The times overlap.' },
     ]);
     // Active holds on other, not-cancelled raids only.
     expect(findMany.mock.calls[0][0].where).toMatchObject({ userId: { in: ['u1', 'u2'] }, releasedAt: null, raid: { cancelledAt: null, id: { not: 'r1' } } });
+  });
+
+  it('keeps a raid name that has no date to take off', async () => {
+    const { client: c } = client([{ userId: 'u1', raid: { id: 'r2', name: 'Hyjal Summit', startsAt: at(2), durationMin: 180 } }]);
+    const [w] = await overlapWarnings(c, { id: 'r1', startsAt: start, durationMin: 180 }, [char('a', 'u1')]);
+    expect(w.message).toBe('Also core in Hyjal Summit, Wed, Nov 4 · 10:00 PM. The times overlap.');
   });
 
   it('reads nothing for an empty list', async () => {

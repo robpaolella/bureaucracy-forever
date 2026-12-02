@@ -94,11 +94,14 @@ export async function overlapWarnings(client: Reader, raid: { id?: string; start
   for (const c of list) {
     for (const { raid: other } of elsewhere.filter((e) => e.userId === c.userId)) {
       if (other.startsAt.getTime() + other.durationMin * 60_000 <= start) continue;
-      warnings.push({ kind: 'overlap', characterId: c.id, raidId: other.id, message: `Also core in ${other.name}, ${formatShortDate(other.startsAt, GUILD_TIMEZONE)} · ${formatClock(other.startsAt, GUILD_TIMEZONE)}. The times overlap.` });
+      warnings.push({ kind: 'overlap', characterId: c.id, raidId: other.id, message: `Also core in ${withoutDate(other.name)}, ${formatShortDate(other.startsAt, GUILD_TIMEZONE)} · ${formatClock(other.startsAt, GUILD_TIMEZONE)}. The times overlap.` });
     }
   }
   return warnings;
 }
+
+/** A raid's name ends in its date ("Onyxia's Lair — Wed Nov 4", lib/series.ts); the note shows the date once, so it comes off. */
+const withoutDate = (name: string) => name.replace(/ — (?:Sun|Mon|Tue|Wed|Thu|Fri|Sat) [A-Z][a-z]{2} \d{1,2}$/, '');
 
 type Signed = HoldSignup & { standing: Standing };
 
