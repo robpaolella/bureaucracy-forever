@@ -22,7 +22,7 @@ describe.skipIf(process.env.CHARACTERS_INTEGRATION !== '1')('character rules on 
   let container: string, pool: Pool, db: PrismaClient;
   const docker = (...args: string[]) => execFileSync('docker', args, { encoding: 'utf8', timeout: 120_000 }).trim();
   const member = (id: string, main = true) => db.user.create({ data: {
-    id, discordId: id, discordName: id, rank: 'RAIDER',
+    id, discordId: id, discordName: id, rank: 'RAIDER', inGuild: true,
     characters: main ? { create: { name: `${id} Main`, class: 'PALADIN', spec: 'Protection', raidRole: 'TANK' } } : undefined,
   }, include: { characters: true } });
   const raid = (id: string, userId: string, characterId: string | null, posted = true, status: 'SCHEDULED' | 'LOCKED' | 'DONE' = 'SCHEDULED') => db.raid.create({ data: {
@@ -276,11 +276,28 @@ describe.skipIf(process.env.CHARACTERS_INTEGRATION !== '1')('character rules on 
     await changeMain(user.characters[0].id);
     await removeCharacter(user.id, user.characters[0].id);
     expect(await classJobs('Classer')).toHaveLength(1);
-    await editCharacter(user.id, user.characters[0].id, { name: 'Classer Main', wowClass: 'warrior', spec: 'Protection', role: 'tank' });
+    const mainId = user.characters[0].id;
+    const edited = (id: string, edit: Parameters<typeof editCharacter>[2]) => editCharacter(user.id, id, edit);
+    // A class and raid-role change together queue one job.
+    expect(await edited(mainId, { name: 'Classer Main', wowClass: 'warrior', spec: 'Arms', role: 'melee' })).toMatchObject({ status: 200 });
+    // A main's spec edit keeping its raid role queues nothing.
+    expect(await edited(mainId, { name: 'Classer Main', wowClass: 'warrior', spec: 'Fury', role: 'melee' })).toMatchObject({ status: 200 });
+    expect(await classJobs('Classer')).toHaveLength(2);
+    // An alt's raid-role edit queues nothing beyond its own add.
+    const druid = await addAlt(user.id, { name: 'Druid Alt', wowClass: 'druid', spec: 'Feral', role: 'tank' });
+    if (!('character' in druid)) throw new Error('Expected alt');
+    expect(await edited(druid.character.id, { name: 'Druid Alt', wowClass: 'druid', spec: 'Feral', role: 'melee' })).toMatchObject({ status: 200 });
+    expect(await db.character.findUniqueOrThrow({ where: { id: druid.character.id } })).toMatchObject({ raidRole: 'MELEE' });
+    expect(await classJobs('Classer')).toHaveLength(3);
+    // A main's raid-role change on the same class queues the main alone.
+    expect(await edited(mainId, { name: 'Classer Main', wowClass: 'warrior', spec: 'Protection', role: 'tank' })).toMatchObject({ status: 200 });
+    expect(await db.character.findUniqueOrThrow({ where: { id: mainId } })).toMatchObject({ spec: 'Protection', raidRole: 'TANK' });
     await changeMain(mage.character.id);
-    await removeCharacter(user.id, user.characters[0].id);
+    await removeCharacter(user.id, mainId);
     expect((await classJobs('Classer')).slice(1)).toEqual([
       { discordId: 'Classer', classes: ['paladin', 'warrior'], main: true },
+      { discordId: 'Classer', classes: ['druid'], main: false },
+      { discordId: 'Classer', classes: [], main: true },
       { discordId: 'Classer', classes: ['mage', 'warrior'], main: true },
       { discordId: 'Classer', classes: ['warrior'], main: false },
     ]);
@@ -329,7 +346,7 @@ describe.skipIf(process.env.CHARACTERS_INTEGRATION !== '1')('character rules on 
     const params = Promise.resolve({ discordId });
     try {
       for (let i = 0; i < 2; i++) expect((await botSetMain(bot('/main', 'PUT', 'set-druid', druid), { params })).status).toBe(200);
-      // Same class, new spec: nothing for Discord to change.
+      // Same class, new spec and raid role: the main alone is queued, so its group role moves.
       expect((await botSetMain(bot('/main', 'PUT', 'respec', { ...druid, spec: 'Balance', raidRole: 'ranged' }), { params })).status).toBe(200);
       // "Set my main" from Druid to Warrior lists only the new class, so the Druid tag stays.
       expect((await botSetMain(bot('/main', 'PUT', 'set-warrior', { ...druid, wowClass: 'warrior', spec: 'Protection', raidRole: 'tank' }), { params })).status).toBe(200);
@@ -343,6 +360,7 @@ describe.skipIf(process.env.CHARACTERS_INTEGRATION !== '1')('character rules on 
       expect((await botRemoveAlt(bot(`/characters/${character.id}`, 'DELETE', 'remove-again'), removeParams)).status).toBe(204);
       expect(await classJobs(discordId)).toEqual([
         { discordId, classes: ['druid'], main: true },
+        { discordId, classes: [], main: true },
         { discordId, classes: ['warrior'], main: true },
         { discordId, classes: ['mage'], main: false },
         { discordId, classes: ['mage'], main: false },

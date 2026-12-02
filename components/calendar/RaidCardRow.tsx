@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { LocalTime } from '@/components/time/LocalTime';
 import { useViewerTimeZone } from '@/components/time/useViewerTimeZone';
+import { PlacePill } from '@/components/raid/PlacePill';
 import { SegmentedControl } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { GUILD_TIMEZONE } from '@/lib/config';
@@ -24,7 +25,7 @@ type Props = {
 };
 
 const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const TONE_TEXT = { ok: 'text-fg', warn: 'text-warn', stop: 'text-stop' } as const;
+const TONE_TEXT = { ok: 'text-ok', warn: 'text-warn', stop: 'text-stop' } as const;
 
 const RESPONSE_OPTIONS = [
   { value: 'accept', label: 'Accept', tone: 'ok' },
@@ -45,7 +46,8 @@ export function RaidCardRow({ raid, tonight, canRespond, past, now, onRespond }:
   const closed = signupsClosed(raid, past, new Date(now));
   const counts = toComposition(raid.counts);
   const needs = toComposition(raid.requirements);
-  const options = raid.onRoster === false ? RESPONSE_OPTIONS.filter((o) => o.value !== 'absent') : RESPONSE_OPTIONS;
+  // The pill was worked out for the answer the list loaded with; a newer local answer hides it until the refresh brings the new one.
+  const place = canRespond && raid.place && raid.place.answer === raid.mine ? raid.place : null;
   return (
     <li className={cn('flex flex-col gap-4 rounded-card border bg-ink-850 p-5 md:flex-row md:items-center md:gap-6', tonight ? 'border-sand-dim' : 'border-line', raid.cancelled && 'opacity-60')}>
       <div className="flex items-center gap-4 md:flex-1">
@@ -62,17 +64,20 @@ export function RaidCardRow({ raid, tonight, canRespond, past, now, onRespond }:
         </div>
         <div className="flex min-w-0 flex-col gap-1">
           {tonight && <span className="font-eyebrow text-[10px] font-semibold uppercase tracking-[0.28em] text-sand">Tonight</span>}
-          <h2 className="text-[17px] font-semibold">
-            <Link href={`/members/calendar/${raid.id}`} className="inline-flex min-h-11 items-center rounded-sm underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-teal">
-              {raid.name}
-            </Link>
-            {raid.cancelled && <span className="ml-2 text-sm font-normal text-stop">Cancelled</span>}
-          </h2>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <h2 className="text-[17px] font-semibold">
+              <Link href={`/members/calendar/${raid.id}`} className="inline-flex min-h-11 items-center rounded-sm underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-teal">
+                {raid.name}
+              </Link>
+              {raid.cancelled && <span className="ml-2 text-sm font-normal text-stop">Cancelled</span>}
+            </h2>
+            {place && !raid.cancelled && <PlacePill place={place} sentence={false} />}
+          </div>
           <LocalTime startsAt={raid.startsAt} durationMin={raid.durationMin} />
         </div>
       </div>
 
-      <dl className="flex flex-wrap gap-x-4 gap-y-1 md:shrink-0" aria-label="Accepted by role">
+      <dl className="flex flex-wrap gap-x-4 gap-y-1 md:shrink-0" aria-label="Slots filled by role">
         {COMPOSITION_ROLES.map((r) => {
           const tone = countTone(counts[r], needs[r]);
           return (
@@ -83,7 +88,7 @@ export function RaidCardRow({ raid, tonight, canRespond, past, now, onRespond }:
               </dt>
               <dd className={cn('tabular font-semibold transition-colors duration-[120ms]', TONE_TEXT[tone])}>
                 {counts[r]}
-                <span className="sr-only"> of {needs[r]} needed</span>
+                <span className="sr-only"> of {needs[r]} slots</span>
               </dd>
             </div>
           );
@@ -91,7 +96,7 @@ export function RaidCardRow({ raid, tonight, canRespond, past, now, onRespond }:
       </dl>
 
       {canRespond && !closed && (
-        <SegmentedControl label={`Your response to ${raid.name}`} value={raid.mine} onChange={onRespond} options={options} fill className="md:w-auto md:shrink-0 md:[&>button]:flex-none" />
+        <SegmentedControl label={`Your response to ${raid.name}`} value={raid.mine} onChange={onRespond} options={RESPONSE_OPTIONS} fill className="md:w-auto md:shrink-0 md:[&>button]:flex-none" />
       )}
       {canRespond && closed && (raid.mine || (!past && !raid.cancelled)) && (
         <span className="text-sm text-fg-3 md:shrink-0">

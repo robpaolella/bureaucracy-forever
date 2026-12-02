@@ -1,4 +1,6 @@
 import { NextResponse } from 'next/server';
+import { queueLevelLookup } from '@/lib/armory-store';
+import { loadCoreOptions } from '@/lib/core-options';
 import { db } from '@/lib/db';
 import { addAlt, queueClassSync } from '@/lib/characters';
 import { Prisma } from '@/lib/generated/prisma/client';
@@ -9,6 +11,25 @@ import { getSession } from '@/lib/session';
 import { toPrismaCharacter } from './fields';
 
 const NO_STORE = { 'Cache-Control': 'private, no-store' };
+
+/**
+ * GET /api/roster — the characters an officer can pick as a raid's core members, with their notes
+ * (lib/core-options.ts). `?raidId=` reads that raid's core list, lock-in and sign-ups; `?startsAt=`
+ * (ISO) and `?durationMin=` set the time the overlap check uses, for a raid not saved yet.
+ */
+export async function GET(request: Request) {
+  const session = await getSession();
+  if (!session) return NextResponse.json({ error: 'Log in first.' }, { status: 401, headers: NO_STORE });
+  if (session.role !== 'officer') return NextResponse.json({ error: 'Officers pick core members.' }, { status: 403, headers: NO_STORE });
+
+  const params = new URL(request.url).searchParams;
+  const startsAt = new Date(params.get('startsAt') ?? '');
+  const durationMin = Number(params.get('durationMin'));
+  const when = !Number.isNaN(startsAt.getTime()) && Number.isInteger(durationMin) && durationMin > 0 ? { startsAt, durationMin } : null;
+  const options = await loadCoreOptions(params.get('raidId') || null, when);
+  if (!options) return NextResponse.json({ error: 'No such raid.' }, { status: 404, headers: NO_STORE });
+  return NextResponse.json(options, { headers: NO_STORE });
+}
 
 /**
  * POST /api/roster — give a member their main character, or an alt with `alt: true` (officers). Body
@@ -48,6 +69,8 @@ export async function POST(request: Request) {
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
     );
     if ('error' in outcome) return NextResponse.json({ error: outcome.error }, { status: outcome.status, headers: NO_STORE });
+    // Queued as soon as the main exists, so a failure in the rank step below can't skip it.
+    queueLevelLookup(outcome.created.id);
     // The character's rank field mirrors the user's; the user's is what the roster and the Discord
     // roles follow. An officer keeps OFFICER whatever the form said; the main mirrors that.
     const wrote = await setRankFromWeb(userId, parsed.value.rank.toUpperCase() as Uppercase<typeof parsed.value.rank>);

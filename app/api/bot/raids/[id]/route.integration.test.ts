@@ -50,7 +50,7 @@ describe.skipIf(process.env.RAID_VIEW_INTEGRATION !== '1')('GET /api/bot/raids/:
     state.db = client;
     await client.raidTemplate.create({ data: { id: 't-table', name: 'With table', short: 'WT', size: 10, requirements: {} } });
     await client.raidTemplate.create({ data: { id: 't-empty', name: 'No table', short: 'NT', size: 10, requirements: {} } });
-    await client.user.create({ data: { id: 'u1', discordId: ME, discordName: 'Sample one', role: 'MEMBER', characters: { create: { id: 'c1', name: 'Sampleone', class: 'MAGE', spec: 'Frost', raidRole: 'RANGED', isMain: true } } } });
+    await client.user.create({ data: { id: 'u1', discordId: ME, discordName: 'Sample one', role: 'MEMBER', rank: 'RAIDER', characters: { create: { id: 'c1', name: 'Sampleone', class: 'MAGE', spec: 'Frost', raidRole: 'RANGED', isMain: true } } } });
     const startsAt = new Date(Date.now() + 72 * HOUR);
     for (const [id, templateId, at] of [['r-one', 't-table', startsAt], ['r-two', 't-table', startsAt], ['r-empty', 't-empty', startsAt], ['r-locked', 't-table', new Date(Date.now() + HOUR)]] as const) {
       await client.raid.create({ data: { id, name: `Raid ${id}`, templateId, startsAt: at, locksAt: at, requirements: {}, signups: { create: { userId: 'u1', response: 'ACCEPT', source: 'WEB' } } } });
@@ -73,7 +73,10 @@ describe.skipIf(process.env.RAID_VIEW_INTEGRATION !== '1')('GET /api/bot/raids/:
     expect(await viewer('r-one')).toEqual({
       standing: 'ROSTER',
       response: 'accept',
-      character: { id: 'c1', name: 'Sampleone', wowClass: 'mage', spec: 'Frost', raidRole: 'ranged' },
+      place: 'roster',
+      placement: "You're on the roster as DPS.",
+      core: null,
+      character: { id: 'c1', name: 'Sampleone', wowClass: 'mage', spec: 'Frost', raidRole: 'ranged', level: null, underRaidLevel: false },
       lootTable: true,
       reservesLocked: false,
       reservesComplete: false,
@@ -112,7 +115,7 @@ describe.skipIf(process.env.RAID_VIEW_INTEGRATION !== '1')('GET /api/bot/raids/:
     body: JSON.stringify({ discordId: ME, response: 'ACCEPT', ...body }),
   }), { params: Promise.resolve({ id }) });
   const saved = (raidId: string) => client.signup.findUniqueOrThrow({ where: { raidId_userId: { raidId, userId: 'u1' } } });
-  const fresh = (id: string) => client.raid.create({ data: { id, name: id, templateId: 't-table', startsAt: new Date('2099-06-01'), locksAt: new Date('2099-06-01'), requirements: {}, discordThreadId: `${id}-thread` } });
+  const fresh = (id: string) => client.raid.create({ data: { id, name: id, templateId: 't-table', startsAt: new Date('2099-06-01'), locksAt: new Date('2099-06-01'), requirements: { tank: 5, healer: 5, dps: 5 }, discordThreadId: `${id}-thread` } });
 
   it('creates with the main, preserves a saved choice when omitted, and exposes alts only to their viewer', async () => {
     await fresh('choice');
@@ -128,7 +131,7 @@ describe.skipIf(process.env.RAID_VIEW_INTEGRATION !== '1')('GET /api/bot/raids/:
       character: { id: 'alt', name: 'Altone', wowClass: 'priest', spec: 'Holy', raidRole: 'healer' },
       characters: [{ id: 'c1', isMain: true }, { id: 'alt', isMain: false }],
     } });
-    expect((await answer('choice', { response: 'TENTATIVE' })).status).toBe(200);
+    expect((await answer('choice', { response: 'TENTATIVE', confirm: true })).status).toBe(200);
     expect((await saved('choice')).characterId).toBe('alt');
     expect((await viewer('choice')).character.id).toBe('alt');
     expect(await viewer('choice', '100000000000000009')).toBeNull();
@@ -146,7 +149,7 @@ describe.skipIf(process.env.RAID_VIEW_INTEGRATION !== '1')('GET /api/bot/raids/:
   it.each(['ABSENT', 'decline'])('rejects a character with %s but accepts an absent answer without one', async (response) => {
     await client.signup.update({ where: { raidId_userId: { raidId: 'choice', userId: 'u1' } }, data: { standing: 'ROSTER' } });
     expect((await answer('choice', { response, characterId: 'alt' })).status).toBe(400);
-    expect((await answer('choice', { response, reason: 'Away' })).status).toBe(200);
+    expect((await answer('choice', { response, reason: 'Away', confirm: true })).status).toBe(200);
     expect(await saved('choice')).toMatchObject({ response: 'ABSENT', reason: 'Away', characterId: 'alt' });
   });
 
@@ -166,7 +169,14 @@ describe.skipIf(process.env.RAID_VIEW_INTEGRATION !== '1')('GET /api/bot/raids/:
     expect(await client.reserve.findMany({ where: { raidId: 'removals' } })).toMatchObject([{ kind: 'SR', characterId: 'alt' }]);
     const replay = await answer('removals', { characterId: 'alt' }, 'choose-alt');
     expect(replay.headers.get('Idempotent-Replay')).toBe('true');
-    expect(await replay.json()).toEqual(body);
+    const replayBody = await replay.json();
+    expect(body.viewer.character).toMatchObject({ level: null, underRaidLevel: false });
+    expect(replayBody.viewer.character).not.toHaveProperty('level');
+    expect(replayBody.viewer.character).not.toHaveProperty('underRaidLevel');
+    expect(replayBody).toEqual({
+      ...body,
+      viewer: { ...body.viewer, character: Object.fromEntries(Object.entries(body.viewer.character).filter(([key]) => key !== 'level' && key !== 'underRaidLevel')) },
+    });
     expect((await (await answer('removals', { characterId: 'alt' })).json()).removedReserves).toEqual([]);
   });
 

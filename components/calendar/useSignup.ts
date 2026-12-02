@@ -5,15 +5,28 @@ import type { Role } from '@/lib/design/class-colors';
 import type { RemovedReserve } from '@/lib/character-switch';
 import type { Character } from '@/lib/generated/prisma/client';
 import { SAVE_FAILED } from '@/content/calendar';
+import { isFirstAnswer } from '@/lib/signup-rules';
 import { applyResponse, mergeLocal, signupRoleFor, type LocalAnswer, type RaidCard, type RaidResponse, type RoleCounts } from '@/lib/raids';
 
-type Result = { raidId: string; userId: string; response: RaidResponse | null; counts: RoleCounts };
+type Result = { raidId: string; userId: string; response: RaidResponse | null; characterId?: string | null; role?: Role | null; counts: RoleCounts };
+/** The viewer's characters and default, so a first answer with no choice counts under the default's role, as the server will sign it up. */
+export type DefaultCharacters = { characters: readonly { id: string; role: Role }[]; defaultId: string | null };
+/** The character the member picked in the question: sent with a first Accept or Tentative; `role` feeds the optimistic counts only. */
+export type CharacterChoice = { characterId: string; role: Role; makeDefault: boolean };
 type SwitchCharacter = Pick<Character, 'id' | 'name' | 'class' | 'spec' | 'raidRole'>;
 export type CharacterSwitchResult =
   | { ok: true; character: SwitchCharacter; removed: RemovedReserve[] }
-  | { ok: false; status: number | null; error: string };
+  | { ok: false; status: number | null; error: string; /** The server wants the member's go-ahead first (`error` is the warning). */ needsConfirm?: true };
 
-/** Bench acceptances never contribute to the composition bars. */
+/** A change waiting on the member's go-ahead: the server's warning, and the same change sent again with it. */
+export type GiveUpWarning = { raidId: string; text: string; again: () => void };
+
+/** A refusal from the route; `reason` is its message when it sent one. */
+class Refused extends Error {
+  constructor(readonly reason?: string, readonly needsConfirm = false) { super(reason ?? 'refused'); }
+}
+
+/** Stand-by answers never fill a slot until a slot opens for them. */
 function withRole(raid: RaidCard, role: Role | null, mainRole: Role | null): LocalAnswer {
   const counts = raid.onRoster === false ? raid.counts
     : applyResponse(applyResponse(raid.counts, signupRoleFor(raid, mainRole), raid.mine, null), role, null, raid.mine);
@@ -24,10 +37,11 @@ function withRole(raid: RaidCard, role: Role | null, mainRole: Role | null): Loc
  * Optimistic raid sign-ups (docs/04 § Sign-up confirmation). Answering updates the row at
  * once and writes in the background; the server's counts replace the guess when they
  * land, and a failed write reverts the row. `undo(id)` restores the answer before the
- * last change; `onResult` hears whether an answer was that undo. One request per raid at a time: a newer answer supersedes an in-flight one
+ * last change; a change that gives up a slot is refused until the member agrees, so it comes back
+ * as `warning` (the server's text) with `confirmWarning` to send it again and `dismissWarning` to write nothing; `onResult` hears whether an answer was that undo. One request per raid at a time: a newer answer supersedes an in-flight one
  * by ignoring its reply.
  */
-export function useSignup(initial: RaidCard[], viewerRole: Role | null, onResult: (ok: boolean, raid: RaidCard, response: RaidResponse | null, undo: () => void, undone: boolean) => void) {
+export function useSignup(initial: RaidCard[], viewerRole: Role | null, onResult: (ok: boolean, raid: RaidCard, response: RaidResponse | null, undo: () => void, undone: boolean, error?: string) => void, defaults?: DefaultCharacters) {
   // The server's cards stay the base and only the viewer's answers ride on top, so a
   // refreshed page (a raid scheduled, another member's answer) shows up without losing
   // the optimistic state.
@@ -43,13 +57,18 @@ export function useSignup(initial: RaidCard[], viewerRole: Role | null, onResult
     if (value) busy.current.add(id); else busy.current.delete(id);
     setPending(new Set(busy.current));
   }, []);
+  // A default the member set in the question: later answers in this visit must not ask again.
+  const [madeDefault, setMadeDefault] = useState<string | null>(null);
   const previous = useRef(new Map<string, RaidResponse | null>());
   const inflight = useRef(new Map<string, number>());
+  /** What the server last confirmed per raid while writes are in flight: a refused write puts the row back here, not on a queued answer's guess. */
+  const settled = useRef(new Map<string, LocalAnswer>());
   /** Per-raid promise chain so writes reach the server in click order. */
   const queue = useRef(new Map<string, Promise<void>>());
   // undo() runs from a toast created by respond(), and respond() hands undo to the toast:
   // the ref breaks that cycle without either closing over a stale version of the other.
-  const respondRef = useRef<(id: string, response: RaidResponse | null, remember?: boolean) => void>(() => {});
+  const respondRef = useRef<(id: string, response: RaidResponse | null, remember?: boolean, choice?: CharacterChoice, confirmed?: boolean) => void>(() => {});
+  const [warning, setWarning] = useState<GiveUpWarning | null>(null);
 
   const undo = useCallback((id: string) => {
     if (!previous.current.has(id) || switching.current.has(id)) return;
@@ -59,13 +78,23 @@ export function useSignup(initial: RaidCard[], viewerRole: Role | null, onResult
   }, []);
 
   const respond = useCallback(
-    (id: string, response: RaidResponse | null, remember = true) => {
+    (id: string, response: RaidResponse | null, remember = true, choice?: CharacterChoice, confirmed = false) => {
       const before = raids.find((r) => r.id === id);
       if (!before || before.mine === response || switching.current.has(id)) return;
+      const hadPrevious = previous.current.has(id);
+      const earlier = previous.current.get(id);
       if (remember) previous.current.set(id, before.mine);
+      // Undo never asks: it puts back an answer the member already made.
+      const confirm = confirmed || !remember;
 
-      const signupRole = before.signupRole;
-      setRaid(id, { mine: response, signupRole, counts: applyResponse(before.counts, signupRoleFor(before, viewerRole), before.mine, response) });
+      // A first Accept or Tentative with no choice brings the default character (Undo keeps the brought one).
+      const defaultId = madeDefault ?? defaults?.defaultId ?? null;
+      const defaultRole = !choice && remember && response && isFirstAnswer(before.mine, response) && before.onRoster !== false && defaultId
+        ? defaults?.characters.find((c) => c.id === defaultId)?.role : undefined;
+      const brought = choice ? choice.role : defaultRole;
+      const signupRole = brought ?? before.signupRole;
+      setRaid(id, { mine: response, signupRole, counts: applyResponse(before.counts, brought && before.onRoster !== false ? brought : signupRoleFor(before, viewerRole), before.mine, response) });
+      if (!busy.current.has(id)) settled.current.set(id, { mine: before.mine, signupRole: before.signupRole, counts: before.counts });
       markPending(id, true);
 
       const seq = (inflight.current.get(id) ?? 0) + 1;
@@ -77,25 +106,40 @@ export function useSignup(initial: RaidCard[], viewerRole: Role | null, onResult
           fetch(`/api/raids/${id}/signup`, {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ response }),
+            body: JSON.stringify(choice ? { response, characterId: choice.characterId, ...(choice.makeDefault && { makeDefault: true }), ...(confirm && { confirm: true }) } : { response, ...(!remember && response !== null && { keepCharacter: true }), ...(confirm && { confirm: true }) }),
             credentials: 'same-origin',
           }),
         )
-        .then((res) => (res.ok ? (res.json() as Promise<Result>) : Promise.reject(new Error(String(res.status)))))
+        .then(async (res) => {
+          if (res.ok) return res.json() as Promise<Result>;
+          // The route's own message (a lock, a deleted character) reaches the caller's toast.
+          const body = await res.json().catch(() => null) as { error?: unknown } | null;
+          throw new Refused(typeof body?.error === 'string' ? body.error : undefined, res.status === 409 && (body as { needsConfirm?: unknown } | null)?.needsConfirm === true);
+        })
         .then((result) => {
+          settled.current.set(id, { mine: result.response, signupRole: result.role === undefined ? signupRole : result.role, counts: result.counts });
+          // The default is saved whatever happens to the answer, even one a newer answer superseded.
+          if (choice?.makeDefault) setMadeDefault(choice.characterId);
           if (inflight.current.get(id) !== seq) return;
-          setRaid(id, { mine: result.response, signupRole, counts: result.counts });
+          // The server's reply names the character actually signed up; later answers move that role's count.
+          setRaid(id, { mine: result.response, signupRole: result.role === undefined ? signupRole : result.role, counts: result.counts });
           onResult(true, before, response, () => undo(id), !remember);
         })
-        .catch(() => {
+        .catch((error: unknown) => {
           if (inflight.current.get(id) !== seq) return;
-          setRaid(id, { mine: before.mine, signupRole: before.signupRole, counts: before.counts });
-          onResult(false, before, response, () => undo(id), !remember);
+          setRaid(id, settled.current.get(id) ?? { mine: before.mine, signupRole: before.signupRole, counts: before.counts });
+          if (error instanceof Refused && error.needsConfirm && error.reason) {
+            // Nothing changed: the next Undo is the one before this answer, and the window decides what happens next.
+            if (hadPrevious) previous.current.set(id, earlier ?? null); else previous.current.delete(id);
+            setWarning({ raidId: id, text: error.reason, again: () => respondRef.current(id, response, remember, choice, true) });
+            return;
+          }
+          onResult(false, before, response, () => undo(id), !remember, error instanceof Refused ? error.reason : undefined);
         })
         .finally(() => { if (inflight.current.get(id) === seq) markPending(id, false); });
       queue.current.set(id, run);
     },
-    [raids, viewerRole, onResult, undo, setRaid, markPending],
+    [raids, viewerRole, onResult, undo, setRaid, markPending, madeDefault, defaults],
   );
 
   useEffect(() => {
@@ -106,7 +150,7 @@ export function useSignup(initial: RaidCard[], viewerRole: Role | null, onResult
    * Refusals retain the HTTP status and server copy for the caller's lock/error UI.
    * While any write is pending on this raid, a switch is refused locally, not queued.
    */
-  const switchCharacter = useCallback(async (id: string, characterId: string, role: Role): Promise<CharacterSwitchResult> => {
+  const switchCharacter = useCallback(async (id: string, characterId: string, role: Role, confirmed = false): Promise<CharacterSwitchResult> => {
     const before = raids.find((r) => r.id === id);
     if (!before || busy.current.has(id)) return { ok: false, status: null, error: SAVE_FAILED };
     switching.current.add(id);
@@ -116,12 +160,12 @@ export function useSignup(initial: RaidCard[], viewerRole: Role | null, onResult
     try {
       const res = await fetch(`/api/raids/${id}/signup/character`, {
         method: 'PUT', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ characterId }), credentials: 'same-origin',
+        body: JSON.stringify({ characterId, ...(confirmed && { confirm: true }) }), credentials: 'same-origin',
       });
-      const result = await res.json().catch(() => null) as { character: SwitchCharacter; removed: RemovedReserve[]; error?: string } | null;
+      const result = await res.json().catch(() => null) as { character: SwitchCharacter; removed: RemovedReserve[]; error?: string; needsConfirm?: boolean } | null;
       if (!res.ok) {
         setRaid(id, rollback);
-        return { ok: false, status: res.status, error: result?.error ?? SAVE_FAILED };
+        return { ok: false, status: res.status, error: result?.error ?? SAVE_FAILED, ...(res.status === 409 && result?.needsConfirm === true && result.error && { needsConfirm: true as const }) };
       }
       if (!result) throw new Error('Missing character switch result');
       setRaid(id, withRole(before, result.character.raidRole.toLowerCase() as Role, viewerRole));
@@ -135,5 +179,8 @@ export function useSignup(initial: RaidCard[], viewerRole: Role | null, onResult
     }
   }, [raids, viewerRole, setRaid, markPending]);
 
-  return { raids, respond, undo, switchCharacter, pending };
+  const confirmWarning = useCallback(() => { warning?.again(); setWarning(null); }, [warning]);
+  const dismissWarning = useCallback(() => setWarning(null), []);
+
+  return { raids, respond, undo, switchCharacter, pending, madeDefault, warning, confirmWarning, dismissWarning };
 }

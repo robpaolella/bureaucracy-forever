@@ -2,14 +2,17 @@ import { beforeEach, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   session: vi.fn(), findUnique: vi.fn(), findFirst: vi.fn(), create: vi.fn(), update: vi.fn(),
-  remove: vi.fn(), count: vi.fn(), user: vi.fn(), transaction: vi.fn(), rank: vi.fn(), refresh: vi.fn(), discordId: vi.fn(), job: vi.fn(),
+  remove: vi.fn(), count: vi.fn(), user: vi.fn(), transaction: vi.fn(), rank: vi.fn(), refresh: vi.fn(), discordId: vi.fn(), job: vi.fn(), lookup: vi.fn(), coreOptions: vi.fn(),
 }));
+vi.mock('@/lib/armory-store', () => ({ queueLevelLookup: mocks.lookup }));
 vi.mock('@/lib/session', () => ({ getSession: mocks.session }));
+vi.mock('@/lib/core-options', () => ({ loadCoreOptions: mocks.coreOptions }));
 vi.mock('@/lib/db', () => ({ db: {
   character: { findUnique: mocks.findUnique }, $transaction: mocks.transaction,
 } }));
 vi.mock('@/lib/roles-sync', () => ({ setRankFromWeb: mocks.rank, refreshPostedRaidsForCharacter: mocks.refresh }));
-import { POST } from './route';
+vi.mock('@/lib/signup-fill', () => ({ settleSignups: (_tx: unknown, _userIds: string[], change: () => unknown) => change() }));
+import { GET, POST } from './route';
 import { PATCH, DELETE } from './[characterId]/route';
 import { OFFICER_RANK_ERROR } from '@/content/roster-editor';
 
@@ -91,9 +94,12 @@ it('keeps create-main success, existing-main rejection and officer-rank rejectio
   expect(mocks.rank).toHaveBeenCalledWith('member', 'RAIDER');
   // Queued in the same transaction as the new main.
   expect(queued()).toEqual([{ discordId: 'discord-member', classes: ['paladin'], main: true }]);
+  // Its level is looked up after the response (#569); a refused second main looks nothing up.
+  expect(mocks.lookup).toHaveBeenCalledExactlyOnceWith('character');
   mocks.user.mockResolvedValue({ id: 'member', characters: [character] });
   expect((await POST(request('POST'))).status).toBe(409);
   expect(mocks.job).toHaveBeenCalledTimes(1);
+  expect(mocks.lookup).toHaveBeenCalledTimes(1);
   mocks.transaction.mockClear();
   const denied = await POST(request('POST', { ...body, rank: 'officer' }));
   expect(denied.status).toBe(400);
@@ -111,6 +117,14 @@ it('edits an alt, ignoring rank, and queues a refresh through the shared rules',
   expect(mocks.refresh).toHaveBeenCalledWith(character, tx);
   expect(mocks.rank).not.toHaveBeenCalled();
   expect(mocks.job).not.toHaveBeenCalled();
+});
+it('edits a main\'s raid role on the same class, queueing the main alone', async () => {
+  const paladin = { ...character, isMain: true };
+  mocks.findUnique.mockResolvedValue({ ...paladin, user: { rank: 'RAIDER' } });
+  mocks.findFirst.mockResolvedValueOnce(paladin).mockResolvedValueOnce(null);
+  mocks.update.mockResolvedValue({ ...paladin, raidRole: 'HEALER' });
+  expect((await PATCH(request('PATCH', { ...body, spec: 'Holy', role: 'healer' }), params)).status).toBe(200);
+  expect(queued()).toEqual([{ discordId: 'discord-member', classes: [], main: true }]);
 });
 it('edits a main\'s class from Druid to Warrior, queueing both classes with the main', async () => {
   const druid = { ...character, class: 'DRUID', isMain: true };
@@ -166,4 +180,50 @@ it.each(['PATCH', 'DELETE'])('%s returns 404 for an unknown id before editing', 
   expect(response.status).toBe(404);
   expect(await response.json()).toEqual({ error: 'No such character.' });
   expect(mocks.transaction).not.toHaveBeenCalled();
+});
+
+it('looks up a new alt and a renamed character, not a retry or an edit that keeps the name (#569)', async () => {
+  expect((await POST(request('POST', { ...body, alt: true }))).status).toBe(201);
+  expect(mocks.lookup).toHaveBeenLastCalledWith('character');
+  mocks.findFirst.mockResolvedValueOnce(character);
+  expect((await POST(request('POST', { ...body, alt: true }))).status).toBe(200);
+  mocks.findFirst.mockResolvedValueOnce(character).mockResolvedValueOnce(null);
+  expect((await PATCH(request('PATCH', { ...body, spec: 'Retribution', role: 'melee' }), params)).status).toBe(200);
+  expect(mocks.lookup).toHaveBeenCalledTimes(1);
+  mocks.findFirst.mockResolvedValueOnce(character).mockResolvedValueOnce(null);
+  expect((await PATCH(request('PATCH', { ...body, name: 'Fresh Name' }), params)).status).toBe(200);
+  expect(mocks.update).toHaveBeenLastCalledWith({ where: { id: 'character' }, data: expect.objectContaining({ name: 'Fresh Name', level: null, levelCheckedAt: null, levelAttemptedAt: null }) });
+  expect(mocks.lookup.mock.calls).toEqual([['character'], ['character']]);
+});
+
+it('queues the new main\'s lookup even when the rank step after the save fails (#569)', async () => {
+  mocks.user.mockResolvedValue({ id: 'member', characters: [] });
+  mocks.create.mockResolvedValue({ id: 'character', name: 'Sample Name' });
+  mocks.rank.mockRejectedValue(new Error('roles unavailable'));
+  await expect(POST(request('POST'))).rejects.toThrow('roles unavailable');
+  expect(mocks.lookup).toHaveBeenCalledExactlyOnceWith('character');
+});
+
+const get = (query = '') => GET(new Request(`http://localhost/api/roster${query}`));
+it('GET rejects signed-out and non-officer callers without reading the roster', async () => {
+  for (const [session, status] of [[null, 401], [{ role: 'member' }, 403]] as const) {
+    mocks.session.mockResolvedValue(session);
+    const response = await get();
+    expect(response.status).toBe(status);
+    expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+  }
+  expect(mocks.coreOptions).not.toHaveBeenCalled();
+});
+it('GET gives an officer the core options for a new raid, or for a raid at the time asked', async () => {
+  mocks.coreOptions.mockResolvedValue({ characters: [], lockInHours: null });
+  expect(await (await get()).json()).toEqual({ characters: [], lockInHours: null });
+  expect(mocks.coreOptions).toHaveBeenLastCalledWith(null, null);
+  await get('?raidId=r1&startsAt=2026-12-03T04:00:00.000Z&durationMin=180');
+  expect(mocks.coreOptions).toHaveBeenLastCalledWith('r1', { startsAt: new Date('2026-12-03T04:00:00.000Z'), durationMin: 180 });
+  await get('?startsAt=nonsense&durationMin=180');
+  expect(mocks.coreOptions).toHaveBeenLastCalledWith(null, null);
+});
+it('GET answers 404 for a raid that does not exist', async () => {
+  mocks.coreOptions.mockResolvedValue(null);
+  expect((await get('?raidId=gone')).status).toBe(404);
 });

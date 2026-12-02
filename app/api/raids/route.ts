@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
+import { coreCandidates, coreListError, overlapWarnings, overWarnings } from '@/lib/core-list';
 import { db } from '@/lib/db';
 import { loadRaidCards } from '@/lib/raid-cards';
-import { isUpcoming, locksAtFor, neededError, parseRaidInput, PICK_TEMPLATE } from '@/lib/raids';
+import { DEFAULT_LOCK_IN_HOURS, isUpcoming, lockInError, lockMinutesFor, locksAtFor, neededError, parseRaidInput, PICK_TEMPLATE } from '@/lib/raids';
 import { instanceName, raidNameError } from '@/lib/series';
 import { getSession } from '@/lib/session';
 import { rosterSignups, rosterUserIds } from '@/lib/tick';
@@ -20,8 +21,10 @@ export async function GET() {
 
 /**
  * POST /api/raids — schedule a raid (officers). Body is the form's guild-time wall clock:
- * `{ templateId, date, time, durationMin, requirements, notes, reservesAllowed?, titleAddition? }`; the instant is
+ * `{ templateId, date, time, durationMin, requirements, notes, reservesAllowed?, titleAddition?, closeBeforeStart?, core?, lockInHours? }`; the instant is
  * derived here and the name comes from the template and the title addition, like a weekly raid's. A typed `name` is ignored.
+ * `core` is the core list as character ids and `lockInHours` the roster lock-in (24 when left out); the reply's
+ * `warnings` (lib/core-list.ts) never stop the save.
  */
 export async function POST(request: Request) {
   const session = await getSession();
@@ -41,7 +44,15 @@ export async function POST(request: Request) {
   const addition = value.titleAddition ?? null;
   const tooLong = raidNameError(template.name, addition, parsed.startsAt);
   if (tooLong) return NextResponse.json({ error: tooLong }, { status: 400, headers: NO_STORE });
-  // Rank-based roster (SYNC-SPEC §3): every roster member gets an unanswered row up front.
+  const locksAt = locksAtFor(parsed.startsAt, lockMinutesFor(value.closeBeforeStart, null));
+  const lockInHours = value.lockInHours ?? DEFAULT_LOCK_IN_HOURS;
+  const lateLockIn = lockInError(parsed.startsAt, locksAt, lockInHours);
+  if (lateLockIn) return NextResponse.json({ error: lateLockIn }, { status: 400, headers: NO_STORE });
+  const ids = value.core ?? [];
+  const core = await coreCandidates(db, ids);
+  const refused = coreListError(ids, core);
+  if (refused) return NextResponse.json({ error: refused }, { status: 400, headers: NO_STORE });
+  // Rank-based roster (SYNC-SPEC §3): every roster member gets an unanswered row up front, so each core character holds its slot.
   const roster = await rosterUserIds();
   const raid = await db.raid.create({
     data: {
@@ -49,14 +60,17 @@ export async function POST(request: Request) {
       titleAddition: addition,
       templateId: template.id,
       startsAt: parsed.startsAt,
-      locksAt: locksAtFor(parsed.startsAt),
+      locksAt,
+      lockInHours,
       durationMin: value.durationMin,
       requirements: value.requirements,
       notes: value.notes || null,
       reservesAllowed: value.reservesAllowed ?? true,
       signups: { create: await rosterSignups(roster) },
+      core: { create: core.map((c) => ({ characterId: c.id, userId: c.userId })) },
     },
     select: { id: true, name: true, startsAt: true, durationMin: true, notes: true, cancelledAt: true, discordEventId: true },
   });
-  return NextResponse.json({ id: raid.id, name: raid.name, startsAt: raid.startsAt.toISOString() }, { status: 201, headers: NO_STORE });
+  const warnings = [...await overlapWarnings(db, raid, core), ...overWarnings(value.requirements, core)];
+  return NextResponse.json({ id: raid.id, name: raid.name, startsAt: raid.startsAt.toISOString(), warnings }, { status: 201, headers: NO_STORE });
 }

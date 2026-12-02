@@ -18,7 +18,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient, type Prisma } from '@/lib/generated/prisma/client';
-import { buildApplications, buildRoster } from './seed-data';
+import { buildApplications, buildBenchGuests, buildRoster } from './seed-data';
 
 /** The seed's ids: `1000000000` / `2000000000` plus 8 digits (prisma/seed-data.ts, prisma/seed.ts). */
 export const SAMPLE_MEMBER_ID = /^1000000000\d{8}$/;
@@ -26,8 +26,8 @@ export const SAMPLE_APPLICATION_ID = /^2000000000\d{8}$/;
 const MEMBER_ID_PREFIX = '1000000000';
 const APPLICATION_ID_PREFIX = '2000000000';
 
-/** The seed stores each member's character name, lowercased, as the Discord name. */
-export const SAMPLE_MEMBER_NAMES: ReadonlySet<string> = new Set(buildRoster().map((m) => m.name.toLowerCase()));
+/** The seed stores each member's character name, lowercased, as the Discord name; the stand-by guests have long made-up Discord names. */
+export const SAMPLE_MEMBER_NAMES: ReadonlySet<string> = new Set([...buildRoster().map((m) => m.name.toLowerCase()), ...buildBenchGuests().map((g) => g.name.toLowerCase())]);
 const pairKey = (discordName: string, character: string) => `${discordName}\u0000${character}`;
 export const SAMPLE_APPLICATION_PAIRS: ReadonlySet<string> = new Set(buildApplications().map((a) => pairKey(a.discordName, a.character)));
 

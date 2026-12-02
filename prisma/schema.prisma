@@ -98,6 +98,16 @@ enum Standing {
   BENCH
 }
 
+/// Why a core hold ended (SYNC-SPEC §7, Core characters).
+enum CoreRelease {
+  DECLINED
+  SWITCHED
+  NO_ANSWER
+  NOT_BROUGHT
+  OFFICER
+  LEFT_GUILD
+}
+
 /// SYNC-SPEC §3/§6: SCHEDULED until locksAt, LOCKED until an hour after the night, then DONE.
 enum RaidStatus {
   SCHEDULED
@@ -211,6 +221,10 @@ model User {
   /// IANA zone the member chose; overrides browser detection (docs/01 § Time).
   timezone        String?
   characters      Character[]
+  /// Brought by a first Accept or Tentative with no character chosen; cleared when that
+  /// character is deleted.
+  defaultCharacterId String?
+  defaultCharacter   Character?  @relation("defaultCharacter", fields: [defaultCharacterId], references: [id], onDelete: SetNull)
   availability    Availability?
   signups         Signup[]
   notes           OfficerNote[] @relation("noteAuthor")
@@ -221,6 +235,8 @@ model User {
   reserves        Reserve[]
   lootAwards      LootAward[]
   helperKeys      HelperKey[]
+  raidCore        RaidCore[]
+  seriesCore      RaidSeriesCore[]
   createdAt       DateTime      @default(now())
 }
 
@@ -236,10 +252,20 @@ model Character {
   isMain     Boolean     @default(true)
   /// 0–1, computed from Signup history.
   attendance Float?
+  /// From Blizzard's WoW Forever profile API (lib/armory.ts). Read it through
+  /// lib/character-level.ts: a level last confirmed over 30 days ago counts as unknown.
+  level      Int?
+  /// Last successful check: a level, or Blizzard answered "not found".
+  levelCheckedAt   DateTime?
+  /// Last attempt, successful or not.
+  levelAttemptedAt DateTime?
   joinedAt   DateTime    @default(now())
   reserves   Reserve[]
   lootAwards LootAward[]
   signups    Signup[]
+  defaultFor User[]      @relation("defaultCharacter")
+  raidCore   RaidCore[]
+  seriesCore RaidSeriesCore[]
 
   @@index([userId])
 }
@@ -291,6 +317,8 @@ model RaidSeries {
   postAheadDays     Int          @default(14)
   lockMinutesBefore Int          @default(120)
   horizonWeeks      Int          @default(4)
+  /// Roster lock-in, in hours before the start, for the raids it makes (SYNC-SPEC §7, Roster lock-in).
+  lockInHours       Int          @default(24)
   active            Boolean      @default(true)
   /// Guild dates ("2026-11-19") whose instance an officer deleted; tick never regenerates them.
   skippedDates      String[]     @default([])
@@ -299,6 +327,7 @@ model RaidSeries {
   createdAt         DateTime     @default(now())
   updatedAt         DateTime     @updatedAt
   raids             Raid[]
+  core              RaidSeriesCore[]
 }
 
 model Raid {
@@ -337,6 +366,16 @@ model Raid {
   remind24At       DateTime?
   /// Set when reserve reminders were evaluated, including when nobody was owed one.
   remindReservesAt DateTime?
+  /// Roster lock-in, in hours before startsAt: the core members' deadline (SYNC-SPEC §7, Roster lock-in).
+  lockInHours      Int           @default(24)
+  /// When lock-in ran (SYNC-SPEC §6 step 3b); set once, never cleared.
+  lockedInAt       DateTime?
+  /// Set when each core reminder was evaluated, 48 and 24 hours before lock-in (§6 step 3a).
+  coreRemind48At   DateTime?
+  coreRemind24At   DateTime?
+  /// The officers' raid thread in #officer-chat, from the first raid.officers.post ack (SYNC-SPEC §8).
+  officerThreadId  String?       @unique
+  core             RaidCore[]
   /// Off: nobody reserves and stored reserves are hidden, not deleted. Set only under the tier lock (lib/loot-blocks.ts setReservesAllowed).
   reservesAllowed  Boolean       @default(true)
   /// Optimistic concurrency for officer edits.
@@ -349,6 +388,46 @@ model Raid {
   @@unique([seriesId, startsAt])
   @@index([startsAt])
   @@index([status, locksAt])
+}
+
+/// A raid's core characters (SYNC-SPEC §3 and §7): one row per character on its core list, at most
+/// one per member. Removing a character from the list deletes its row. Deleting the raid, the
+/// character or the member deletes its rows, so none ever points at nothing.
+model RaidCore {
+  id            String       @id @default(cuid())
+  raidId        String
+  raid          Raid         @relation(fields: [raidId], references: [id], onDelete: Cascade)
+  characterId   String
+  character     Character    @relation(fields: [characterId], references: [id], onDelete: Cascade)
+  /// The character's owner, so one member is core once per raid.
+  userId        String
+  user          User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt     DateTime     @default(now())
+  /// The hold ended; it never comes back by itself (lib/core-hold.ts).
+  releasedAt    DateTime?
+  /// Set with releasedAt.
+  releaseReason CoreRelease?
+
+  @@unique([raidId, characterId])
+  @@unique([raidId, userId])
+  @@index([characterId])
+  @@index([userId])
+}
+
+/// A series' core list, copied to each raid it makes (SYNC-SPEC §6 step 1). Links as RaidCore's.
+model RaidSeriesCore {
+  id          String     @id @default(cuid())
+  seriesId    String
+  series      RaidSeries @relation(fields: [seriesId], references: [id], onDelete: Cascade)
+  characterId String
+  character   Character  @relation(fields: [characterId], references: [id], onDelete: Cascade)
+  userId      String
+  user        User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([seriesId, characterId])
+  @@unique([seriesId, userId])
+  @@index([characterId])
+  @@index([userId])
 }
 
 model Signup {
@@ -371,6 +450,10 @@ model Signup {
   setByUserId String?
   setBy       User?     @relation("signupSetBy", fields: [setByUserId], references: [id], onDelete: SetNull)
   updatedAt   DateTime  @updatedAt
+  /// Place in line on stand-by (SYNC-SPEC §7, Place in line).
+  queuedAt    DateTime?
+  /// An officer moved them to stand-by: never moved back in automatically (SYNC-SPEC §7).
+  movedOffAt  DateTime?
 
   @@unique([raidId, userId])
   @@index([characterId])

@@ -5,6 +5,7 @@
  */
 import type { CompositionRole, Role, WowClass } from '@/lib/design/class-colors';
 import { GUILD_TIMEZONE, SITE_URL } from '@/lib/config';
+import type { ViewerPlace } from '@/lib/raid-detail';
 import { openUntilStart } from '@/lib/flags';
 import { reservesLocked } from '@/lib/loot-rules';
 import { parseTitleAddition } from '@/lib/series';
@@ -25,7 +26,7 @@ export type RaidCard = {
   notes: string | null;
   cancelled: boolean;
   requirements: Composition;
-  /** Accepted sign-ups per role. */
+  /** Slots filled per role (SYNC-SPEC §3): Accept and Tentative on the roster, and core slots held. DPS is melee plus ranged. */
   counts: RoleCounts;
   /** The viewer's own response, if any. */
   mine: RaidResponse | null;
@@ -38,6 +39,8 @@ export type RaidCard = {
   short?: string | null;
   /** The viewer holds a roster row on this raid (answered or not). */
   onRoster?: boolean;
+  /** Where the viewer stands (a pill beside the name); `answer` is the answer it was worked out for, so a newer local answer hides it until the page refreshes. */
+  place?: (ViewerPlace & { answer: RaidResponse | null }) | null;
   /** Officers have not switched reserves off for this raid; the edit form shows it. */
   reservesAllowed?: boolean;
   /** The words after the template name in the title ("Key Run"); the edit form starts with them. */
@@ -300,6 +303,12 @@ export type RaidInput = {
   reservesAllowed?: boolean;
   /** Words added to the title ("Key Run"); empty or null means none. Left out, an edit keeps the stored value. */
   titleAddition?: string | null;
+  /** Sign-ups close before the start (on) or stay open until it (off). Left out, a new raid closes 2 hours before and an edit keeps its lock offset. */
+  closeBeforeStart?: boolean;
+  /** The core list, as character ids (SYNC-SPEC §7, Core characters). Left out, a new raid has none and an edit keeps its list. */
+  core?: string[];
+  /** Roster lock-in, whole hours before the start. Left out, a new raid takes 24 and an edit keeps its own. */
+  lockInHours?: number;
 };
 
 export const RAID_NOTES_MAX = 500;
@@ -345,6 +354,39 @@ export function locksAtFor(startsAt: Date, lockMinutesBefore = DEFAULT_LOCK_MINU
   return new Date(startsAt.getTime() - lockMinutesBefore * 60_000);
 }
 
+/** How many minutes before the start a raid's sign-ups close; 0 when they stay open until the start. */
+export function lockOffsetMinutes(startsAt: Date, locksAt: Date): number {
+  return Math.max(0, Math.round((startsAt.getTime() - locksAt.getTime()) / 60_000));
+}
+
+/**
+ * The lock offset a save stores. Off is 0. On keeps the raid's own offset when it has one
+ * (a series' custom lock), else 2 hours. Left out, a new raid (`current` null) takes 2 hours
+ * and an edit keeps what it has.
+ */
+export function lockMinutesFor(closeBeforeStart: boolean | undefined, current: number | null): number {
+  if (closeBeforeStart === false) return 0;
+  if (closeBeforeStart === undefined) return current ?? DEFAULT_LOCK_MINUTES;
+  return current !== null && current > 0 ? current : DEFAULT_LOCK_MINUTES;
+}
+
+/** SYNC-SPEC §7, Roster lock-in: 24 hours before the start unless set, at most a week. */
+export const DEFAULT_LOCK_IN_HOURS = 24;
+export const MAX_LOCK_IN_HOURS = 168;
+/** A raid's core list is never longer than the biggest raid. */
+export const MAX_CORE = 40;
+
+/**
+ * Lock-in can't be later than "Sign-ups close" (SYNC-SPEC §7, Roster lock-in): `lockInHours`
+ * must reach at least as far before the start as the lock does. Null when it does.
+ */
+export function lockInError(startsAt: Date, locksAt: Date, lockInHours: number): string | null {
+  const close = lockOffsetMinutes(startsAt, locksAt);
+  if (lockInHours * 60 >= close) return null;
+  const least = Math.ceil(close / 60);
+  return `Lock-in can't be later than sign-ups close, ${durationLabel(close)} before the start. Use ${least} ${least === 1 ? 'hour' : 'hours'} or more.`;
+}
+
 export type ParsedRaid = { ok: true; value: RaidInput; startsAt: Date } | { ok: false; error: string };
 
 /**
@@ -384,13 +426,24 @@ export function parseRaidInput(body: unknown): ParsedRaid {
 
   if (b.reservesAllowed !== undefined && typeof b.reservesAllowed !== 'boolean') return { ok: false, error: 'Reserves allowed must be on or off.' };
 
+  if (b.closeBeforeStart !== undefined && typeof b.closeBeforeStart !== 'boolean') return { ok: false, error: 'Close sign-ups before the start must be on or off.' };
+
   // The whole name's length is checked by the route against the template (`raidNameError`).
   const addition = parseTitleAddition(b.titleAddition);
   if (!addition.ok) return addition;
 
+  // Lock-in against "Sign-ups close" and the characters themselves are checked by the route (`lockInError`, lib/core-list.ts).
+  const lockInHours = b.lockInHours;
+  if (lockInHours !== undefined && !(typeof lockInHours === 'number' && Number.isInteger(lockInHours) && lockInHours >= 0 && lockInHours <= MAX_LOCK_IN_HOURS)) {
+    return { ok: false, error: `Roster lock-in is a whole number of hours, up to ${MAX_LOCK_IN_HOURS}.` };
+  }
+  if (b.core !== undefined && !(Array.isArray(b.core) && b.core.every((c) => typeof c === 'string' && c !== ''))) return { ok: false, error: 'Pick core members from the list.' };
+  const core = b.core === undefined ? undefined : [...new Set(b.core as string[])];
+  if (core && core.length > MAX_CORE) return { ok: false, error: `Pick at most ${MAX_CORE} core characters.` };
+
   return {
     ok: true,
-    value: { templateId, date, time, durationMin, requirements: req, notes, ...(b.reservesAllowed === undefined ? {} : { reservesAllowed: b.reservesAllowed }), ...(b.titleAddition === undefined ? {} : { titleAddition: addition.value }) },
+    value: { templateId, date, time, durationMin, requirements: req, notes, ...(b.reservesAllowed === undefined ? {} : { reservesAllowed: b.reservesAllowed }), ...(b.titleAddition === undefined ? {} : { titleAddition: addition.value }), ...(b.closeBeforeStart === undefined ? {} : { closeBeforeStart: b.closeBeforeStart }), ...(core === undefined ? {} : { core }), ...(lockInHours === undefined ? {} : { lockInHours: lockInHours as number }) },
     startsAt,
   };
 }
@@ -398,7 +451,7 @@ export function parseRaidInput(body: unknown): ParsedRaid {
 const pad = (n: number) => String(n).padStart(2, '0');
 
 /** The form values for an existing raid, in guild time. */
-export function raidToInput(raid: { templateId?: string | null; startsAt: string; durationMin: number; requirements: Composition; notes: string | null; reservesAllowed?: boolean; titleAddition?: string | null }): RaidInput {
+export function raidToInput(raid: { templateId?: string | null; startsAt: string; durationMin: number; requirements: Composition; notes: string | null; reservesAllowed?: boolean; titleAddition?: string | null; locksAt?: string }): RaidInput {
   const p = zonedParts(new Date(raid.startsAt), GUILD_TIMEZONE);
   return {
     templateId: raid.templateId ?? '',
@@ -409,6 +462,8 @@ export function raidToInput(raid: { templateId?: string | null; startsAt: string
     notes: raid.notes ?? '',
     reservesAllowed: raid.reservesAllowed ?? true,
     titleAddition: raid.titleAddition ?? '',
+    // On unless the lock is at the start; a raid without a lock time reads as on.
+    closeBeforeStart: raid.locksAt ? Date.parse(raid.locksAt) !== Date.parse(raid.startsAt) : true,
   };
 }
 
@@ -430,5 +485,6 @@ export function emptyRaidInput(prefill: { weekday?: Weekday; time?: string; leng
     notes: '',
     reservesAllowed: true,
     titleAddition: '',
+    closeBeforeStart: true,
   };
 }

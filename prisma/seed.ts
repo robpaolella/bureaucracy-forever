@@ -10,7 +10,7 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '@/lib/generated/prisma/client';
 import { assertWriteTarget } from './write-guard';
 import { parseStagingTesters } from './staging-testers';
-import { buildApplications, buildClassNeeds, buildRaids, buildRaidTemplates, buildRoster, paintWeek, rng } from './seed-data';
+import { buildApplications, buildClassNeeds, buildBenchGuests, buildFixtureRaids, buildRaids, buildRaidTemplates, buildRoster, paintWeek, rng } from './seed-data';
 
 loadEnv({ path: '.env.local' });
 loadEnv();
@@ -79,6 +79,7 @@ async function main() {
             raidRole: RAID_ROLE[m.raidRole],
             rank: m.rank,
             attendance: m.attendance,
+            ...(m.level ? { level: m.level, levelCheckedAt: now } : {}),
             joinedAt: new Date(now.getTime() - m.joinedDaysAgo * 86_400_000),
           },
         },
@@ -88,7 +89,7 @@ async function main() {
     users.push({ id: user.id, characterId: user.characters[0].id, role: m.role, raidRole: m.raidRole, timezone: m.timezone, name: m.name });
     // Keep the main's id above for signups; extra sample characters are never mains.
     if (m.alts.length) await db.character.createMany({
-      data: m.alts.map((alt) => ({ userId: user.id, name: alt.name, class: CLASS[alt.wowClass], spec: alt.spec, raidRole: RAID_ROLE[alt.raidRole], rank: m.rank, isMain: false })),
+      data: m.alts.map((alt) => ({ userId: user.id, name: alt.name, class: CLASS[alt.wowClass], spec: alt.spec, raidRole: RAID_ROLE[alt.raidRole], rank: m.rank, isMain: false, ...(alt.level ? { level: alt.level, levelCheckedAt: now } : {}) })),
     });
     // Most members have painted; a few have not (drives the "Not submitted" states).
     if (m.role !== 'SOCIAL' && random() < 0.88) {
@@ -117,11 +118,53 @@ async function main() {
           userId: u.id,
           characterId: u.characterId,
           response,
+          // Only an Accept holds a slot; a Tentative waits on stand-by (SYNC-SPEC §3).
+          standing: response === 'TENTATIVE' ? 'BENCH' : 'ROSTER',
+          queuedAt: now,
           source: random() < 0.6 ? 'WEB' : 'DISCORD',
           reason: response === 'ABSENT' ? ['Work trip.', 'Family dinner.', 'Exam week.'][Math.floor(random() * 3)] : null,
         },
       });
     }
+  }
+
+  // Fixture raids for the raid page's other states; deterministic, no randomness used.
+  const answerers = users.filter((u) => u.role !== 'SOCIAL');
+  const guests: typeof users = [];
+  for (const g of buildBenchGuests()) {
+    const user = await db.user.create({
+      data: { discordId: g.discordId, discordName: g.name, role: 'MEMBER', rank: 'RAIDER', timezone: 'America/Chicago', characters: { create: { name: g.character, class: CLASS[g.wowClass], spec: g.spec, raidRole: RAID_ROLE[g.raidRole], rank: 'RAIDER' } } },
+      include: { characters: { select: { id: true } } },
+    });
+    guests.push({ id: user.id, characterId: user.characters[0].id, role: 'MEMBER', raidRole: g.raidRole, timezone: 'America/Chicago', name: g.character });
+  }
+  for (const f of buildFixtureRaids(now)) {
+    const raid = await db.raid.create({
+      data: {
+        name: f.name, startsAt: f.startsAt, locksAt: new Date(f.startsAt.getTime() - 120 * 60_000), durationMin: f.durationMin, requirements: f.requirements, notes: f.notes,
+        templateId: templateIds.get(f.template) ?? null, status: f.status, cancelledAt: f.status === 'CANCELLED' ? now : null, cancelReason: f.cancelReason,
+      },
+    });
+    // Sign-ups come from the sample members in order, then the stand-by guests who accepted.
+    // Tentatives wait on stand-by: only an Accept holds a slot (SYNC-SPEC §3).
+    const answers = [...Array(f.accept).fill('ACCEPT'), ...Array(f.tentative).fill('TENTATIVE'), ...Array(f.absent).fill('ABSENT'), ...Array(f.none).fill(null)] as Array<'ACCEPT' | 'TENTATIVE' | 'ABSENT' | null>;
+    const rows = [
+      ...answers.map((response, i) => ({ u: answerers[i], response, standing: response === 'TENTATIVE' ? ('BENCH' as const) : ('ROSTER' as const) })),
+      ...guests.slice(0, f.bench).map((u) => ({ u, response: 'ACCEPT' as const, standing: 'BENCH' as const })),
+    ];
+    await db.signup.createMany({
+      data: rows.map(({ u, response, standing }, i) => ({
+        raidId: raid.id,
+        userId: u.id,
+        characterId: u.characterId,
+        response,
+        standing,
+        attended: f.status === 'DONE' && response === 'ACCEPT' ? true : null,
+        source: i % 3 ? ('WEB' as const) : ('DISCORD' as const),
+        reason: response === 'ABSENT' ? 'Family dinner.' : null,
+        queuedAt: response ? new Date(now.getTime() - (rows.length - i) * 60_000) : null,
+      })),
+    });
   }
 
   // Class needs: the recruitment table, one row per spec.

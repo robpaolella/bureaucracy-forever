@@ -2,10 +2,15 @@
 
 import { useRouter } from 'next/navigation';
 import { useId, useState, type FormEvent } from 'react';
-import { Button, ButtonLink, Field, Modal, Select, Sheet, Textarea, useToast, type ToastData } from '@/components/ui';
-import { raidToInput, RESPONSES, type RaidCard, type RaidInput, type RaidResponse, type RaidTemplateOption } from '@/lib/raids';
+import { Button, ButtonLink, Field, Modal, Select, Sheet, Textarea, Toggle, useToast, type ToastData } from '@/components/ui';
+import { lockOffsetMinutes, raidToInput, RESPONSES, type RaidCard, type RaidInput, type RaidResponse, type RaidTemplateOption } from '@/lib/raids';
+import { cn } from '@/lib/cn';
+import { GUILD_TIMEZONE } from '@/lib/config';
+import { titleBase } from '@/lib/series';
+import { WEEKDAY_NAMES, zonedParts } from '@/lib/time';
 import { SAVE_FAILED } from '@/content/calendar';
 import { OFFICER_ACTIONS, onBehalfToast, RAID_TOASTS } from '@/content/raid';
+import { useManageSignups } from './ManageSignups';
 import { RaidForm } from './RaidForm';
 
 export type MemberOption = { id: string; label: string };
@@ -25,6 +30,7 @@ type Props = {
   templates: RaidTemplateOption[];
   /** Loot is on, so Edit shows the Reserves allowed switch. */
   lootOn: boolean;
+  openUntilStart?: boolean;
 };
 
 const RESPONSE_LABEL: Record<RaidResponse, string> = { accept: 'Accept', tentative: 'Tentative', absent: 'Absent' };
@@ -48,7 +54,12 @@ async function failureMessage(res: Response): Promise<string> {
  * with Restore; Delete removes the raid for good, quietly. On phones the row collapses
  * into one button that opens a sheet.
  */
-export function OfficerActions({ raid, members, past, threadUrl, fromSeries, template, templates, lootOn }: Props) {
+/** "Thursday Onyxia's Lair: Key Run": the weekday in guild time and the title as the planner names the series. */
+export function seriesNameFor(startsAt: string, template: { name: string } | null, raid: { name: string; titleAddition?: string | null }): string {
+  return `${WEEKDAY_NAMES[zonedParts(new Date(startsAt), GUILD_TIMEZONE).weekday]} ${template ? titleBase(template.name, raid.titleAddition ?? null) : raid.name}`;
+}
+
+export function OfficerActions({ raid, members, past, threadUrl, fromSeries, template, templates, lootOn, openUntilStart }: Props) {
   const router = useRouter();
   const setToast = useToast();
   const [open, setOpen] = useState(false);
@@ -57,12 +68,14 @@ export function OfficerActions({ raid, members, past, threadUrl, fromSeries, tem
   const [deleting, setDeleting] = useState(false);
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
+  const { on: managing, setOn: setManaging } = useManageSignups();
+  const canManage = !past && !raid.cancelled;
   const sheetId = useId();
   const reasonId = useId();
 
-  async function saveEdit(input: RaidInput): Promise<string | null> {
+  async function saveEdit(input: RaidInput, coreScope?: 'this' | 'future'): Promise<string | null> {
     try {
-      const res = await patchRaid(raid.id, input);
+      const res = await patchRaid(raid.id, coreScope ? { ...input, coreScope } : input);
       if (!res.ok) return failureMessage(res);
       const saved = (await res.json().catch(() => null)) as { name?: string } | null;
       setEditing(false);
@@ -116,77 +129,94 @@ export function OfficerActions({ raid, members, past, threadUrl, fromSeries, tem
     }
   }
 
-  const content = (
-    <div className="flex flex-col gap-4 md:flex-row md:flex-wrap md:items-end md:justify-between">
-      <div className="flex flex-wrap gap-2">
-        <Button
-          variant="secondary"
-          size="sm"
-          disabled={past || raid.cancelled}
-          title={past ? OFFICER_ACTIONS.finished : raid.cancelled ? OFFICER_ACTIONS.restoreFirst : undefined}
-          onClick={() => {
-            setOpen(false);
-            setEditing(true);
-          }}
-        >
-          {OFFICER_ACTIONS.edit}
-        </Button>
-        {threadUrl ? (
-          <ButtonLink href={threadUrl} variant="secondary" size="sm" target="_blank" rel="noreferrer">
-            {OFFICER_ACTIONS.openThread}
-          </ButtonLink>
-        ) : (
-          <Button variant="secondary" size="sm" disabled title={OFFICER_ACTIONS.notPostedHint}>
-            {OFFICER_ACTIONS.notPosted}
+  /** The row of buttons. In the phone sheet the switch leads, with its hint; inline it sits at the right end. */
+  const renderContent = (inSheet: boolean) => (
+    <div className="flex flex-col gap-4">
+      {canManage && inSheet && (
+        <Toggle
+          label={
+            <span className="flex flex-col">
+              <span className="font-semibold text-fg">{OFFICER_ACTIONS.manage}</span>
+              <span className="text-small text-fg-3">{OFFICER_ACTIONS.manageHint}</span>
+            </span>
+          }
+          checked={managing}
+          onChange={setManaging}
+          className="border-b border-line-faint pb-3"
+        />
+      )}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap gap-2">
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={past || raid.cancelled}
+            title={past ? OFFICER_ACTIONS.finished : raid.cancelled ? OFFICER_ACTIONS.restoreFirst : undefined}
+            onClick={() => {
+              setOpen(false);
+              setEditing(true);
+            }}
+          >
+            {OFFICER_ACTIONS.edit}
           </Button>
-        )}
-        {raid.cancelled ? (
-          <Button variant="secondary" size="sm" disabled={past} title={past ? OFFICER_ACTIONS.finished : undefined} loading={busy} onClick={() => setCancelled(false)}>
-            {OFFICER_ACTIONS.restore}
-          </Button>
-        ) : (
+          {threadUrl ? (
+            <ButtonLink href={threadUrl} variant="secondary" size="sm" target="_blank" rel="noreferrer">
+              {OFFICER_ACTIONS.openThread}
+            </ButtonLink>
+          ) : (
+            <Button variant="secondary" size="sm" disabled title={OFFICER_ACTIONS.notPostedHint}>
+              {OFFICER_ACTIONS.notPosted}
+            </Button>
+          )}
+          {raid.cancelled ? (
+            <Button variant="secondary" size="sm" disabled={past} title={past ? OFFICER_ACTIONS.finished : undefined} loading={busy} onClick={() => setCancelled(false)}>
+              {OFFICER_ACTIONS.restore}
+            </Button>
+          ) : (
+            <Button
+              variant="danger"
+              size="sm"
+              disabled={past}
+              title={past ? OFFICER_ACTIONS.finished : undefined}
+              onClick={() => {
+                setOpen(false);
+                setConfirming(true);
+              }}
+            >
+              {OFFICER_ACTIONS.cancel}
+            </Button>
+          )}
           <Button
             variant="danger"
             size="sm"
-            disabled={past}
-            title={past ? OFFICER_ACTIONS.finished : undefined}
             onClick={() => {
               setOpen(false);
-              setConfirming(true);
+              setDeleting(true);
             }}
           >
-            {OFFICER_ACTIONS.cancel}
+            {OFFICER_ACTIONS.delete}
           </Button>
-        )}
-        <Button
-          variant="danger"
-          size="sm"
-          onClick={() => {
-            setOpen(false);
-            setDeleting(true);
-          }}
-        >
-          {OFFICER_ACTIONS.delete}
-        </Button>
+        </div>
+      {canManage && !inSheet && <Toggle label={<span className="whitespace-nowrap font-semibold text-fg">{OFFICER_ACTIONS.manage}</span>} checked={managing} onChange={setManaging} />}
       </div>
-      {!past && !raid.cancelled && <OnBehalfForm raidId={raid.id} members={members} onToast={setToast} onDone={() => setOpen(false)} />}
+      {canManage && managing && <OnBehalfForm raidId={raid.id} members={members} onToast={setToast} onDone={() => setOpen(false)} />}
     </div>
   );
 
   return (
     <section aria-label={OFFICER_ACTIONS.heading} className="rounded-card border border-line bg-ink-850 p-4">
-      <div className="hidden md:block">{content}</div>
+      <div className="hidden md:block">{renderContent(false)}</div>
       <div className="md:hidden">
-        <Button variant="secondary" size="sm" onClick={() => setOpen(true)} aria-haspopup="dialog" aria-controls={sheetId} aria-expanded={open} className="w-full">
-          {OFFICER_ACTIONS.heading}
+        <Button variant="secondary" size="sm" onClick={() => setOpen(true)} aria-haspopup="dialog" aria-controls={sheetId} aria-expanded={open} className={cn('w-full', canManage && managing && 'border-teal-dim')}>
+          {canManage && managing ? OFFICER_ACTIONS.headingManaging : OFFICER_ACTIONS.heading}
         </Button>
         <Sheet id={sheetId} open={open} onClose={() => setOpen(false)} title={OFFICER_ACTIONS.heading}>
-          {content}
+          {renderContent(true)}
         </Sheet>
       </div>
 
       <Modal open={editing} onClose={() => setEditing(false)} title={OFFICER_ACTIONS.editTitle}>
-        {editing && <RaidForm initial={raidToInput({ ...raid, templateId: template?.id })} templates={template ? [{ ...template, durationMin: raid.durationMin, requirements: raid.requirements }] : templates} templateLocked={template !== null} lootOn={lootOn} submitLabel={OFFICER_ACTIONS.save} onSubmit={saveEdit} onCancel={() => setEditing(false)} />}
+        {editing && <RaidForm raidId={raid.id} seriesName={fromSeries ? seriesNameFor(raid.startsAt, template, raid) : undefined} initial={raidToInput({ ...raid, templateId: template?.id })} templates={template ? [{ ...template, durationMin: raid.durationMin, requirements: raid.requirements }] : templates} templateLocked={template !== null} lootOn={lootOn} openUntilStart={openUntilStart} lockMinutes={raid.locksAt ? lockOffsetMinutes(new Date(raid.startsAt), new Date(raid.locksAt)) : undefined} submitLabel={OFFICER_ACTIONS.save} onSubmit={saveEdit} onCancel={() => setEditing(false)} />}
       </Modal>
 
       <Modal

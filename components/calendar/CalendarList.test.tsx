@@ -1,0 +1,111 @@
+// @vitest-environment happy-dom
+import { act, type ComponentProps } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { RaidCard } from '@/lib/raids';
+import { CalendarList } from './CalendarList';
+
+const { refresh } = vi.hoisted(() => ({ refresh: vi.fn() }));
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh, replace: vi.fn() }) }));
+vi.mock('@/components/time/useViewerTimeZone', () => ({ useViewerTimeZone: () => null }));
+vi.mock('@/components/loot/ReserveWindow', () => ({ useReservePrompt: () => ({ afterAnswer: async () => false, window: null }) }));
+
+const characters = [
+  { id: 'main', name: 'Redtape', wowClass: 'warrior' as const, spec: 'Protection', role: 'tank' as const, isMain: true, level: 60 },
+  { id: 'alt', name: 'Triplicate', wowClass: 'mage' as const, spec: 'Frost', role: 'ranged' as const, isMain: false, level: 60 },
+];
+const raid: RaidCard = {
+  id: 'raid', name: 'Molten Core', startsAt: '2099-01-01T20:00:00Z', durationMin: 180, notes: null, cancelled: false,
+  requirements: { tank: 2, healer: 8, dps: 20 }, counts: { tank: 0, healer: 0, melee: 0, ranged: 0 }, mine: null, onRoster: true, status: 'SCHEDULED', locksAt: '2099-01-01T19:00:00Z',
+};
+const fetcher = vi.fn();
+let root: Root, host: HTMLDivElement;
+const render = (over: Partial<ComponentProps<typeof CalendarList>> = {}) => act(async () => root.render(
+  <CalendarList raids={[raid]} viewer={{ role: 'member', raidRole: 'tank', availabilitySubmitted: true }} characters={characters} defaultCharacterId={null} {...over} />,
+));
+const button = (label: string, within: ParentNode = host) => [...within.querySelectorAll('button')].find((b) => b.textContent === label)!;
+const click = (el: Element) => act(async () => { el.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+
+beforeEach(() => {
+  fetcher.mockReset(); refresh.mockReset();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); vi.stubGlobal('fetch', fetcher);
+  host = document.createElement('div'); document.body.append(host); root = createRoot(host);
+});
+afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
+
+describe('CalendarList character question', () => {
+  it('opens from a row, writes nothing on Cancel, and sends the character on confirm', async () => {
+    fetcher.mockResolvedValue({ ok: true, status: 200, json: async () => ({ response: 'tentative', characterId: 'alt', counts: raid.counts }) });
+    await render();
+    await click(button('Tentative'));
+    const dialog = host.querySelector('dialog')!;
+    expect(dialog.open).toBe(true);
+    expect(dialog.textContent).toContain('Molten Core');
+    await click(button('Cancel', dialog));
+    expect(dialog.open).toBe(false);
+    expect(fetcher).not.toHaveBeenCalled();
+    await click(button('Tentative'));
+    await click(dialog.querySelector('input[value=alt]')!);
+    await click(button('Tentative', dialog));
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({ response: 'tentative', characterId: 'alt' });
+  });
+
+  it('does not ask a member with a default, and shows the route message on a refusal', async () => {
+    fetcher.mockResolvedValue({ ok: false, status: 409, json: async () => ({ error: 'Sign-ups are locked.' }) });
+    await render({ defaultCharacterId: 'alt' });
+    await click(button('Accept'));
+    expect(host.querySelector('dialog')!.open).toBe(false);
+    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({ response: 'accept' });
+    expect(host.textContent).toContain('Sign-ups are locked.');
+  });
+});
+
+describe('CalendarList place', () => {
+  const place = { tone: 'closed' as const, pill: 'Stand-by', text: 'x', answer: 'accept' as const };
+  const pills = () => [...host.querySelectorAll('ol li')].map((li) => li.querySelector('h2 + div')?.textContent ?? null);
+
+  it('shows a pill beside the raid name and counts slots filled', async () => {
+    await render({ raids: [{ ...raid, mine: 'accept', place }, { ...raid, id: 'other', place: null }] });
+    expect(pills()).toEqual([null, 'Stand-by']); // the unanswered raid is listed first
+    expect(host.querySelector('dl')?.getAttribute('aria-label')).toBe('Slots filled by role');
+  });
+
+  it('hides the pill from a social, and once a newer answer is waiting on the refresh', async () => {
+    await render({ raids: [{ ...raid, mine: 'accept', place }], viewer: { role: 'social', raidRole: null, availabilitySubmitted: true } });
+    expect(pills()).toEqual([null]);
+    await render({ raids: [{ ...raid, mine: 'tentative', place }] });
+    expect(pills()).toEqual([null]);
+  });
+
+  it('refreshes the page after an answer, for the slots and the place', async () => {
+    fetcher.mockResolvedValue({ ok: true, status: 200, json: async () => ({ response: 'accept', counts: raid.counts }) });
+    await render({ defaultCharacterId: 'main' });
+    await click(button('Accept'));
+    expect(refresh).toHaveBeenCalledOnce();
+  });
+});
+
+describe('CalendarList give-up warning', () => {
+  const TENTATIVE = 'Switching to Tentative gives up your Healer slot. It may go to someone on stand-by.';
+  const bodies = () => fetcher.mock.calls.map((call) => JSON.parse(call[1].body));
+
+  it('opens with the raid line, writes nothing on Keep my slot, and resends with confirm on Confirm', async () => {
+    const refused = { ok: false, status: 409, json: async () => ({ error: TENTATIVE, needsConfirm: true }) };
+    fetcher.mockResolvedValueOnce(refused).mockResolvedValueOnce(refused)
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ response: 'tentative', counts: raid.counts }) });
+    await render({ raids: [{ ...raid, mine: 'accept', signupRole: 'healer' }], defaultCharacterId: 'main' });
+    await click(button('Tentative'));
+    const dialog = [...host.querySelectorAll('dialog')].find((d) => d.querySelector('h2')?.textContent?.startsWith('Give up'))!;
+    expect(dialog.open).toBe(true);
+    expect(dialog.textContent).toContain('Give up your slot?');
+    expect(dialog.textContent).toContain('Molten Core · ');
+    expect(dialog.textContent).toContain(TENTATIVE);
+    await click(button('Keep my slot', dialog));
+    expect(dialog.open).toBe(false);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    await click(button('Tentative'));
+    await click(button('Confirm', dialog));
+    expect(bodies()).toEqual([{ response: 'tentative' }, { response: 'tentative' }, { response: 'tentative', confirm: true }]);
+  });
+});

@@ -1,9 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Prisma } from '@/lib/generated/prisma/client';
 
-const mocks = vi.hoisted(() => ({ transaction: vi.fn() }));
+const mocks = vi.hoisted(() => ({ transaction: vi.fn(), lookup: vi.fn(), settled: vi.fn() }));
 vi.mock('@/lib/db', () => ({ db: { $transaction: mocks.transaction } }));
+vi.mock('@/lib/armory-store', () => ({ queueLevelLookup: mocks.lookup }));
 vi.mock('@/lib/roles-sync', () => ({ refreshPostedRaidsForCharacter: vi.fn() }));
+// Records which writes settle sign-ups, then runs the write; the slot rules are tested on PostgreSQL.
+vi.mock('@/lib/signup-fill', () => ({ settleSignups: (tx: unknown, userIds: string[], change: () => unknown) => { mocks.settled(tx, userIds); return change(); } }));
 import { addAlt, addMain, changeMain, editCharacter, removeCharacter } from './characters';
 
 const valid = { name: 'Sample Name', wowClass: 'paladin', spec: 'Protection', role: 'tank' };
@@ -28,8 +31,8 @@ it.each(['P2002', 'P2034', 'P2025'])('retries %s without guessing which constrai
 it('retries a pg adapter serialization failure at commit', async () => {
   const error = new Error('TransactionWriteConflict', { cause: { kind: 'TransactionWriteConflict' } });
   error.name = 'DriverAdapterError';
-  mocks.transaction.mockRejectedValueOnce(error).mockResolvedValueOnce({ status: 201 });
-  expect(await addAlt('member', valid)).toEqual({ status: 201 });
+  mocks.transaction.mockRejectedValueOnce(error).mockResolvedValueOnce({ status: 201, character: { id: 'alt' } });
+  expect(await addAlt('member', valid)).toEqual({ status: 201, character: { id: 'alt' } });
   expect(mocks.transaction).toHaveBeenCalledTimes(2);
 });
 it('bounds retries and gives an honest conflict rather than a name-index guess', async () => {
@@ -121,10 +124,26 @@ describe('member.classes.sync', () => {
     expect(await removeCharacter('member', 'main')).toMatchObject({ status: 200 });
     expect(queued()).toEqual([{ discordId, classes: ['druid'], main: isMain }]);
   });
-  it('queues nothing for a name, spec or raid-role edit, a repeat or a refused change', async () => {
+  it('a main\'s raid-role change on the same class queues the main alone, with no classes', async () => {
     tx.character.findFirst.mockResolvedValueOnce(druidMain).mockResolvedValueOnce(null);
-    tx.character.update.mockResolvedValue({ ...druidMain, name: 'Fresh Name', raidRole: 'HEALER' });
-    expect(await editCharacter('member', 'main', { ...valid, name: 'Fresh Name', wowClass: 'druid', spec: 'Restoration', role: 'healer' })).toMatchObject({ status: 200 });
+    tx.character.update.mockResolvedValue({ ...druidMain, raidRole: 'HEALER' });
+    expect(await editCharacter('member', 'main', { ...valid, wowClass: 'druid', spec: 'Restoration', role: 'healer' })).toMatchObject({ status: 200 });
+    expect(queued()).toEqual([{ discordId, classes: [], main: true }]);
+  });
+  it('a main\'s class and raid-role change together queue one job', async () => {
+    tx.character.findFirst.mockResolvedValueOnce(druidMain).mockResolvedValueOnce(null);
+    tx.character.update.mockResolvedValue({ ...druidMain, class: 'WARRIOR', raidRole: 'MELEE' });
+    expect(await editCharacter('member', 'main', { ...valid, wowClass: 'warrior', spec: 'Arms', role: 'melee' })).toMatchObject({ status: 200 });
+    expect(queued()).toEqual([{ discordId, classes: ['druid', 'warrior'], main: true }]);
+  });
+  it('queues nothing for a name or spec edit, an alt\'s raid-role edit, a repeat or a refused change', async () => {
+    tx.character.findFirst.mockResolvedValueOnce(druidMain).mockResolvedValueOnce(null);
+    tx.character.update.mockResolvedValue({ ...druidMain, name: 'Fresh Name', spec: 'Feral' });
+    expect(await editCharacter('member', 'main', { ...valid, name: 'Fresh Name', wowClass: 'druid', spec: 'Feral', role: 'tank' })).toMatchObject({ status: 200 });
+    const alt = { ...druidMain, id: 'alt', isMain: false };
+    tx.character.findFirst.mockResolvedValueOnce(alt).mockResolvedValueOnce(null);
+    tx.character.update.mockResolvedValue({ ...alt, raidRole: 'HEALER' });
+    expect(await editCharacter('member', 'alt', { ...valid, wowClass: 'druid', spec: 'Restoration', role: 'healer' })).toMatchObject({ status: 200 });
     // Repeats: the same main made main again, a retried alt add, a retried add-main, an alt already gone.
     tx.character.findUnique.mockResolvedValue(druidMain);
     expect(await changeMain('main')).toMatchObject({ status: 200 });
@@ -142,5 +161,85 @@ describe('member.classes.sync', () => {
     tx.character.count.mockResolvedValue(1);
     expect(await removeCharacter('member', 'main')).toMatchObject({ status: 409, reason: 'main' });
     expect(tx.outboxJob.create).not.toHaveBeenCalled();
+  });
+  it('settles the member\'s sign-ups around a raid-role change, a deletion and a first main, and only those (#624)', async () => {
+    tx.character.findFirst.mockResolvedValueOnce(druidMain).mockResolvedValueOnce(null);
+    tx.character.update.mockResolvedValue({ ...druidMain, raidRole: 'HEALER' });
+    await editCharacter('member', 'main', { ...valid, wowClass: 'druid', spec: 'Restoration', role: 'healer' });
+    expect(mocks.settled).toHaveBeenCalledExactlyOnceWith(tx, ['member']);
+    mocks.settled.mockClear();
+    tx.character.findFirst.mockResolvedValueOnce(druidMain).mockResolvedValueOnce(null);
+    tx.character.update.mockResolvedValue({ ...druidMain, name: 'Fresh Name' });
+    await editCharacter('member', 'main', { ...valid, name: 'Fresh Name', wowClass: 'druid', spec: 'Feral', role: 'tank' });
+    tx.character.create.mockResolvedValue({ id: 'alt', class: 'MAGE', isMain: false });
+    await addAlt('member', { ...valid, wowClass: 'mage', spec: 'Frost', role: 'ranged' });
+    expect(mocks.settled).not.toHaveBeenCalled();
+    tx.character.findFirst.mockResolvedValue({ ...druidMain, isMain: false });
+    tx.character.delete.mockResolvedValue({ ...druidMain, isMain: false });
+    expect(await removeCharacter('member', 'alt')).toMatchObject({ status: 200 });
+    expect(mocks.settled).toHaveBeenCalledExactlyOnceWith(tx, ['member']);
+    mocks.settled.mockClear();
+    tx.user.findUnique.mockResolvedValue({ rank: 'RAIDER', characters: [] });
+    tx.character.findFirst.mockResolvedValue(null);
+    tx.character.create.mockResolvedValue({ id: 'main', class: 'PALADIN', isMain: true });
+    expect(await addMain('member', valid)).toMatchObject({ status: 201 });
+    expect(mocks.settled).toHaveBeenCalledExactlyOnceWith(tx, ['member']);
+  });
+});
+
+describe('level lookups (#569)', () => {
+  const tx = {
+    user: { findUnique: vi.fn(), findUniqueOrThrow: vi.fn() }, signup: { updateMany: vi.fn() }, outboxJob: { create: vi.fn() },
+    character: { findUnique: vi.fn(), findFirst: vi.fn(), create: vi.fn(), update: vi.fn() },
+  };
+  const main = { id: 'main', userId: 'member', name: 'Sample Name', class: 'PALADIN', spec: 'Protection', isMain: true, raidRole: 'TANK' };
+  beforeEach(() => {
+    vi.resetAllMocks();
+    mocks.transaction.mockImplementation((run) => run(tx));
+    tx.user.findUniqueOrThrow.mockResolvedValue({ rank: 'RAIDER', discordId: '100000000000000001' });
+    tx.user.findUnique.mockResolvedValue({ rank: 'RAIDER', characters: [main] });
+    tx.character.update.mockImplementation(async ({ data }) => ({ ...main, ...data }));
+    tx.outboxJob.create.mockResolvedValue({ id: 'job' });
+  });
+
+  it('queues a lookup for a new alt and a new main, after the save', async () => {
+    tx.character.create.mockResolvedValueOnce({ id: 'alt', class: 'MAGE', isMain: false });
+    expect(await addAlt('member', { ...valid, name: 'Other Name' })).toMatchObject({ status: 201 });
+    tx.user.findUnique.mockResolvedValueOnce({ rank: 'RAIDER', characters: [] });
+    tx.character.create.mockResolvedValueOnce({ id: 'new-main', class: 'PALADIN', isMain: true });
+    expect(await addMain('member', valid)).toMatchObject({ status: 201 });
+    expect(mocks.lookup.mock.calls).toEqual([['alt'], ['new-main']]);
+  });
+
+  it('clears the level in the rename write and queues a lookup', async () => {
+    tx.character.findFirst.mockResolvedValueOnce(main).mockResolvedValueOnce(null);
+    expect(await editCharacter('member', 'main', { ...valid, name: 'Fresh Name' })).toMatchObject({ status: 200 });
+    expect(tx.character.update).toHaveBeenCalledExactlyOnceWith({ where: { id: 'main' }, data: {
+      name: 'Fresh Name', class: 'PALADIN', spec: 'Protection', raidRole: 'TANK', level: null, levelCheckedAt: null, levelAttemptedAt: null,
+    } });
+    expect(mocks.lookup).toHaveBeenCalledExactlyOnceWith('main');
+  });
+
+  it.each([
+    ['a class, spec or role edit', { ...valid, wowClass: 'warrior', spec: 'Arms', role: 'melee' }],
+    ['a capitalisation-only edit', { ...valid, name: 'SAMPLE name' }],
+  ])('keeps the level and queues none for %s', async (_label, input) => {
+    tx.character.findFirst.mockResolvedValueOnce(main).mockResolvedValueOnce(null);
+    expect(await editCharacter('member', 'main', input)).toMatchObject({ status: 200 });
+    expect(tx.character.update.mock.calls[0][0].data).not.toHaveProperty('level');
+    expect(mocks.lookup).not.toHaveBeenCalled();
+  });
+
+  it('queues none for a make-main, a retried add or a refused change', async () => {
+    const alt = { ...main, id: 'alt', name: 'Other Name', isMain: false };
+    tx.character.findUnique.mockResolvedValue(alt);
+    tx.character.findFirst.mockResolvedValue(main);
+    expect(await changeMain('alt')).toMatchObject({ status: 200 });
+    tx.character.findFirst.mockResolvedValueOnce(alt);
+    expect(await addAlt('member', { ...valid, name: 'Other Name' })).toMatchObject({ status: 200 });
+    expect(await addMain('member', valid)).toMatchObject({ status: 200 });
+    tx.character.findFirst.mockResolvedValueOnce(main).mockResolvedValueOnce({ ...main, id: 'taken', userId: 'other' });
+    expect(await editCharacter('member', 'main', { ...valid, name: 'Taken Name' })).toMatchObject({ status: 409, reason: 'name_taken' });
+    expect(mocks.lookup).not.toHaveBeenCalled();
   });
 });

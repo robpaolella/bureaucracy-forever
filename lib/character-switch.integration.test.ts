@@ -9,6 +9,7 @@ const state = vi.hoisted(() => ({ db: null as unknown as PrismaClient, loot: tru
 vi.mock('@/lib/db', () => ({ get db() { return state.db; } }));
 vi.mock('@/lib/session', () => ({ getSession: async () => state.session && { ...state.session, name: 'Sample' } }));
 vi.mock('@/lib/flags', () => ({ lootEnabled: () => state.loot, openUntilStart: () => false }));
+import { RESPONSE_NOTES } from '@/content/raid';
 import { switchCharacter, switchCharacterInTransaction } from './character-switch';
 import { PUT } from '@/app/api/raids/[id]/signup/character/route';
 import { REASONS } from './signup-rules';
@@ -24,7 +25,7 @@ describe.skipIf(process.env.CHARACTER_SWITCH_INTEGRATION !== '1')('character swi
   const input = { raidId: 'raid', userId: 'member', characterId: 'alt', actor: { role: 'member' as const } };
   const signup = () => db.signup.findUniqueOrThrow({ where: { id: 'signup' } });
   const reserves = () => db.reserve.findMany({ where: { raidId: 'raid', userId: 'member' }, orderBy: { kind: 'asc' } });
-  const request = (body: unknown = { characterId: 'alt' }, id = 'raid') => PUT(new Request('http://localhost', { method: 'PUT', body: JSON.stringify(body) }), { params: Promise.resolve({ id }) });
+  const request = (body: unknown = { characterId: 'alt', confirm: true }, id = 'raid') => PUT(new Request('http://localhost', { method: 'PUT', body: JSON.stringify(body) }), { params: Promise.resolve({ id }) });
   const award = (data: Partial<Prisma.LootAwardUncheckedCreateInput> = {}) => db.lootAward.create({ data: { raidId: 'other', itemId: 1, characterId: 'alt', characterName: 'alt', method: 'HR', recordedById: 'officer', ...data } });
   const policy = (itemId: number, data: { blocked?: boolean; winLimit?: number }) => db.lootReserveSetting.create({ data: { templateId: 'tier', itemId, ...data } });
 
@@ -170,7 +171,9 @@ describe.skipIf(process.env.CHARACTER_SWITCH_INTEGRATION !== '1')('character swi
     if (kind === 'same-role') await db.character.update({ where: { id: 'alt' }, data: { raidRole: 'TANK' } });
     if (kind === 'unposted') await db.raid.update({ where: { id: 'raid' }, data: { discordThreadId: null } });
     if (kind === 'bench') await db.signup.update({ where: { id: 'signup' }, data: { standing: 'BENCH' } });
+    // A Tentative slot moves to a role with a free slot, and Tentatives are never in the bars.
     if (kind === 'tentative') await db.signup.update({ where: { id: 'signup' }, data: { response: 'TENTATIVE' } });
+    if (kind === 'tentative') await db.raid.update({ where: { id: 'raid' }, data: { requirements: { tank: 1, healer: 1, dps: 0 } } });
     expect(await switchCharacter(input)).toMatchObject({ ok: true });
     expect(await db.outboxJob.count()).toBe(0);
   });
@@ -187,12 +190,12 @@ describe.skipIf(process.env.CHARACTER_SWITCH_INTEGRATION !== '1')('character swi
   it.each(['time', 'status'])('member obeys the sign-up %s lock, officer can switch for them', async (kind) => {
     await db.raid.update({ where: { id: 'raid' }, data: kind === 'time' ? { locksAt: new Date(0) } : { status: 'LOCKED' } });
     const response = await request();
-    expect(response.status).toBe(409); expect(await response.json()).toEqual({ error: REASONS.locked });
+    expect(response.status).toBe(409); expect(await response.json()).toEqual({ error: RESPONSE_NOTES.locked });
     expect((await signup()).characterId).toBe('main');
     state.session = { discordId: 'member', role: 'officer' };
     for (const body of [{ characterId: 'alt' }, { characterId: 'alt', forUserId: 'member' }]) {
       const own = await request(body);
-      expect(own.status).toBe(409); expect(await own.json()).toEqual({ error: REASONS.locked });
+      expect(own.status).toBe(409); expect(await own.json()).toEqual({ error: RESPONSE_NOTES.locked });
     }
     state.session = { discordId: 'stranger', role: 'officer' };
     expect((await request({ characterId: 'alt', forUserId: 'member' })).status).toBe(200);

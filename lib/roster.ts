@@ -7,7 +7,8 @@ import type { Rank } from '@/components/ui/Badges';
 import type { Role, WowClass } from '@/lib/design/class-colors';
 import { ROSTER_NO_MAIN } from '@/content/roster';
 
-export type RosterAlt = { id: string; name: string; wowClass: WowClass; spec: string; role: Role };
+/** `level` is the fresh level (lib/character-level.ts); null is unknown. */
+export type RosterAlt = { id: string; name: string; wowClass: WowClass; spec: string; role: Role; level: number | null };
 
 export type RosterRow = {
   id: string;
@@ -21,6 +22,8 @@ export type RosterRow = {
   wowClass: WowClass | null;
   spec: string | null;
   role: Role | null;
+  /** The main's fresh level; null when unknown or without a main. */
+  level: number | null;
   rank: Rank;
   /** 0–1, or null before the first raid is recorded. */
   attendance: number | null;
@@ -32,10 +35,10 @@ export type RosterFilters = {
   search: string;
   classes: WowClass[];
   roles: Role[];
-  rank: Rank | '';
+  ranks: Rank[];
 };
 
-export const EMPTY_FILTERS: RosterFilters = { search: '', classes: [], roles: [], rank: '' };
+export const EMPTY_FILTERS: RosterFilters = { search: '', classes: [], roles: [], ranks: [] };
 
 /** Alt names matching a search query. Mains and Discord member names are deliberately excluded. */
 export function matchingAltNames(alts: Pick<RosterAlt, 'name'>[], search: string): string[] {
@@ -52,7 +55,7 @@ export const RANK_ORDER: Rank[] = ['officer', 'raider', 'trial', 'social'];
 const ROLE_ORDER: Role[] = ['tank', 'healer', 'melee', 'ranged'];
 
 export function countActiveFilters(f: RosterFilters): number {
-  return (f.search.trim() ? 1 : 0) + (f.classes.length ? 1 : 0) + (f.roles.length ? 1 : 0) + (f.rank ? 1 : 0);
+  return (f.search.trim() ? 1 : 0) + (f.classes.length ? 1 : 0) + (f.roles.length ? 1 : 0) + (f.ranks.length ? 1 : 0);
 }
 
 export function filterRoster(rows: RosterRow[], f: RosterFilters): RosterRow[] {
@@ -62,7 +65,7 @@ export function filterRoster(rows: RosterRow[], f: RosterFilters): RosterRow[] {
       (!q || r.name.toLowerCase().includes(q) || (r.character?.toLowerCase().includes(q) ?? false) || matchingAltNames(r.alts, q).length > 0) &&
       (f.classes.length === 0 || (r.wowClass !== null && f.classes.includes(r.wowClass))) &&
       (f.roles.length === 0 || (r.role !== null && f.roles.includes(r.role))) &&
-      (!f.rank || r.rank === f.rank),
+      (f.ranks.length === 0 || f.ranks.includes(r.rank)),
   );
 }
 

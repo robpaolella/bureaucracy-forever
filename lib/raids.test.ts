@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { toComposition, applyResponse, countAccepted, countTone, DEFAULT_REQUIREMENTS, durationLabel, durationOptions, emptyRaidInput, locksAtFor, groupSignups, mergeLocal, parseRaidInput, raidToInput, isRaidResponse, isTonight, isUpcoming, linkOpensReserves, neededError, parseRequirements, parseRequirementsInput, promptsReserves, raidDate, raidWeekday, reservesUrl, responseToast, sourceSplit, totalCounts, viewerReserves, type RaidCard, type SignupRow } from './raids';
+import { toComposition, applyResponse, lockInError, countAccepted, countTone, DEFAULT_REQUIREMENTS, durationLabel, durationOptions, emptyRaidInput, locksAtFor, lockMinutesFor, lockOffsetMinutes, groupSignups, mergeLocal, parseRaidInput, raidToInput, isRaidResponse, isTonight, isUpcoming, linkOpensReserves, neededError, parseRequirements, parseRequirementsInput, promptsReserves, raidDate, raidWeekday, reservesUrl, responseToast, sourceSplit, totalCounts, viewerReserves, type RaidCard, type SignupRow } from './raids';
 
 describe('requirements and counts', () => {
   it('parses a JSON requirements column defensively', () => {
@@ -403,5 +403,65 @@ describe('locksAtFor', () => {
   it('is the start with OPEN_UNTIL_START on, whatever gap is passed', () => {
     vi.stubEnv('OPEN_UNTIL_START', 'true');
     for (const gap of [undefined, 0, 30, 1440]) expect(locksAtFor(start, gap).toISOString()).toBe(start.toISOString());
+  });
+});
+
+describe('lock offset helpers', () => {
+  const start = new Date('2026-11-05T04:00:00Z');
+  it('reads the offset from the lock time, never below zero', () => {
+    expect(lockOffsetMinutes(start, new Date('2026-11-05T02:00:00Z'))).toBe(120);
+    expect(lockOffsetMinutes(start, start)).toBe(0);
+    expect(lockOffsetMinutes(start, new Date('2026-11-05T05:00:00Z'))).toBe(0);
+  });
+  it('picks the offset to store', () => {
+    expect(lockMinutesFor(false, 60)).toBe(0);
+    expect(lockMinutesFor(true, null)).toBe(120);
+    expect(lockMinutesFor(true, 0)).toBe(120);
+    expect(lockMinutesFor(true, 60)).toBe(60);
+    expect(lockMinutesFor(undefined, null)).toBe(120);
+    expect(lockMinutesFor(undefined, 0)).toBe(0);
+    expect(lockMinutesFor(undefined, 45)).toBe(45);
+  });
+  it('starts the edit form with the switch off only when the lock is at the start', () => {
+    const base = { startsAt: start.toISOString(), durationMin: 180, requirements: { tank: 2, healer: 8, dps: 20 }, notes: null };
+    expect(raidToInput({ ...base, locksAt: start.toISOString() }).closeBeforeStart).toBe(false);
+    expect(raidToInput({ ...base, locksAt: '2026-11-05T02:00:00.000Z' }).closeBeforeStart).toBe(true);
+    expect(raidToInput(base).closeBeforeStart).toBe(true);
+  });
+  it('parses the switch and refuses other values', () => {
+    const form = { templateId: 't', date: '2099-11-04', time: '19:00', durationMin: 180, requirements: { tank: 2, healer: 8, dps: 20 }, notes: '' };
+    expect(parseRaidInput({ ...form, closeBeforeStart: false })).toMatchObject({ ok: true, value: { closeBeforeStart: false } });
+    expect(parseRaidInput(form)).not.toMatchObject({ value: { closeBeforeStart: expect.anything() } });
+    expect(parseRaidInput({ ...form, closeBeforeStart: 'x' }).ok).toBe(false);
+  });
+});
+
+describe('core list and roster lock-in', () => {
+  const form = { templateId: 't', date: '2099-11-04', time: '19:00', durationMin: 180, requirements: { tank: 2, healer: 8, dps: 20 }, notes: '' };
+
+  it('parses lock-in hours as whole hours up to a week, and leaves them out when not sent', () => {
+    expect(parseRaidInput(form)).not.toMatchObject({ value: { lockInHours: expect.anything() } });
+    for (const h of [0, 24, 36, 168]) expect(parseRaidInput({ ...form, lockInHours: h })).toMatchObject({ ok: true, value: { lockInHours: h } });
+    for (const h of [-1, 169, 1.5, '24', null]) expect(parseRaidInput({ ...form, lockInHours: h })).toEqual({ ok: false, error: 'Roster lock-in is a whole number of hours, up to 168.' });
+  });
+
+  it('parses the core list as character ids without repeats, at most 40, and leaves it out when not sent', () => {
+    expect(parseRaidInput(form)).not.toMatchObject({ value: { core: expect.anything() } });
+    expect(parseRaidInput({ ...form, core: [] })).toMatchObject({ ok: true, value: { core: [] } });
+    expect(parseRaidInput({ ...form, core: ['a', 'b', 'a'] })).toMatchObject({ ok: true, value: { core: ['a', 'b'] } });
+    for (const core of ['a', [1], [''], null]) expect(parseRaidInput({ ...form, core })).toEqual({ ok: false, error: 'Pick core members from the list.' });
+    expect(parseRaidInput({ ...form, core: Array.from({ length: 41 }, (_, i) => `c${i}`) })).toEqual({ ok: false, error: 'Pick at most 40 core characters.' });
+  });
+
+  it('refuses a lock-in later than sign-ups close, naming the least that works', () => {
+    const start = new Date('2099-11-05T04:00:00Z');
+    const closes = (min: number) => new Date(start.getTime() - min * 60_000);
+    expect(lockInError(start, closes(120), 24)).toBeNull();
+    expect(lockInError(start, closes(120), 2)).toBeNull();
+    expect(lockInError(start, closes(120), 1)).toBe("Lock-in can't be later than sign-ups close, 2 hours before the start. Use 2 hours or more.");
+    expect(lockInError(start, closes(90), 1)).toBe("Lock-in can't be later than sign-ups close, 1½ hours before the start. Use 2 hours or more.");
+    expect(lockInError(start, closes(60), 0)).toBe("Lock-in can't be later than sign-ups close, 1 hour before the start. Use 1 hour or more.");
+    // Sign-ups open until the start: any lock-in is earlier.
+    expect(lockInError(start, start, 0)).toBeNull();
   });
 });

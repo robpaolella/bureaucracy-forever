@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { emptyRaidInput, type RaidTemplateOption } from '@/lib/raids';
+import { setViewerTimeZone } from '@/components/time/useViewerTimeZone';
 import { RaidForm } from './RaidForm';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -13,6 +14,11 @@ const initial = emptyRaidInput({}, new Date('2099-01-01T12:00:00Z'));
 
 let root: Root, host: HTMLDivElement;
 const onSubmit = vi.fn(async () => null);
+/** The officers-only character lookup the picker reads (app/api/roster GET), with sample characters. */
+const coreChar = (id: string, name: string, member: string, over: Record<string, unknown> = {}) => ({ id, name, member, userId: member, wowClass: 'priest', spec: 'Holy', role: 'healer', rank: 'raider', core: false, removalMovesToStandby: false, notes: [], ...over });
+const roster = { characters: [coreChar('mira', 'Mira Sollen', 'mira'), coreChar('oakley', 'Oakley Brin', 'addendum', { core: true })], lockInHours: 36 };
+const fetchMock = vi.fn();
+const answer = (body: unknown, ok = true) => fetchMock.mockResolvedValue({ ok, json: async () => body });
 const render = (templates: RaidTemplateOption[], props: Partial<Parameters<typeof RaidForm>[0]> = {}) =>
   act(async () => root.render(<RaidForm initial={initial} templates={templates} submitLabel="Schedule" onSubmit={onSubmit} onCancel={() => {}} {...props} />));
 const field = (label: string) => [...host.querySelectorAll('label')].find((l) => l.textContent?.startsWith(label))!.parentElement!.querySelector('select, input') as HTMLSelectElement | HTMLInputElement;
@@ -30,8 +36,12 @@ beforeEach(() => {
   document.body.append(host);
   root = createRoot(host);
   onSubmit.mockClear();
+  fetchMock.mockReset();
+  answer(roster);
+  vi.stubGlobal('fetch', fetchMock);
 });
 afterEach(() => {
+  vi.unstubAllGlobals();
   act(() => root.unmount());
   host.remove();
 });
@@ -41,7 +51,7 @@ describe('RaidForm template', () => {
     await render([mc, short]);
     await change(field('Raid'), 'mc');
     expect((field('Length') as HTMLSelectElement).value).toBe('240');
-    expect(host.querySelectorAll('input[type=number]')).toHaveLength(3);
+    expect(host.querySelectorAll('input[type=number][id$="-tank"], input[type=number][id$="-healer"], input[type=number][id$="-dps"]')).toHaveLength(3);
     expect([needed('tank'), needed('healer'), needed('dps')]).toEqual([3, 9, 23]);
     expect([...host.querySelectorAll('fieldset label')].map((l) => l.textContent)).toEqual(['Tank', 'Healer', 'DPS']);
     await change(field('Raid'), 'zg');
@@ -100,7 +110,7 @@ describe('RaidForm template', () => {
 });
 
 describe('RaidForm Reserves allowed switch', () => {
-  const sw = () => host.querySelector<HTMLButtonElement>('button[role=switch]');
+  const sw = () => [...host.querySelectorAll<HTMLButtonElement>('button[role=switch]')].find((b) => host.querySelector(`label[for="${b.id}"]`)?.textContent === 'Reserves allowed') ?? null;
   const ready = { ...initial, templateId: 'mc' };
 
   it('shows while loot is on, on by default when scheduling', async () => {
@@ -127,6 +137,48 @@ describe('RaidForm Reserves allowed switch', () => {
     await submit();
     expect(onSubmit).toHaveBeenCalledTimes(1);
     expect((onSubmit.mock.calls as unknown[][])[0][0]).not.toHaveProperty('reservesAllowed');
+  });
+});
+
+describe('RaidForm close sign-ups switch', () => {
+  const sw = () => [...host.querySelectorAll<HTMLButtonElement>('button[role=switch]')].find((b) => host.querySelector(`label[for="${b.id}"]`)?.textContent === 'Close sign-ups before the start')!;
+  const ready = { ...initial, templateId: 'mc' };
+
+  it('is on by default and says when and how long before the start', async () => {
+    await render([mc], { initial: ready });
+    expect(sw().getAttribute('aria-checked')).toBe('true');
+    expect(host.textContent).toMatch(/Sign-ups close at .+ guild time.*, 2 hours before the start\./);
+  });
+
+  it('shows the raid’s own offset on Edit', async () => {
+    await render([mc], { initial: ready, lockMinutes: 60 });
+    expect(host.textContent).toMatch(/, 1 hour before the start\./);
+  });
+
+  it('starts off from the raid and says sign-ups stay open', async () => {
+    await render([mc], { initial: { ...ready, closeBeforeStart: false } });
+    expect(sw().getAttribute('aria-checked')).toBe('false');
+    expect(host.textContent).toContain('Sign-ups stay open until the start.');
+  });
+
+  it('labels the officer’s own time with its zone when it differs from guild time', async () => {
+    await act(async () => setViewerTimeZone('Asia/Tokyo'));
+    await render([mc], { initial: ready });
+    expect(host.textContent).toMatch(/guild time \(\d{1,2}:\d{2} [AP]M (GMT\+9|JST) yours\), 2 hours before/);
+    await act(async () => setViewerTimeZone(null));
+  });
+
+  it('says sign-ups stay open until the start while the staging setting forces it', async () => {
+    await render([mc], { initial: ready, openUntilStart: true });
+    expect(host.textContent).toContain('Sign-ups stay open until the start.');
+    expect(host.textContent).not.toMatch(/Sign-ups close at/);
+  });
+
+  it('sends what the officer chose', async () => {
+    await render([mc], { initial: ready });
+    await act(async () => sw().click());
+    await submit();
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ closeBeforeStart: false }));
   });
 });
 
@@ -169,5 +221,130 @@ describe('RaidForm title addition', () => {
     await change(box(), 'x'.repeat(41));
     expect(host.textContent).toContain('Keep the title addition to 40 characters.');
     expect(host.textContent).toMatch(/Members will see Molten Core — /);
+  });
+});
+
+describe('RaidForm core members and roster lock-in', () => {
+  const ready = { ...initial, templateId: 'mc' };
+  const lockIn = () => field('Roster lock-in') as HTMLInputElement;
+  const click = (el: Element) => act(async () => (el as HTMLElement).click());
+  const button = (label: string) => [...host.querySelectorAll('button')].find((b) => b.textContent?.startsWith(label))!;
+  const pickMira = async () => {
+    await click(button('Healers'));
+    await click([...host.querySelectorAll('dialog label')].find((l) => l.textContent?.includes('Mira Sollen'))!.querySelector('input')!);
+    await click([...host.querySelectorAll('dialog button')].find((b) => b.textContent === 'Done')!);
+  };
+
+  it('schedules with no core members and a 24-hour lock-in by default', async () => {
+    await render([mc], { initial: ready });
+    expect(lockIn().value).toBe('24');
+    expect(host.textContent).toMatch(/Lock-in at .+ guild time on \w{3}, \w{3} \d+( \(.+ yours\))?, 24 hours before the start\. Can't be later than sign-ups close\./);
+    await submit();
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ core: [], lockInHours: 24 }));
+    expect(String(fetchMock.mock.calls[0][0])).not.toContain('raidId');
+  });
+
+  it('sends the picked core characters and the lock-in the officer typed', async () => {
+    await render([mc], { initial: ready });
+    await pickMira();
+    await change(lockIn(), '36');
+    await submit();
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ core: ['mira'], lockInHours: 36 }));
+  });
+
+  it('on Edit starts from the raid’s own core list and lock-in, and sends them back', async () => {
+    await render([mc], { initial: ready, raidId: 'r1' });
+    expect(String(fetchMock.mock.calls[0][0])).toContain('raidId=r1');
+    expect(lockIn().value).toBe('36');
+    expect(host.textContent).toContain('1 picked');
+    await submit();
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ core: ['oakley'], lockInHours: 36 }));
+  });
+
+  it('on Edit, sends neither when the roster could not be read, so the raid keeps its own', async () => {
+    answer({}, false);
+    await render([mc], { initial: ready, raidId: 'r1' });
+    expect(host.querySelector('[role=alert]')?.textContent).toContain("Couldn't load the roster");
+    await submit();
+    const sent = (onSubmit.mock.calls as unknown[][])[0][0] as Record<string, unknown>;
+    expect(sent).not.toHaveProperty('core');
+    expect(sent).not.toHaveProperty('lockInHours');
+  });
+
+  it('refuses a lock-in later than sign-ups close before saving', async () => {
+    await render([mc], { initial: ready });
+    await change(lockIn(), '1');
+    expect(lockIn().getAttribute('aria-invalid')).toBe('true');
+    expect(host.textContent).toContain("Lock-in can't be later than sign-ups close, 2 hours before the start. Use 2 hours or more.");
+    await submit();
+    expect(onSubmit).not.toHaveBeenCalled();
+    await change(lockIn(), '2');
+    expect(lockIn().getAttribute('aria-invalid')).toBeNull();
+    await submit();
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+  });
+
+  it('allows any lock-in while sign-ups stay open until the start', async () => {
+    await render([mc], { initial: { ...ready, closeBeforeStart: false } });
+    await change(lockIn(), '0');
+    expect(lockIn().getAttribute('aria-invalid')).toBeNull();
+    await submit();
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ lockInHours: 0 }));
+  });
+
+  it('refuses a lock-in that is not a whole number of hours', async () => {
+    await render([mc], { initial: ready });
+    await change(lockIn(), '');
+    expect(host.textContent).toContain('Roster lock-in is a whole number of hours, up to 168.');
+    await submit();
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it('shows "Couldn’t save that — try again." when the save is refused', async () => {
+    onSubmit.mockResolvedValueOnce("Couldn't save that — try again." as never);
+    await render([mc], { initial: ready });
+    await submit();
+    expect(host.querySelector('[role=alert]')?.textContent).toBe("Couldn't save that — try again.");
+  });
+
+  describe('Edit raid on a raid from a series', () => {
+    const edit = (props: Partial<Parameters<typeof RaidForm>[0]> = {}) => render([mc], { initial: ready, raidId: 'r1', seriesName: 'Thursday Molten Core', ...props });
+    const scopeRadios = () => [...host.querySelectorAll('input[type=radio]')] as HTMLInputElement[];
+
+    it('asks which raids once the core list changed, with This raid only picked, and sends that scope', async () => {
+      await edit();
+      expect(scopeRadios()).toHaveLength(0);
+      await pickMira();
+      expect(host.textContent).toContain('You changed the core list. This raid is part of the Thursday Molten Core series.');
+      expect(scopeRadios().map((r) => [r.value, r.checked])).toEqual([['this', true], ['future', false]]);
+      expect(host.textContent).toContain("Also changes the series' list, so raids it makes later use it.");
+      await submit();
+      expect(onSubmit).toHaveBeenLastCalledWith(expect.objectContaining({ core: ['oakley', 'mira'] }), 'this');
+    });
+
+    it('sends This and future raids when picked', async () => {
+      await edit();
+      await pickMira();
+      await click(scopeRadios()[1]);
+      await submit();
+      expect(onSubmit).toHaveBeenLastCalledWith(expect.anything(), 'future');
+    });
+
+    it('hides the choice and sends no scope while the core list is unchanged, or if it changes back', async () => {
+      await edit();
+      await submit();
+      expect(onSubmit.mock.calls.at(-1)).toHaveLength(1);
+      await pickMira();
+      await pickMira();
+      expect(scopeRadios()).toHaveLength(0);
+    });
+
+    it('shows no choice and sends no scope for a raid that is not from a series', async () => {
+      await edit({ seriesName: undefined });
+      await pickMira();
+      expect(scopeRadios()).toHaveLength(0);
+      await submit();
+      expect(onSubmit.mock.calls.at(-1)).toHaveLength(1);
+    });
   });
 });
