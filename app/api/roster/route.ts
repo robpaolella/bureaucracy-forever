@@ -15,7 +15,8 @@ const NO_STORE = { 'Cache-Control': 'private, no-store' };
 /**
  * GET /api/roster — the characters an officer can pick as a raid's core members, with their notes
  * (lib/core-options.ts). `?raidId=` reads that raid's core list, lock-in and sign-ups; `?startsAt=`
- * (ISO) and `?durationMin=` set the time the overlap check uses, for a raid not saved yet.
+ * (ISO) and `?durationMin=` set the time the overlap check uses, for a raid not saved yet. `?seriesId=` adds that series' saved
+ * core characters, even ones that can no longer sign up, so the form can untick them.
  */
 export async function GET(request: Request) {
   const session = await getSession();
@@ -26,8 +27,9 @@ export async function GET(request: Request) {
   const startsAt = new Date(params.get('startsAt') ?? '');
   const durationMin = Number(params.get('durationMin'));
   const when = !Number.isNaN(startsAt.getTime()) && Number.isInteger(durationMin) && durationMin > 0 ? { startsAt, durationMin } : null;
-  const options = await loadCoreOptions(params.get('raidId') || null, when);
-  if (!options) return NextResponse.json({ error: 'No such raid.' }, { status: 404, headers: NO_STORE });
+  const seriesId = params.get('seriesId') || null;
+  const options = await loadCoreOptions(params.get('raidId') || null, when, seriesId);
+  if (!options) return NextResponse.json({ error: seriesId ? 'No such series.' : 'No such raid.' }, { status: 404, headers: NO_STORE });
   return NextResponse.json(options, { headers: NO_STORE });
 }
 

@@ -25,6 +25,8 @@ export type CoreOption = {
   rank: 'officer' | 'raider' | 'trial' | 'social';
   /** Already on this raid's core list. */
   core: boolean;
+  /** Its owner can still sign up for raids (a member or officer in the guild); a saved core that is not stays listed only so it can be unticked. */
+  eligible: boolean;
   /** Taking it off moves a Tentative member to stand-by, so the picker asks first. */
   removalMovesToStandby: boolean;
   notes: CoreNote[];
@@ -42,16 +44,23 @@ export function signupNote(character: { id: string; name: string }, row: SlotRow
   return null;
 }
 
-/** `raidId` reads that raid's core list, lock-in and sign-ups; `when` overrides its time for the overlap check. */
-export async function loadCoreOptions(raidId: string | null, when: { startsAt: Date; durationMin: number } | null): Promise<CoreOptions | null> {
+export const INELIGIBLE_NOTE: CoreNote = { tone: 'warn', text: 'Can no longer sign up for raids. Untick to remove them.' };
+
+/**
+ * `raidId` reads that raid's core list, lock-in and sign-ups; `when` overrides its time for the overlap check;
+ * `seriesId` adds that series' own saved core characters, read here and never taken from the caller.
+ */
+export async function loadCoreOptions(raidId: string | null, when: { startsAt: Date; durationMin: number } | null, seriesId: string | null = null): Promise<CoreOptions | null> {
   const raid = raidId
     ? await db.raid.findUnique({ where: { id: raidId }, select: { id: true, startsAt: true, durationMin: true, lockInHours: true, core: { select: { characterId: true, releasedAt: true } } } })
     : null;
   if (raidId && !raid) return null;
-  const coreIds = raid?.core.map((c) => c.characterId) ?? [];
+  const series = seriesId ? await db.raidSeries.findUnique({ where: { id: seriesId }, select: { core: { select: { characterId: true } } } }) : null;
+  if (seriesId && !series) return null;
+  const coreIds = [...(raid?.core.map((c) => c.characterId) ?? []), ...(series?.core.map((c) => c.characterId) ?? [])];
   const found = await db.character.findMany({
     where: { OR: [{ user: { rank: { in: ['RAIDER', 'TRIAL', 'OFFICER'] }, role: { not: 'SOCIAL' }, inGuild: true } }, { id: { in: coreIds } }] },
-    select: { id: true, name: true, userId: true, class: true, spec: true, raidRole: true, user: { select: { discordName: true, rank: true } } },
+    select: { id: true, name: true, userId: true, class: true, spec: true, raidRole: true, user: { select: { discordName: true, rank: true, role: true, inGuild: true } } },
     orderBy: { name: 'asc' },
   });
   const candidates: CoreCandidate[] = await coreCandidates(db, found.map((c) => c.id));
@@ -63,7 +72,8 @@ export async function loadCoreOptions(raidId: string | null, when: { startsAt: D
     const isCore = released.has(c.id);
     const row = rows.find((r) => r.userId === c.userId) ?? null;
     const hold: CoreHold = { userId: c.userId, characterId: c.id, role: c.raidRole.toLowerCase() as Role, releasedAt: released.get(c.id) ?? null };
-    const notes = [signupNote(c, row, isCore), ...overlaps.filter((o) => o.kind === 'overlap' && o.characterId === c.id).map((o) => ({ tone: 'warn' as const, text: o.message }))].filter((n): n is CoreNote => n !== null);
+    const eligible = c.user.role !== 'SOCIAL' && c.user.inGuild;
+    const notes = [eligible ? null : INELIGIBLE_NOTE, signupNote(c, row, isCore), ...overlaps.filter((o) => o.kind === 'overlap' && o.characterId === c.id).map((o) => ({ tone: 'warn' as const, text: o.message }))].filter((n): n is CoreNote => n !== null);
     return {
       id: c.id,
       name: c.name,
@@ -74,6 +84,7 @@ export async function loadCoreOptions(raidId: string | null, when: { startsAt: D
       userId: c.userId,
       rank: isRaider(c.user.rank) ? (c.user.rank.toLowerCase() as 'officer' | 'raider' | 'trial') : 'social',
       core: isCore,
+      eligible,
       removalMovesToStandby: isCore && row !== null && holdState(hold, row) === 'answered' && removalEffect(hold, row) === 'standby',
       notes,
     };

@@ -13,11 +13,11 @@ import { formatClock, nextOccurrence, WEEKDAY_NAMES, zonedParts, type Weekday } 
 import { SERIES } from '@/content/planner';
 
 type TemplateOption = { id: string; name: string; durationMin: number; requirements: Composition };
-type Props = { templates: TemplateOption[]; initial: SeriesInput; submitLabel: string; hint?: string; onSubmit: (input: SeriesInput) => Promise<string | null>; onCancel?: () => void };
+type Props = { /** The saved series being edited, so its own core characters load even when they can no longer sign up. */ seriesId?: string; templates: TemplateOption[]; initial: SeriesInput; submitLabel: string; hint?: string; onSubmit: (input: SeriesInput) => Promise<string | null>; onCancel?: () => void };
 
 const LENGTHS = [60, 90, 120, 150, 180, 210, 240, 270, 300];
 
-export function SeriesForm({ templates, initial, submitLabel, hint, onSubmit, onCancel }: Props) {
+export function SeriesForm({ seriesId, templates, initial, submitLabel, hint, onSubmit, onCancel }: Props) {
   const [input, setInput] = useState(initial);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -31,7 +31,7 @@ export function SeriesForm({ templates, initial, submitLabel, hint, onSubmit, on
   // The characters to pick from; a series has no time, so the notes are the sign-up ones only.
   useEffect(() => {
     let stale = false;
-    fetch('/api/roster', { credentials: 'same-origin' })
+    fetch(seriesId ? `/api/roster?seriesId=${encodeURIComponent(seriesId)}` : '/api/roster', { credentials: 'same-origin' })
       .then(async (res) => {
         if (!res.ok) throw new Error(String(res.status));
         return (await res.json()) as CoreOptions;
@@ -45,7 +45,7 @@ export function SeriesForm({ templates, initial, submitLabel, hint, onSubmit, on
     return () => {
       stale = true;
     };
-  }, []);
+  }, [seriesId]);
   const set = <K extends keyof SeriesInput>(k: K, v: SeriesInput[K]) => {
     setInput((s) => ({ ...s, [k]: v }));
     setError(null);

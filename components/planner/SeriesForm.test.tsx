@@ -12,7 +12,7 @@ const ubrs = { id: 'ubrs', name: 'Upper Blackrock Spire', durationMin: 180, requ
 const long = { id: 'long', name: 'T'.repeat(60), durationMin: 180, requirements };
 const initial: SeriesInput = { templateId: 'ubrs', weekday: 2, startTime: '20:00', durationMin: 180, notes: '', titleAddition: '', postAheadDays: 14, lockMinutesBefore: 120, horizonWeeks: 4, active: true };
 
-const mira = { id: 'mira', name: 'Mira Sollen', member: 'mira', userId: 'mira', wowClass: 'priest', spec: 'Holy', role: 'healer', rank: 'raider', core: false, removalMovesToStandby: false, notes: [] };
+const mira = { id: 'mira', name: 'Mira Sollen', member: 'mira', userId: 'mira', wowClass: 'priest', spec: 'Holy', role: 'healer', rank: 'raider', core: false, eligible: true, removalMovesToStandby: false, notes: [] };
 const fetchMock = vi.fn();
 
 let root: Root, host: HTMLDivElement;
@@ -87,6 +87,26 @@ describe('SeriesForm core members and roster lock-in', () => {
     expect(host.textContent).toContain('36 hours before: Monday 8:00 AM guild');
     await submit();
     expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ core: ['mira'], lockInHours: 36 }));
+  });
+
+  it('asks for the saved series’ own core when editing, and loads the plain roster for a new series', async () => {
+    await render({ seriesId: 's/1' });
+    expect(fetchMock).toHaveBeenCalledWith('/api/roster?seriesId=s%2F1', expect.anything());
+    await render({ seriesId: undefined });
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/roster', expect.anything());
+  });
+
+  it('keeps a departed core member visible, lets it be unticked, and then saves without it', async () => {
+    const gone = { ...mira, id: 'gone', name: 'Gone Healer', userId: 'gone', eligible: false, notes: [{ tone: 'warn', text: 'Can no longer sign up for raids. Untick to remove them.' }] };
+    fetchMock.mockResolvedValue({ ok: true, json: async () => ({ characters: [mira, gone], lockInHours: null }) });
+    await render({ seriesId: 's1', initial: { ...initial, core: ['gone'] } });
+    expect(host.textContent).toContain('Can no longer sign up for raids. Untick to remove them.');
+    await click([...host.querySelectorAll('button')].find((b) => b.textContent?.startsWith('Healers'))!);
+    await click([...host.querySelectorAll('dialog label')].find((l) => l.textContent?.includes('Gone Healer'))!.querySelector('input')!);
+    expect([...host.querySelectorAll('dialog label')].some((l) => l.textContent?.includes('Gone Healer'))).toBe(false);
+    await click([...host.querySelectorAll('dialog button')].find((b) => b.textContent === 'Done')!);
+    await submit();
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ core: [] }));
   });
 
   it('starts a new series with no core members and a 24-hour lock-in, and sends what is picked', async () => {

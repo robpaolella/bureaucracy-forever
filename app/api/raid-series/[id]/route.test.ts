@@ -230,6 +230,21 @@ describe('PATCH /api/raid-series/:id moving future raids', () => {
       expect(mocks.editSeriesCore).not.toHaveBeenCalled();
     });
 
+    it('still refuses a list holding a character that can no longer sign up, until it is removed', async () => {
+      const departed = character('gone', 'u2', { user: { discordName: 'owner-u2', role: 'MEMBER', inGuild: false } });
+      mocks.characters.mockResolvedValue([character('c1', 'u1'), departed]);
+      mocks.storedCore.mockResolvedValue([{ characterId: 'c1' }, { characterId: 'gone' }]);
+      mocks.raidFindMany.mockResolvedValue([]);
+      const refused = await patch({ core: ['c1', 'gone'], notes: 'New notes' });
+      expect(refused.status).toBe(400);
+      expect(mocks.seriesUpdate).not.toHaveBeenCalled();
+      mocks.characters.mockResolvedValue([character('c1', 'u1')]);
+      mocks.transaction.mockImplementation(async (fn: (tx: unknown) => unknown) => fn({ raidSeries: { update: mocks.seriesUpdate } }));
+      const saved = await patch({ core: ['c1'], notes: 'New notes' });
+      expect(saved.status).toBe(200);
+      expect(mocks.editSeriesCore).toHaveBeenCalledWith(expect.anything(), 's1', expect.any(Date), [expect.objectContaining({ id: 'c1' })], expect.any(Date));
+    });
+
     it('refuses a bad core list, changing nothing', async () => {
       mocks.characters.mockResolvedValue([character('c1', 'u1'), character('c2', 'u1')]);
       const res = await patch({ core: ['c1', 'c2'] });
