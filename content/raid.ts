@@ -136,6 +136,7 @@ export const MOVE_OFF = {
   nobody: (plural: string, role: string) => `Nobody is on stand-by for ${plural}, so the ${role} slot opens. The next ${role} who accepts takes it.`,
   cancel: 'Cancel',
   moved: (name: string, taker: string | null, role: string) => (taker ? `${name} moved to stand-by; ${taker} took the ${role} slot` : `${name} moved to stand-by; the ${role} slot is open`),
+  coreEnded: (name: string, taker: string | null, role: string) => (taker ? `${name}'s core slot ended; ${taker} took the ${role} slot` : `${name}'s core slot ended; the ${role} slot is open`),
 };
 
 /** "Over by N" for officers (SYNC-SPEC §3, §9.5): a role holding more members than slots. */

@@ -64,6 +64,16 @@ describe('MoveToStandbyButton', () => {
     await act(async () => button('Move to stand-by').click());
     expect(fetchMock.mock.calls[0][0]).toBe('/api/raids/r/signups/u-lumen');
     expect(sent()).toEqual({ standing: 'BENCH', replacementUserId: 'u-kaelm' });
+    expect(host.textContent).toContain("lumen's core slot ended; kaelm took the Healer slot");
+    expect(host.textContent).not.toContain('stand-by;');
+  });
+
+  it('for an unanswered core holder with nobody waiting: the toast says the slot is open', async () => {
+    await render({ row: row('lumen', { response: null, core: true, held: true }), choices: [], next: null });
+    await open();
+    await act(async () => button('Move to stand-by').click());
+    expect(host.textContent).toContain("lumen's core slot ended; the Healer slot is open");
+    expect(host.textContent).not.toContain('moved to stand-by');
   });
 
   it('sends the member the officer chose instead', async () => {

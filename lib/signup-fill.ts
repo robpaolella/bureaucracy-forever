@@ -1,8 +1,9 @@
 import 'server-only';
 
 import { coreHolds, endedHold, endOwnHold, fillSlots, lockRaidSlots, slotRaid, slotRows, type Held, type SlotRow } from '@/lib/character-switch';
-import type { CompositionRole } from '@/lib/design/class-colors';
+import { COMPOSITION_ROLES, type CompositionRole } from '@/lib/design/class-colors';
 import type { Prisma } from '@/lib/generated/prisma/client';
+import { heldSlots } from '@/lib/core-hold';
 import { enqueue } from '@/lib/outbox';
 import type { EndedHold } from '@/lib/officer-thread';
 import { settleRow, slotRole } from '@/lib/signup-slots';
@@ -47,6 +48,11 @@ export async function settleSignups<T>(tx: Tx, userIds: string[], change: () => 
     const ended: (EndedHold | null)[] = [];
     // A hold follows its character's role, ends when its member leaves, and goes with a deleted character.
     const holds = await coreHolds(tx, id);
+    // A role change to an occupying hold moves a slot between roles, though no sign-up changed.
+    const mine = (hs: Held[]) => hs.filter((h) => members.has(h.userId) && !h.releasedAt);
+    const heldThen = heldSlots(heldBefore.get(id) ?? [], before.get(id) ?? []);
+    const heldNow = heldSlots(mine(holds), rows.filter((r) => members.has(r.userId)));
+    if (COMPOSITION_ROLES.some((role) => heldThen[role] !== heldNow[role])) changed = true;
     for (const was of heldBefore.get(id) ?? []) {
       roles.push(slotRole(was.role));
       const signup = (before.get(id) ?? []).find((r) => r.userId === was.userId) ?? null;

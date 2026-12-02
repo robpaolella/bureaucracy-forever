@@ -19,7 +19,7 @@ import { GET as RAID } from '@/app/api/bot/raids/[id]/route';
 import { POST as RESPOND } from '@/app/api/bot/raids/[id]/respond/route';
 import { PUT as BOT_CHARACTER } from '@/app/api/bot/raids/[id]/character/route';
 import { POST as BOT_SYNC } from '@/app/api/bot/members/sync/route';
-import { DELETE as MEMBER_DELETE } from '@/app/api/me/characters/[characterId]/route';
+import { DELETE as MEMBER_DELETE, PATCH as MEMBER_EDIT } from '@/app/api/me/characters/[characterId]/route';
 
 // Signing up with a core character, and every way a hold ends outside lock-in (SYNC-SPEC §7,
 // Core characters; #625), through the web and Discord routes on a real PostgreSQL.
@@ -340,6 +340,42 @@ describe.skipIf(process.env.SIGNUP_CORE_INTEGRATION !== '1')('core characters in
     const leave = () => BOT_SYNC(new Request('http://localhost', { method: 'POST', headers: { authorization: `Bearer ${SECRET}` }, body: JSON.stringify({
       full: true, members: [2, 3].map((n) => ({ discordId: id(n), name: `Sample ${n}`, roles: [ROLES.member, ROLES.raider] })).concat({ discordId: id(9), name: 'Sample 9', roles: [ROLES.officer, ROLES.member] }),
     }) }));
+
+    describe("a role change to an unanswered core hold", () => {
+      // The hold is the Healer alt, and the member has no sign-up (their sign-up, if any, would bring another character).
+      const edit = (body: Record<string, unknown>) => { as(1); return MEMBER_EDIT(new Request('http://localhost', { method: 'PATCH', body: JSON.stringify(body) }), { params: Promise.resolve({ characterId: 'alt1' }) }); };
+      const toTank = { name: 'Sample Paper', wowClass: 'paladin', spec: 'Protection', role: 'tank' };
+      const updates = () => db.outboxJob.findMany({ where: { type: 'raid.update' } }).then((jobs) => jobs.map((j) => j.payload));
+      beforeEach(async () => {
+        await db.raidCore.deleteMany();
+        await db.raidCore.create({ data: { raidId: 'raid', characterId: 'alt1', userId: 'u1' } });
+      });
+
+      it('refreshes the raid post once and leaves the freed Healer slot open', async () => {
+        expect((await edit(toTank)).status).toBe(200);
+        expect(await updates()).toEqual([{ raidId: 'raid' }]);
+        expect(await db.signup.findMany({ where: { standing: 'ROSTER' } })).toEqual([]);
+      });
+
+      it('gives the freed Healer slot to a Healer waiting for it, with one refresh', async () => {
+        await seed(3, { characterId: 'c3', standing: 'BENCH', queuedAt: at(80) });
+        expect((await edit(toTank)).status).toBe(200);
+        expect(await row(3)).toMatchObject({ standing: 'ROSTER' });
+        expect(await updates()).toEqual([{ raidId: 'raid' }]);
+      });
+
+      it('refreshes once for an answered hold too: the member accepted with the core alt', async () => {
+        await seed(1, { characterId: 'alt1' });
+        expect((await edit(toTank)).status).toBe(200);
+        expect(await updates()).toEqual([{ raidId: 'raid' }]);
+      });
+
+      it('queues nothing when the role stays in the same slot (ranged to melee)', async () => {
+        await db.character.update({ where: { id: 'alt1' }, data: { class: 'MAGE', spec: 'Frost', raidRole: 'RANGED' } });
+        expect((await edit({ name: 'Sample Paper', wowClass: 'warrior', spec: 'Arms', role: 'melee' })).status).toBe(200);
+        expect(await updates()).toEqual([]);
+      });
+    });
 
     it('leaving the guild ends an unanswered hold (LEFT_GUILD) and the held slot fills', async () => {
       expect((await leave()).status).toBe(200);
