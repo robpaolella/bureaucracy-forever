@@ -218,7 +218,7 @@ export function buildRaids(from = new Date()): SeedRaid[] {
 
 /**
  * Sample-only raids that reach the raid page's states the weekly schedule never does: a finished raid, a cancelled one,
- * and a full 40-person Onyxia's Lair with six on the bench. `accept`..`none` count the roster rows in that order
+ * and a full 40-person Onyxia's Lair with eleven on stand-by (nine bench guests and two Tentatives). `accept`..`none` count the roster rows in that order
  * (they sum to `rosterSize`); `bench` is how many bench guests also accepted.
  */
 export type SeedFixtureRaid = SeedRaid & {
