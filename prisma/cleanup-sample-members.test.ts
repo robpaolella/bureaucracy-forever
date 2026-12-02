@@ -97,7 +97,7 @@ describe('buildPlan', () => {
   it('lists, counts and hashes the core places that cascade with sample members and characters', () => {
     const d = none();
     d.characters = [{ id: 'c1', userId: 's1', name: 'Redtape' }];
-    d.raidCore = [{ id: 'rc1', userId: 's1', characterId: 'c1' }, { id: 'rc2', userId: 'real', characterId: 'c1' }];
+    d.raidCore = [{ id: 'rc1', userId: 's1', characterId: 'c1' }, { id: 'rc2', userId: 's1', characterId: 'c1' }];
     d.seriesCore = [{ id: 'sc1', userId: 's1', characterId: 'c1' }];
     const plan = buildPlan([sampleMember], [], [], d);
     expect(plan.blocking).toEqual([]);
@@ -128,14 +128,19 @@ describe('buildPlan', () => {
     d.notes = [{ id: 'n1', applicationId: 'a1', authorId: 'real' }];
     d.messages = [{ id: 'm1', applicationId: 'a1', authorUserId: 'real' }];
     d.interviews = [{ id: 'i1', applicationId: 'a1', requestedById: 's1', proposedById: null, bookedById: null, endedById: 'real' }];
+    d.raidCore = [{ id: 'rc1', userId: 'real', characterId: 'c1' }];
+    d.seriesCore = [{ id: 'sc1', userId: 'real', characterId: 'c1' }];
     d.realNames.set('real', 'officerbob');
     const plan = buildPlan([sampleMember], [sampleApp], [], d);
-    expect(plan.blocking).toHaveLength(8);
+    expect(plan.blocking).toHaveLength(10);
+    expect(plan.blocking.join('\n')).toContain('A raid core place of real member officerbob on sample character Redtape.');
+    expect(plan.blocking.join('\n')).toContain('A series core place of real member officerbob on sample character Redtape.');
+    expect(plan.members[0]).toMatchObject({ raidCore: 0, seriesCore: 0 });
     expect(plan.blocking.join('\n')).toContain('recorded by officerbob');
     expect(plan.blocking.join('\n')).toContain('voided by officerbob');
     expect(plan.blocking.join('\n')).toContain('raid signup by real member officerbob with sample character Redtape');
     expect(plan.deletes.awardIds).toEqual([]);
-    for (const id of ['lootAward:w1', 'lootAward:w2', 'signup:g1', 'reserve:r1', 'reserve:r2', 'officerNote:n1', 'applicantMessage:m1', 'interview:i1']) expect(plan.rowIds).not.toContain(id);
+    for (const id of ['raidCore:rc1', 'raidSeriesCore:sc1', 'lootAward:w1', 'lootAward:w2', 'signup:g1', 'reserve:r1', 'reserve:r2', 'officerNote:n1', 'applicantMessage:m1', 'interview:i1']) expect(plan.rowIds).not.toContain(id);
     expect(describePlan(plan).join('\n')).toContain('Delete is refused');
   });
 

@@ -145,9 +145,15 @@ export function buildPlan(members: MemberRow[], applications: ApplicationRow[], 
     else if (r.setById && !isSample(r.setById)) blocking.push(`A reserve for ${char} (${who(r.userId)}) set by ${who(r.setById)}.`);
     else { perMember.get(r.userId)!.reserves++; rowIds.add(`reserve:${r.id}`); }
   }
-  // A core place is deleted with its member or its character, whichever is sample; it never blocks.
-  for (const c of d.raidCore) { perMember.get(isSample(c.userId) ? c.userId : characterOwner.get(c.characterId)!)!.raidCore++; rowIds.add(`raidCore:${c.id}`); }
-  for (const c of d.seriesCore) { perMember.get(isSample(c.userId) ? c.userId : characterOwner.get(c.characterId)!)!.seriesCore++; rowIds.add(`raidSeriesCore:${c.id}`); }
+  // A sample member's core place is deleted with them; one a real member holds on a sample character blocks, as reserves do.
+  for (const c of d.raidCore) {
+    if (!isSample(c.userId)) blocking.push(`A raid core place of real member ${who(c.userId)} on sample character ${characterName.get(c.characterId)}.`);
+    else { perMember.get(c.userId)!.raidCore++; rowIds.add(`raidCore:${c.id}`); }
+  }
+  for (const c of d.seriesCore) {
+    if (!isSample(c.userId)) blocking.push(`A series core place of real member ${who(c.userId)} on sample character ${characterName.get(c.characterId)}.`);
+    else { perMember.get(c.userId)!.seriesCore++; rowIds.add(`raidSeriesCore:${c.id}`); }
+  }
   for (const a of d.awards) {
     const owner = a.userId && isSample(a.userId) ? a.userId : characterOwner.get(a.characterId ?? '');
     const char = a.characterName ?? characterName.get(a.characterId ?? '') ?? 'a sample member';
@@ -269,6 +275,7 @@ export async function loadPlan(db: Db): Promise<Plan> {
   const referenced = new Set<string>();
   for (const s of d.signups) for (const id of [s.userId, s.setByUserId]) if (id) referenced.add(id);
   for (const r of d.reserves) for (const id of [r.userId, r.setById]) if (id) referenced.add(id);
+  for (const c of [...d.raidCore, ...d.seriesCore]) referenced.add(c.userId);
   for (const a of d.awards) for (const id of [a.recordedById, a.voidedById]) if (id) referenced.add(id);
   for (const n of d.notes) referenced.add(n.authorId);
   for (const m of d.messages) if (m.authorUserId) referenced.add(m.authorUserId);
