@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-  raid: { findMany: vi.fn(), updateMany: vi.fn(), create: vi.fn() }, character: { findMany: vi.fn() },
+  raid: { findMany: vi.fn(), updateMany: vi.fn(), create: vi.fn(), update: vi.fn() }, character: { findMany: vi.fn() }, outboxJob: { count: vi.fn() },
   signup: { findMany: vi.fn() }, raidCore: { findMany: vi.fn() }, reserve: { findMany: vi.fn() },
   user: { findMany: vi.fn() }, raidSeries: { findMany: vi.fn() },
   application: { findMany: vi.fn(), updateMany: vi.fn() }, interview: { findMany: vi.fn(), updateMany: vi.fn() }, botRequest: { findUnique: vi.fn(), create: vi.fn() },
@@ -17,7 +17,7 @@ import { runTick } from './tick';
 
 const now = new Date('2026-10-16T17:00:00Z');
 const raid = { id: 'r', status: 'LOCKED', startsAt: new Date('2026-10-16T20:00:00Z'), postedAt: new Date('2026-10-01'), remindReservesAt: null };
-const signup = (id: string, characters = [{ id: 'char' }]) => ({ userId: id, response: 'ACCEPT', standing: 'BENCH', user: { discordId: `discord-${id}`, characters } });
+const signup = (id: string, characters = [{ id: 'char' }]) => ({ userId: id, response: 'ACCEPT', standing: 'ROSTER', user: { discordId: `discord-${id}`, characters } });
 let marked: boolean;
 beforeEach(() => {
   vi.resetAllMocks();
@@ -380,12 +380,17 @@ describe('tick lock step', () => {
 });
 
 describe('tick step 1b, members who left the guild', () => {
-  it('settles each member still holding a slot in a raid not yet started, changing nothing else', async () => {
-    mocks.signup.findMany.mockImplementation(async (args) => args.where.user?.inGuild === false ? [{ userId: 'gone' }] : []);
+  // #646: a member found by a slot and an active core hold alike is one user row, so settled once.
+  it('settles each member still holding a slot or an active core hold in a raid not yet started, changing nothing else', async () => {
+    mocks.user.findMany.mockImplementation(async (args) => args.where.inGuild === false ? [{ id: 'gone' }] : []);
     await runTick(now);
-    expect(mocks.signup.findMany).toHaveBeenCalledWith({
-      where: { standing: 'ROSTER', response: { in: ['ACCEPT', 'TENTATIVE'] }, user: { inGuild: false }, raid: { startsAt: { gt: now }, cancelledAt: null, status: { in: ['SCHEDULED', 'LOCKED'] } } },
-      select: { userId: true }, distinct: ['userId'],
+    const notStarted = { startsAt: { gt: now }, cancelledAt: null, status: { in: ['SCHEDULED', 'LOCKED'] } };
+    expect(mocks.user.findMany).toHaveBeenCalledWith({
+      where: { inGuild: false, OR: [
+        { signups: { some: { standing: 'ROSTER', response: { in: ['ACCEPT', 'TENTATIVE'] }, raid: notStarted } } },
+        { raidCore: { some: { releasedAt: null, raid: notStarted } } },
+      ] },
+      select: { id: true },
     });
     expect(mocks.settle).toHaveBeenCalledExactlyOnceWith(mocks, ['gone'], expect.any(Function), { now });
     expect(await mocks.settle.mock.calls[0][2]()).toBeUndefined();
@@ -427,5 +432,35 @@ describe('tick core reminders (step 3a)', () => {
     expect((await runTick(now)).coreReminded).toBe(0);
     expect(mocks.raidCore.findMany).not.toHaveBeenCalled();
     expect(mocks.enqueue).not.toHaveBeenCalled();
+  });
+});
+
+describe('tick close (step 5): the officers\' closing line', () => {
+  // Finished an hour ago: started 4 hours before now, 3 hours long.
+  const done = { id: 'r', status: 'LOCKED', startsAt: new Date('2026-10-16T12:00:00Z'), durationMin: 120, locksAt: new Date('2026-10-16T10:00:00Z'), postedAt: new Date('2026-10-01'), lockInHours: 24, lockedInAt: new Date('2026-10-15T12:00:00Z'), coreRemind48At: null, coreRemind24At: null, discordThreadId: 'th', series: null };
+  const closing = () => mocks.enqueue.mock.calls.filter(([type]) => type === 'raid.officers.post');
+  beforeEach(() => {
+    mocks.enabled.mockReturnValue(false);
+    mocks.outboxJob.count.mockResolvedValue(0);
+  });
+
+  it('queues the closing line, in the close\'s transaction, for a raid with a thread', async () => {
+    mocks.raid.findMany.mockImplementation(async (args) => (args.select?.lockInHours ? [{ ...done, officerThreadId: 'officers-th' }] : []));
+    expect((await runTick(now)).closed).toBe(1);
+    expect(closing()).toEqual([['raid.officers.post', { raidId: 'r', kind: 'closed', mentionOfficers: false, outcome: 'finished' }, mocks]]);
+  });
+
+  it('queues it while an earlier post that opens the thread awaits its ack', async () => {
+    mocks.raid.findMany.mockImplementation(async (args) => (args.select?.lockInHours ? [{ ...done, officerThreadId: null }] : []));
+    mocks.outboxJob.count.mockResolvedValue(1);
+    await runTick(now);
+    expect(mocks.outboxJob.count).toHaveBeenCalledWith({ where: { type: 'raid.officers.post', payload: { path: ['raidId'], equals: 'r' } } });
+    expect(closing()).toHaveLength(1);
+  });
+
+  it('queues none for a raid that never had an officers\' post', async () => {
+    mocks.raid.findMany.mockImplementation(async (args) => (args.select?.lockInHours ? [{ ...done, officerThreadId: null }] : []));
+    expect((await runTick(now)).closed).toBe(1);
+    expect(closing()).toEqual([]);
   });
 });

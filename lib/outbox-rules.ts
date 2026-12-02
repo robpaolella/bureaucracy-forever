@@ -29,6 +29,7 @@ export type JobType =
   | 'raid.standby.moved'
   | 'raid.core.released'
   | 'raid.core.remind'
+  | 'raid.officers.post'
   | 'member.roles.sync'
   | 'member.classes.sync'
   | 'trial.checkin'

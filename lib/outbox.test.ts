@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn(), applyNudgeAck: vi.fn(), msgFind: vi.fn(), msgUpdate: vi.fn(), msgUpdateMany: vi.fn(), jobCreate: vi.fn(), ivUpdateMany: vi.fn(), appUpdate: vi.fn() }));
+const mocks = vi.hoisted(() => ({ findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn(), applyNudgeAck: vi.fn(), msgFind: vi.fn(), msgUpdate: vi.fn(), msgUpdateMany: vi.fn(), jobCreate: vi.fn(), ivUpdateMany: vi.fn(), appUpdate: vi.fn(), raidUpdateMany: vi.fn() }));
 vi.mock('server-only', () => ({}));
 vi.mock('@/lib/db', () => {
-  const db = { outboxJob: { findUnique: mocks.findUnique, update: mocks.update, create: mocks.jobCreate }, application: { updateMany: mocks.updateMany, update: mocks.appUpdate }, interview: { updateMany: mocks.ivUpdateMany }, applicantMessage: { findUnique: mocks.msgFind, update: mocks.msgUpdate, updateMany: mocks.msgUpdateMany } };
+  const db = { outboxJob: { findUnique: mocks.findUnique, update: mocks.update, create: mocks.jobCreate }, application: { updateMany: mocks.updateMany, update: mocks.appUpdate }, interview: { updateMany: mocks.ivUpdateMany }, raid: { updateMany: mocks.raidUpdateMany }, applicantMessage: { findUnique: mocks.msgFind, update: mocks.msgUpdate, updateMany: mocks.msgUpdateMany } };
   return { db: { ...db, $transaction: async (fn: (tx: typeof db) => unknown) => fn(db) } };
 });
 vi.mock('@/lib/application-reminders', () => ({ applyNudgeAck: mocks.applyNudgeAck }));
@@ -198,5 +198,23 @@ describe('ackJob for interview jobs', () => {
   ])('stores nothing for %s', async (_n, type, payload, result) => {
     expect(await run(type, payload, result)).toEqual({ status: 'DONE', applied: undefined });
     expect(mocks.ivUpdateMany).not.toHaveBeenCalled();
+  });
+});
+
+describe('ackJob for raid.officers.post', () => {
+  const postJob = { id: 'j1', type: 'raid.officers.post', payload: { raidId: 'r1', kind: 'lockin' }, attempts: 0, status: 'RUNNING' };
+  beforeEach(() => mocks.findUnique.mockResolvedValue(postJob));
+
+  it('stores the thread id only while the raid has none, so a later ack never moves it', async () => {
+    mocks.raidUpdateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
+    expect(await ackJob('j1', { ok: true, result: { threadId: 't1', messageId: 'm1' } })).toEqual({ status: 'DONE', applied: 'officers thread stored' });
+    expect(await ackJob('j1', { ok: true, result: { threadId: 't2', messageId: 'm2' } })).toEqual({ status: 'DONE', applied: 'officers thread already stored' });
+    expect(mocks.raidUpdateMany).toHaveBeenNthCalledWith(1, { where: { id: 'r1', officerThreadId: null }, data: { officerThreadId: 't1' } });
+    expect(mocks.raidUpdateMany).toHaveBeenNthCalledWith(2, { where: { id: 'r1', officerThreadId: null }, data: { officerThreadId: 't2' } });
+  });
+
+  it.each([[{ threadId: null, messageId: 'm1' }], [{ skipped: 'no thread' }]])('stores nothing for the channel fallback or a skip: %o', async (result) => {
+    expect(await ackJob('j1', { ok: true, result })).toEqual({ status: 'DONE', applied: undefined });
+    expect(mocks.raidUpdateMany).not.toHaveBeenCalled();
   });
 });

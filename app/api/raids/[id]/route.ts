@@ -2,6 +2,7 @@ import { after, NextResponse } from 'next/server';
 import { coreCandidates, coreListError, editCoreList, editSeriesCore, lockOpenRaid, overlapWarnings, overWarnings, sameCoreList, type CoreCandidate, type CoreWarning } from '@/lib/core-list';
 import { setReservesAllowed } from '@/lib/loot-blocks';
 import { enqueue } from '@/lib/outbox';
+import { queueClosingPost } from '@/lib/officer-thread';
 import { db } from '@/lib/db';
 import { editRoleNumbers } from '@/lib/raid-edit';
 import { lockInError, lockMinutesFor, lockOffsetMinutes, locksAtFor, neededError, parseRaidInput, PICK_TEMPLATE, toComposition } from '@/lib/raids';
@@ -44,7 +45,12 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     // Restoring lands on SCHEDULED, or LOCKED if the lock time has already passed.
     const status = b.cancelled ? 'CANCELLED' : raid.locksAt.getTime() <= now.getTime() ? 'LOCKED' : 'SCHEDULED';
     const reason = typeof b.reason === 'string' ? b.reason.trim().slice(0, 500) : '';
-    const updated = await db.raid.update({ where: { id: raid.id }, data: { cancelledAt: b.cancelled ? now : null, cancelReason: b.cancelled ? reason || null : null, status, lockedAt: status === 'LOCKED' ? now : null }, select: { id: true, cancelledAt: true, discordThreadId: true } });
+    // The officers' closing line commits with the cancel (SYNC-SPEC §5, raid.cancel).
+    const updated = await db.$transaction(async (tx) => {
+      const saved = await tx.raid.update({ where: { id: raid.id }, data: { cancelledAt: b.cancelled ? now : null, cancelReason: b.cancelled ? reason || null : null, status, lockedAt: status === 'LOCKED' ? now : null }, select: { id: true, cancelledAt: true, discordThreadId: true, officerThreadId: true } });
+      if (b.cancelled) await queueClosingPost(tx, saved, 'cancelled');
+      return saved;
+    });
     // Only a raid the bot has posted needs the thread told (SYNC-SPEC §5). Cancelling also
     // lists who had accepted, so the bot can DM them.
     if (updated.discordThreadId) {
@@ -158,7 +164,7 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
   if (session.role !== 'officer') return NextResponse.json({ error: 'Officers manage raids.' }, { status: 403, headers: NO_STORE });
 
   const { id } = await params;
-  const raid = await db.raid.findUnique({ where: { id }, select: { id: true, name: true, startsAt: true, seriesId: true, discordThreadId: true, discordMessageId: true } });
+  const raid = await db.raid.findUnique({ where: { id }, select: { id: true, name: true, startsAt: true, seriesId: true, discordThreadId: true, discordMessageId: true, officerThreadId: true } });
   if (!raid) return NextResponse.json({ error: 'No such raid.' }, { status: 404, headers: NO_STORE });
   // Loot records are never deleted, so neither is their raid (the foreign key restricts it too).
   if ((await db.lootAward.count({ where: { raidId: raid.id } })) > 0) return NextResponse.json({ error: LOOT_RECORDED }, { status: 409, headers: NO_STORE });
@@ -177,8 +183,8 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
       // other raid job that fails against the missing raid is closed rather than retried.
       await tx.outboxJob.updateMany({ where: { status: 'PENDING', type: { startsWith: 'raid.' }, payload: { path: ['raidId'], equals: raid.id } }, data: { status: 'DONE', lastError: 'raid deleted' } });
       await tx.raid.delete({ where: { id: raid.id } });
-      if (raid.discordThreadId || raid.discordMessageId) {
-        await enqueue('raid.delete', { raidId: raid.id, threadId: raid.discordThreadId, messageId: raid.discordMessageId }, tx);
+      if (raid.discordThreadId || raid.discordMessageId || raid.officerThreadId) {
+        await enqueue('raid.delete', { raidId: raid.id, threadId: raid.discordThreadId, messageId: raid.discordMessageId, officerThreadId: raid.officerThreadId }, tx);
       }
     });
   } catch (error) {

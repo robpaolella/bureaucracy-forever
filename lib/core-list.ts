@@ -7,6 +7,7 @@ import 'server-only';
  * applies them in the edit's transaction, so every "You're in" commits with the change.
  */
 import { fillSlots, lockRaidSlots, slotRaid, slotRows, type SlotRow } from '@/lib/character-switch';
+import type { EndedHold } from '@/lib/officer-thread';
 import { endHold, holdState, type CoreHold, type CoreRelease, type HoldSignup } from '@/lib/core-hold';
 import { GUILD_TIMEZONE } from '@/lib/config';
 import { compositionRole, type CompositionRole, type Role } from '@/lib/design/class-colors';
@@ -149,12 +150,15 @@ export async function editCoreList(tx: Tx, raidId: string, next: CoreCandidate[]
   const had = new Set(current.map((c) => c.characterId));
   const warnings: CoreWarning[] = [];
   const freed: (CompositionRole | null)[] = [];
+  const ended: EndedHold[] = [];
 
   for (const core of current.filter((c) => !listed.has(c.characterId))) {
     const row = rowOf(core.userId);
     const role = core.character.raidRole.toLowerCase() as Role;
     const effect = removalEffect({ userId: core.userId, characterId: core.characterId, role, releasedAt: core.releasedAt }, row);
     await tx.raidCore.delete({ where: { id: core.id } });
+    // A hold that occupied a slot is called out in the officers' thread, whatever became of the slot.
+    if (effect !== 'none') ended.push({ userId: core.userId, characterName: core.character.name, role: slotRole(role), reason: 'removed' });
     if (effect === 'free') freed.push(slotRole(role));
     if (effect === 'standby' && row) {
       await tx.signup.update({ where: { id: row.id }, data: { standing: 'BENCH' } });
@@ -174,7 +178,7 @@ export async function editCoreList(tx: Tx, raidId: string, next: CoreCandidate[]
     else if (place === 'declined') warnings.push({ kind: 'declined', characterId: c.id, message: 'Declined this raid. Stays declined unless they accept.' });
   }
 
-  if (freed.length > 0) await fillSlots(tx, await slotRaid(tx, raidId), rows, freed, now);
+  if (freed.length > 0 || ended.length > 0) await fillSlots(tx, await slotRaid(tx, raidId), rows, freed, now, { ended });
   return warnings;
 }
 

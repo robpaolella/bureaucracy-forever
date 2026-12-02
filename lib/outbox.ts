@@ -100,10 +100,15 @@ async function applyResult(type: JobType, payload: Record<string, unknown>, resu
     const stored = await db.raid.updateMany({ where: { id: String(payload.raidId) }, data: { discordThreadId: threadId, discordMessageId: messageId } });
     // Deleted while the bot was posting it: take the post down again.
     if (stored.count === 0) {
-      await enqueue('raid.delete', { raidId: String(payload.raidId), threadId, messageId });
+      await enqueue('raid.delete', { raidId: String(payload.raidId), threadId, messageId, officerThreadId: null });
       return 'raid gone, post removed';
     }
     return 'raid ids stored';
+  }
+  // The officers' thread: the first id stays, so a later post never moves the raid to another thread.
+  if (type === 'raid.officers.post' && threadId) {
+    const stored = await db.raid.updateMany({ where: { id: String(payload.raidId), officerThreadId: null }, data: { officerThreadId: threadId } });
+    return stored.count === 0 ? 'officers thread already stored' : 'officers thread stored';
   }
   if (type === 'application.note.post' && messageId) {
     await db.officerNote.updateMany({ where: { id: String(payload.noteId) }, data: { discordMessageId: messageId } });

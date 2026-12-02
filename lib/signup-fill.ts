@@ -1,9 +1,10 @@
 import 'server-only';
 
-import { coreHolds, endOwnHold, fillSlots, lockRaidSlots, slotRaid, slotRows, type Held, type SlotRow } from '@/lib/character-switch';
+import { coreHolds, endedHold, endOwnHold, fillSlots, lockRaidSlots, slotRaid, slotRows, type Held, type SlotRow } from '@/lib/character-switch';
 import type { CompositionRole } from '@/lib/design/class-colors';
 import type { Prisma } from '@/lib/generated/prisma/client';
 import { enqueue } from '@/lib/outbox';
+import type { EndedHold } from '@/lib/officer-thread';
 import { settleRow, slotRole } from '@/lib/signup-slots';
 
 type Tx = Prisma.TransactionClient;
@@ -15,7 +16,7 @@ type Tx = Prisma.TransactionClient;
  * `userIds` have a sign-up or an active core hold (by raid id, so two of these can't deadlock),
  * runs `change` in `tx`, then places their rows by settleRow, ends the holds of members no longer
  * in the guild (`LEFT_GUILD`; a deleted character's hold went with it), and fills the roles
- * their rows and holds left and joined. Every
+ * their rows and holds left and joined, with a `core_slot` post for each occupying hold that ended. Every
  * "You're in" commits with the change, and a posted raid that changed is refreshed unless the
  * caller queues that itself (`refreshed`: those raids, or all of the members' posted raids). A no-op `change` sweeps leavers still holding slots.
  */
@@ -43,17 +44,19 @@ export async function settleSignups<T>(tx: Tx, userIds: string[], change: () => 
     const rows = await slotRows(tx, id);
     const roles: (CompositionRole | null)[] = [];
     let changed = false;
+    const ended: (EndedHold | null)[] = [];
     // A hold follows its character's role, ends when its member leaves, and goes with a deleted character.
     const holds = await coreHolds(tx, id);
     for (const was of heldBefore.get(id) ?? []) {
       roles.push(slotRole(was.role));
+      const signup = (before.get(id) ?? []).find((r) => r.userId === was.userId) ?? null;
       const hold = holds.find((h) => h.userId === was.userId && h.characterId === was.characterId);
-      if (!hold) { changed = true; continue; }
+      if (!hold) { changed = true; ended.push(endedHold(was, signup, 'deleted')); continue; }
       roles.push(slotRole(hold.role));
       if (!left.has(hold.userId)) continue;
-      const signup = (before.get(id) ?? []).find((r) => r.userId === hold.userId) ?? null;
-      const ended = await endOwnHold(tx, hold, signup, 'left_guild', raid.lockedInAt !== null, now);
-      if (ended.freed) changed = true;
+      const end = await endOwnHold(tx, hold, signup, 'left_guild', raid.lockedInAt !== null, now);
+      if (end.freed) changed = true;
+      ended.push(end.ended);
     }
     for (const was of before.get(id) ?? []) {
       roles.push(slotRole(was.role));
@@ -67,7 +70,7 @@ export async function settleSignups<T>(tx: Tx, userIds: string[], change: () => 
         changed = true;
       }
     }
-    const filled = await fillSlots(tx, raid, rows, roles, now);
+    const filled = await fillSlots(tx, raid, rows, roles, now, { ended });
     if ((changed || filled > 0) && raid.discordThreadId && options.refreshed !== 'all' && !options.refreshed?.includes(id)) await enqueue('raid.update', { raidId: id }, tx);
   }
   return result;
