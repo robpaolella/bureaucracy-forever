@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { attendanceCandidates, groupByRole, overByRole, replacementChoices, signupsClosed, splitStanding, standbyByRole, takenSlots, viewerPlace, type DetailRow } from './raid-detail';
+import { attendanceCandidates, classCounts, groupByRole, overByRole, replacementChoices, signupsClosed, splitStanding, standbyByRole, takenSlots, viewerPlace, type DetailRow } from './raid-detail';
 
 const row = (over: Partial<DetailRow>): DetailRow => ({
   userId: over.name ?? 'u',
@@ -190,6 +190,34 @@ describe('takenSlots', () => {
   it('counts slot rows by role (melee and ranged as DPS) and adds the held slots; stand-by and no-character rows take none', () => {
     const rows = [row({ role: 'tank' }), row({ role: 'ranged', response: 'tentative' }), row({ role: 'melee' }), row({ role: 'tank', standing: 'BENCH' }), row({ role: null }), row({ role: 'tank', response: 'absent' })];
     expect(takenSlots({ tank: 0, healer: 2, dps: 1 }, rows)).toEqual({ tank: 1, healer: 2, dps: 3 });
+  });
+});
+
+describe('classCounts', () => {
+  const nine = { warrior: 0, paladin: 0, hunter: 0, rogue: 0, priest: 0, shaman: 0, mage: 0, warlock: 0, druid: 0 };
+
+  it('lists all nine classes with 0 where nobody is', () => {
+    expect(classCounts([])).toEqual(nine);
+  });
+
+  it('counts Accept, Tentative and held core rows by class; stand-by, Decline, Absent, No response and no class do not count', () => {
+    const rows = [
+      row({ wowClass: 'warrior' }),
+      row({ wowClass: 'mage', response: 'tentative' }),
+      row({ wowClass: 'mage', response: null, held: true }),
+      row({ wowClass: 'priest', standing: 'BENCH' }),
+      row({ wowClass: 'rogue', response: 'absent' }),
+      row({ wowClass: 'druid', response: null }),
+      row({ wowClass: null }),
+    ];
+    expect(classCounts(rows)).toEqual({ ...nine, warrior: 1, mage: 2 });
+  });
+
+  it("adds up to the role bars' total when every counted row has a class and a role", () => {
+    const rows = [row({ role: 'tank' }), row({ role: 'healer', wowClass: 'priest', response: 'tentative' }), row({ role: 'melee', wowClass: 'rogue', response: null, held: true }), row({ role: 'ranged', wowClass: 'mage', standing: 'BENCH' })];
+    const total = Object.values(classCounts(rows)).reduce((a, b) => a + b, 0);
+    const taken = takenSlots({ tank: 0, healer: 0, dps: 0 }, rows.filter((r) => !r.held));
+    expect(total).toBe(Object.values(taken).reduce((a, b) => a + b, 0) + 1);
   });
 });
 

@@ -3,7 +3,7 @@
  * stand-by, the No response and Absent lists, and who can be marked attended. Pure, so the grouping
  * and the attendance defaults are unit-tested instead of improvised in the page.
  */
-import { compositionRole, COMPOSITION_ROLES, type CompositionRole, type Role, type WowClass } from '@/lib/design/class-colors';
+import { CLASSES, compositionRole, COMPOSITION_ROLES, type CompositionRole, type Role, type WowClass } from '@/lib/design/class-colors';
 import type { Composition, RaidResponse, SignupSource } from '@/lib/raids';
 import { NO_SLOTS_LINE, PLACE_PILL } from '@/content/raid';
 import type { HoldState } from '@/lib/core-hold';
@@ -139,6 +139,15 @@ export function takenSlots(held: Composition, rows: { standing: Standing; respon
   for (const row of rows) {
     const role = slotRole(row.role);
     if (role && holdsSlot(row)) out[role] += 1;
+  }
+  return out;
+}
+
+/** Roster people per class: the rows `takenSlots` counts (a slot row, or a core row whose slot is held), by the class they bring. Every class is present; a row with no class is skipped. */
+export function classCounts(rows: { standing: Standing; response: RaidResponse | null; held?: boolean; wowClass: WowClass | null }[]): Record<WowClass, number> {
+  const out = Object.fromEntries(CLASSES.map((c) => [c, 0])) as Record<WowClass, number>;
+  for (const row of rows) {
+    if (row.wowClass && (row.held || holdsSlot(row))) out[row.wowClass] += 1;
   }
   return out;
 }

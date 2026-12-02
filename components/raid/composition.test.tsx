@@ -15,7 +15,7 @@ const roster = { requirements: stored, coreUnanswered: 0, lockedIn: false, live:
 
 describe('composition displays', () => {
   it('the raid summary shows Tank, Healer and DPS', () => {
-    const html = renderToStaticMarkup(<RaidSummary taken={taken} requirements={stored} standby={0} split={{ web: 1, discord: 0 }} notes={null} cancelled={false} status="DONE" locksAt="2030-01-01T00:00:00Z" core={false} lockedIn={false} lockInAt="2029-12-31T00:00:00Z" />);
+    const html = renderToStaticMarkup(<RaidSummary taken={taken} classes={{ warrior: 0, paladin: 0, hunter: 0, rogue: 0, priest: 0, shaman: 0, mage: 0, warlock: 0, druid: 0 }} requirements={stored} standby={0} split={{ web: 1, discord: 0 }} notes={null} cancelled={false} status="DONE" locksAt="2030-01-01T00:00:00Z" core={false} lockedIn={false} lockInAt="2029-12-31T00:00:00Z" />);
     expect(html).toContain('Tank');
     expect(html).toContain('Healer');
     expect(html).toContain('DPS');
