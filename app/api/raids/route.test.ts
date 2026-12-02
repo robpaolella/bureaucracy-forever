@@ -209,7 +209,7 @@ describe('POST /api/raids', () => {
       expect(res.status).toBe(201);
       expect(mocks.create).toHaveBeenCalledTimes(1);
       expect((await res.json()).warnings).toEqual([
-        { kind: 'overlap', characterId: 'c1', raidId: 'r9', message: 'Also core in Onyxia — Wed Nov 4 at 8:00 PM guild time. The times overlap.' },
+        { kind: 'overlap', characterId: 'c1', raidId: 'r9', message: 'Also core in Onyxia — Wed Nov 4, Wed, Nov 4 · 8:00 PM. The times overlap.' },
         { kind: 'over', role: 'healer', message: '2 core Healers for 1 slot. Core members always get in, so Healers will be over by 1.' },
       ]);
     });

@@ -16,7 +16,7 @@ import { enqueue } from '@/lib/outbox';
 import type { Composition } from '@/lib/raids';
 import type { Standing } from '@/lib/signup-rules';
 import { slotRole } from '@/lib/signup-slots';
-import { formatClock } from '@/lib/time';
+import { formatClock, formatShortDate } from '@/lib/time';
 
 type Tx = Prisma.TransactionClient;
 type Reader = Pick<Tx, 'character' | 'raidCore'>;
@@ -94,7 +94,7 @@ export async function overlapWarnings(client: Reader, raid: { id?: string; start
   for (const c of list) {
     for (const { raid: other } of elsewhere.filter((e) => e.userId === c.userId)) {
       if (other.startsAt.getTime() + other.durationMin * 60_000 <= start) continue;
-      warnings.push({ kind: 'overlap', characterId: c.id, raidId: other.id, message: `Also core in ${other.name} at ${formatClock(other.startsAt, GUILD_TIMEZONE)} guild time. The times overlap.` });
+      warnings.push({ kind: 'overlap', characterId: c.id, raidId: other.id, message: `Also core in ${other.name}, ${formatShortDate(other.startsAt, GUILD_TIMEZONE)} · ${formatClock(other.startsAt, GUILD_TIMEZONE)}. The times overlap.` });
     }
   }
   return warnings;

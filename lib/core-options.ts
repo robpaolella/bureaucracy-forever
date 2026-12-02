@@ -9,7 +9,7 @@ import { coreCandidates, overlapWarnings, removalEffect, type CoreCandidate } fr
 import { holdState, type CoreHold } from '@/lib/core-hold';
 import { slotRows, type SlotRow } from '@/lib/character-switch';
 import { db } from '@/lib/db';
-import type { Role, WowClass } from '@/lib/design/class-colors';
+import { CLASS_COLORS, type Role, type WowClass } from '@/lib/design/class-colors';
 import { isRaider } from '@/lib/signup-slots';
 
 export type CoreNote = { tone: 'warn' | 'stop' | 'muted'; text: string };
@@ -35,11 +35,18 @@ export type CoreOptions = { characters: CoreOption[]; /** The raid's own roster 
 
 const ANSWERED = { accept: 'Accepted', tentative: 'Tentative' } as const;
 
+/** ", a Shadow Priest" (or "an Arms Warrior"), or nothing when the class or spec is unknown. */
+function brought(row: SlotRow): string {
+  if (!row.characterClass || !row.characterSpec) return '';
+  const label = `${row.characterSpec} ${CLASS_COLORS[row.characterClass].label}`;
+  return `, ${/^[aeiou]/i.test(label) ? 'an' : 'a'} ${label}`;
+}
+
 /** What the member's sign-up says about picking `character` for this raid, or null when it says nothing. */
 export function signupNote(character: { id: string; name: string }, row: SlotRow | null, isCore: boolean): CoreNote | null {
   if (!row || row.response === null) return null;
   if (row.response === 'absent') return { tone: 'stop', text: 'Declined this raid. Stays declined unless they accept.' };
-  if (row.characterId !== character.id) return { tone: 'warn', text: `Signed up with ${row.characterName ?? 'another character'}. Holds no core slot unless they switch to ${character.name} before lock-in.` };
+  if (row.characterId !== character.id) return { tone: 'warn', text: `Signed up with ${row.characterName ?? 'another character'}${row.characterName ? brought(row) : ''}. Holds no core slot unless they switch to ${character.name} before lock-in.` };
   if (row.standing === 'BENCH' && !isCore) return { tone: 'muted', text: `${ANSWERED[row.response]} and on stand-by. Adding them gives them a slot.` };
   return null;
 }

@@ -2,7 +2,7 @@ import 'server-only';
 
 import { db } from '@/lib/db';
 import type { Prisma } from '@/lib/generated/prisma/client';
-import { COMPOSITION_ROLES, type CompositionRole, type Role } from '@/lib/design/class-colors';
+import { COMPOSITION_ROLES, type CompositionRole, type Role, type WowClass } from '@/lib/design/class-colors';
 import { lootEnabled } from '@/lib/flags';
 import { blockedItemIds, lockReserveTier, winLimits } from '@/lib/loot-blocks';
 import { hrAwardsFor, signupAnswer } from '@/lib/loot-data';
@@ -53,11 +53,11 @@ export async function lockRaidSlots(tx: Tx, raidId: string) {
 
 const SLOT_ROW = {
   id: true, userId: true, standing: true, response: true, queuedAt: true, movedOffAt: true,
-  character: { select: { id: true, name: true, raidRole: true } },
-  user: { select: { discordId: true, discordName: true, rank: true, inGuild: true, characters: { where: { isMain: true }, take: 1, select: { id: true, name: true, raidRole: true } } } },
+  character: { select: { id: true, name: true, class: true, spec: true, raidRole: true } },
+  user: { select: { discordId: true, discordName: true, rank: true, inGuild: true, characters: { where: { isMain: true }, take: 1, select: { id: true, name: true, class: true, spec: true, raidRole: true } } } },
 } as const;
 /** A sign-up as the slot rules see it; `characterId` is the brought character's (the main by fallback), `name` the member's server display name. */
-export type SlotRow = QueueRow & { userId: string; discordId: string; name: string; characterId: string | null; characterName: string | null };
+export type SlotRow = QueueRow & { userId: string; discordId: string; name: string; characterId: string | null; characterName: string | null; /** The brought character's class (lower case) and spec, for notes that name them. */ characterClass?: WowClass | null; characterSpec?: string | null };
 export type SlotRaid = { id: string; requirements: Prisma.JsonValue; startsAt: Date; status: string; cancelledAt: Date | null; discordThreadId: string | null; lockedInAt: Date | null };
 
 function slotRow(s: Prisma.SignupGetPayload<{ select: typeof SLOT_ROW }>): SlotRow {
@@ -65,6 +65,7 @@ function slotRow(s: Prisma.SignupGetPayload<{ select: typeof SLOT_ROW }>): SlotR
   return {
     id: s.id, userId: s.userId, standing: s.standing, response: signupAnswer(s.response).response, role: c ? (c.raidRole.toLowerCase() as Role) : null,
     rank: s.user.rank, queuedAt: s.queuedAt, movedOffAt: s.movedOffAt, inGuild: s.user.inGuild, discordId: s.user.discordId, name: s.user.discordName, characterId: c?.id ?? null, characterName: c?.name ?? null,
+    characterClass: c?.class ? (c.class.toLowerCase() as WowClass) : null, characterSpec: c?.spec ?? null,
   };
 }
 const ownRow = async (tx: Tx, raidId: string, userId: string) => {
