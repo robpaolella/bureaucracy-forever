@@ -26,6 +26,7 @@ import { PUT as WEB_CHARACTER } from '@/app/api/raids/[id]/signup/character/rout
 import { PATCH as MOVE } from '@/app/api/raids/[id]/signups/[userId]/route';
 import { PATCH as RAID_PATCH, DELETE as RAID_DELETE } from '@/app/api/raids/[id]/route';
 import { DELETE as MEMBER_DELETE } from '@/app/api/me/characters/[characterId]/route';
+import { GET as BOT_RAID } from '@/app/api/bot/raids/[id]/route';
 import { coreCandidates, editCoreList, editSeriesCore } from './core-list';
 import { ackJob, claimJobs } from './outbox';
 import { runTick } from './tick';
@@ -338,6 +339,11 @@ describe.skipIf(process.env.OFFICER_THREAD_INTEGRATION !== '1')("officers' raid 
       expect(await ackJob(first.id, { ok: true, result: { threadId: 'officers-1', messageId: 'm1' } })).toMatchObject({ status: 'DONE' });
       expect(await ackJob(second.id, { ok: true, result: { threadId: 'officers-2', messageId: 'm2' } })).toMatchObject({ status: 'DONE' });
       expect((await db.raid.findUniqueOrThrow({ where: { id: 'raid' } })).officerThreadId).toBe('officers-1');
+      // The bot reads it from GET /raids/:id when the next post runs.
+      vi.stubEnv('BOT_SHARED_SECRET', 'officer-thread-secret');
+      const view = await BOT_RAID(new Request('http://localhost', { headers: { authorization: 'Bearer officer-thread-secret' } }), params);
+      vi.unstubAllEnvs();
+      expect(await view.json()).toMatchObject({ officerThreadId: 'officers-1' });
     });
 
     it('a later post waits for the first one, even backed off after a failure, so it sees the thread', async () => {

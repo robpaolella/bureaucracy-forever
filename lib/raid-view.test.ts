@@ -10,7 +10,7 @@ const alt = { id: 'alt', name: 'Samplealt', class: 'PRIEST', spec: 'Holy', raidR
 const raid = (character: Record<string, unknown> | null = main, mains: Record<string, unknown>[] = [main]) => ({
   id: 'raid', name: 'Sample raid', status: 'SCHEDULED', startsAt: new Date('2099-01-01'), locksAt: new Date('2099-01-01'),
   durationMin: 180, notes: null, cancelReason: null, postedAt: null, requirements: {}, templateId: null, template: null, series: null,
-  discordThreadId: null, discordMessageId: null, core: [],
+  discordThreadId: null, discordMessageId: null, officerThreadId: null, core: [],
   signups: [{ standing: 'ROSTER', response: 'ACCEPT', attended: null, character,
     user: { discordId: 'member', characters: mains, reserves: [] } }],
 });
@@ -106,4 +106,11 @@ it('holds unanswered core characters\' slots, so the raid has no slots left for 
   mocks.raid.mockResolvedValue({ ...base, core: [core('healer', 'alt', 'HEALER', new Date())] });
   expect((await loadRaidView('raid', null))?.slotsLeft).toBe(true);
   expect(mocks.raid.mock.calls.at(-1)?.[0].select.core).toBeDefined();
+});
+
+it("sends the officers' thread, null until its first post's ack, so the bot reuses it (SYNC-SPEC §8)", async () => {
+  expect((await loadRaidView('raid', null))?.officerThreadId).toBeNull();
+  mocks.raid.mockResolvedValue({ ...raid(), officerThreadId: 'officers-thread' });
+  expect((await loadRaidView('raid', null))?.officerThreadId).toBe('officers-thread');
+  expect(mocks.raid.mock.calls.at(-1)?.[0].select.officerThreadId).toBe(true);
 });
