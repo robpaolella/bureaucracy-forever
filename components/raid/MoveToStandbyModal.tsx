@@ -1,7 +1,7 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { Button, ClassAvatar, FIELD_LABEL, Modal, Tag, useToast } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { CLASS_COLORS, COMPOSITION_LABELS, type CompositionRole } from '@/lib/design/class-colors';
@@ -27,6 +27,8 @@ type Props = {
 export function MoveToStandbyButton({ raidId, row, role, choices, next }: Props) {
   const router = useRouter();
   const toast = useToast();
+  // One radio group per window: every slot row mounts its own, and radios sharing a name share a selection.
+  const group = useId();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const firstChoice = next ?? choices[0]?.userId ?? null;
@@ -90,7 +92,7 @@ export function MoveToStandbyButton({ raidId, row, role, choices, next }: Props)
               <legend className={cn(FIELD_LABEL, 'mb-2.5')}>{MOVE_OFF.who(label)}</legend>
               {choices.map((c, i) => (
                 <label key={c.userId} className="flex min-h-11 items-center gap-3 rounded-control border border-line-strong bg-ink-700 px-3.5 py-2.5 has-[:checked]:border-teal-dim has-[:checked]:bg-teal-wash">
-                  <input type="radio" name="move-to" value={c.userId} checked={picked === c.userId} onChange={() => setPicked(c.userId)} className="h-4 w-4 shrink-0 accent-teal" />
+                  <input type="radio" name={group} value={c.userId} checked={picked === c.userId} onChange={() => setPicked(c.userId)} className="h-4 w-4 shrink-0 accent-teal" />
                   <span className="tabular w-4 shrink-0 text-sm font-semibold text-fg-3">
                     <span className="sr-only">{MOVE_OFF.place(i + 1)}</span>
                     <span aria-hidden>{i + 1}</span>

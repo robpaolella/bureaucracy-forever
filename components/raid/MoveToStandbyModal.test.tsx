@@ -118,4 +118,22 @@ describe('MoveToStandbyButton', () => {
     await open();
     expect(radios().map((r) => r.checked)).toEqual([true, false, false]);
   });
+
+  it('keeps each row\'s choice separate when several windows are mounted', async () => {
+    await act(async () => root.render(
+      <ToastHost>
+        <MoveToStandbyButton raidId="r" row={row('one')} role="healer" choices={line} next="u-kaelm" />
+        <MoveToStandbyButton raidId="r" row={row('two')} role="healer" choices={line} next="u-kaelm" />
+      </ToastHost>,
+    ));
+    const dialogs = [...host.querySelectorAll('dialog')];
+    const checked = (d: Element) => [...d.querySelectorAll<HTMLInputElement>('input[type="radio"]')].map((r) => r.checked);
+    await act(async () => host.querySelectorAll<HTMLButtonElement>(':scope > button, button')[0].click());
+    await act(async () => dialogs[0].querySelectorAll<HTMLInputElement>('input[type="radio"]')[2].click());
+    await act(async () => [...dialogs[1].querySelectorAll('button')].find((b) => b.textContent === 'Cancel')!.click());
+    const groupOf = (d: Element) => d.querySelector<HTMLInputElement>('input[type="radio"]')!.name;
+    expect(groupOf(dialogs[0])).not.toBe(groupOf(dialogs[1]));
+    expect(checked(dialogs[0])).toEqual([false, false, true]);
+    expect(checked(dialogs[1])).toEqual([true, false, false]);
+  });
 });
