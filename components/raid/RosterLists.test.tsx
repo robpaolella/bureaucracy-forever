@@ -127,3 +127,36 @@ describe('Nudge core members', () => {
     expect(host.querySelector('#list-noresponse')?.textContent).not.toContain('Held');
   });
 });
+
+describe('Over by N', () => {
+  const healers = ['a', 'b', 'c'].map((n) => row(n, { response: 'accept', role: 'healer' }));
+  const roster = (props: Partial<React.ComponentProps<typeof RosterByRole>> = {}) => act(async () => root.render(
+    <ToastHost>
+      <RosterByRole raidId="r" rows={healers} now="2030-01-02T00:00:00Z" canAnswerFor={false} showAttendance={false} officer posted open
+        requirements={{ tank: 2, healer: 2, dps: 25 }} coreUnanswered={0} lockedIn={false} live over={{ tank: 0, healer: 1, dps: 0 }} {...props} />
+    </ToastHost>,
+  ));
+
+  it('shows officers the pill and the warning box on a role over its number', async () => {
+    await roster();
+    expect(host.textContent).toContain('3 of 2 slots');
+    expect(host.textContent).toContain('Over by 1');
+    expect(host.textContent).toContain('3 Healers hold 2 slots, so Healers are over by 1. Move someone to stand-by, or add a Healer slot in Edit raid.');
+  });
+
+  it('says "N Healer slots" when over by more than one', async () => {
+    await roster({ over: { tank: 0, healer: 2, dps: 0 }, requirements: { tank: 2, healer: 1, dps: 25 } });
+    expect(host.textContent).toContain('add 2 Healer slots in Edit raid');
+  });
+
+  it('shows members nothing', async () => {
+    await roster({ officer: false, over: null });
+    expect(host.textContent).not.toContain('Over by');
+    expect(host.textContent).not.toContain('over by');
+  });
+
+  it('shows nothing for a role at or under its number', async () => {
+    await roster({ over: { tank: 0, healer: 0, dps: 0 } });
+    expect(host.textContent).not.toContain('Over by');
+  });
+});

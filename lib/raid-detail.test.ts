@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { attendanceCandidates, groupByRole, overByRole, signupsClosed, splitStanding, standbyByRole, takenSlots, viewerPlace, type DetailRow } from './raid-detail';
+import { attendanceCandidates, groupByRole, overByRole, replacementChoices, signupsClosed, splitStanding, standbyByRole, takenSlots, viewerPlace, type DetailRow } from './raid-detail';
 
 const row = (over: Partial<DetailRow>): DetailRow => ({
   userId: over.name ?? 'u',
@@ -153,6 +153,36 @@ describe('standbyByRole', () => {
 
   it('is empty with nobody waiting', () => {
     expect(standbyByRole([], true)).toEqual([]);
+  });
+});
+
+describe('replacementChoices', () => {
+  const wait = (name: string, over: Partial<DetailRow>) => row({ name, standing: 'BENCH', role: 'healer', rank: 'RAIDER', ...over });
+
+  it('lists the role\'s stand-by in line order and names the first raider Accept as next', () => {
+    const { rows, next } = replacementChoices([
+      wait('Amy', { response: 'tentative', queuedAt: '2026-11-19T00:00:00.000Z' }),
+      wait('Bob', { queuedAt: '2026-11-19T02:00:00.000Z' }),
+      wait('Zoe', { queuedAt: '2026-11-19T01:00:00.000Z' }),
+      wait('Tanky', { role: 'tank' }),
+    ], 'healer');
+    expect(rows.map((r) => r.name)).toEqual(['Zoe', 'Bob', 'Amy']);
+    expect(next).toBe('Zoe');
+  });
+
+  it('skips a member an officer moved off, as the server does', () => {
+    const { next } = replacementChoices([wait('Zoe', { movedOff: true, queuedAt: '2026-11-19T01:00:00.000Z' }), wait('Bob', { queuedAt: '2026-11-19T02:00:00.000Z' })], 'healer');
+    expect(next).toBe('Bob');
+  });
+
+  it('has no next when only Tentatives and socials wait', () => {
+    const { rows, next } = replacementChoices([wait('Amy', { response: 'tentative' }), wait('Cy', { rank: 'SOCIAL' })], 'healer');
+    expect(rows).toHaveLength(2);
+    expect(next).toBeNull();
+  });
+
+  it('is empty with nobody waiting in the role', () => {
+    expect(replacementChoices([wait('Tanky', { role: 'tank' })], 'healer')).toEqual({ rows: [], next: null });
   });
 });
 

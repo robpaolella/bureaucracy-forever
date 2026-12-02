@@ -41,4 +41,14 @@ describe('RaidSummary', () => {
     expect(locked).not.toContain('Sign-ups close<');
     expect(render() + locked).not.toMatch(/Sign-ups (lock|are locked)/);
   });
+
+  it('shows officers an Over by pill and a warn meter on a role over its number', () => {
+    const html = render({ taken: { tank: 3, healer: 13, dps: 25 }, over: { tank: 0, healer: 1, dps: 0 } });
+    expect(html).toContain('Over by 1');
+    expect(html.match(/duration-\[120ms\] bg-warn/g)).toHaveLength(1);
+  });
+
+  it('shows members no Over by', () => {
+    expect(render({ taken: { tank: 3, healer: 13, dps: 23 }, over: null })).not.toContain('Over by');
+  });
 });

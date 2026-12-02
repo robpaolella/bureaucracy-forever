@@ -8,7 +8,7 @@ import type { Composition, RaidResponse, SignupSource } from '@/lib/raids';
 import { NO_SLOTS_LINE, PLACE_PILL } from '@/content/raid';
 import type { HoldState } from '@/lib/core-hold';
 import { placementSentence, type Placed } from '@/lib/signup-placement';
-import { compareStandby, holdsSlot, overBy, slotRole, type Rank } from '@/lib/signup-slots';
+import { compareStandby, holdsSlot, isRaider, overBy, slotRole, type Rank } from '@/lib/signup-slots';
 
 export type Standing = 'ROSTER' | 'BENCH';
 
@@ -38,6 +38,8 @@ export type DetailRow = {
   signupId?: string;
   /** When the row joined stand-by's line (SYNC-SPEC §7); the line's order is its own, never shown to members. */
   queuedAt?: string | null;
+  /** An officer moved the row to stand-by: it is never picked as next in line (lib/signup-slots.ts nextInLine). */
+  movedOff?: boolean;
   /** The brought character is on the raid's core list and its hold is active: shows the Core tag. */
   core?: boolean;
   /** An active core hold with no answer: the row holds a slot in its role and reads "Not answered". */
@@ -115,6 +117,17 @@ export function standbyByRole(standby: DetailRow[], officer: boolean): StandbyGr
   }));
   for (const g of groups) g.rows.sort(officer ? (a, b) => compareStandby(queue(a), queue(b)) : byName);
   return groups.filter((g) => g.rows.length > 0);
+}
+
+/**
+ * Who can take a slot an officer frees in `role` (SYNC-SPEC §7): that role's stand-by in line order, and
+ * `next`, the member the server picks when no one is chosen (the first raider Accept not moved off by an
+ * officer; null when only Tentatives or socials wait).
+ */
+export function replacementChoices(standby: DetailRow[], role: CompositionRole): { rows: DetailRow[]; next: string | null } {
+  const rows = standbyByRole(standby, true).find((g) => g.role === role)?.rows ?? [];
+  const next = rows.find((r) => r.response === 'accept' && isRaider(r.rank ?? null) && !r.movedOff);
+  return { rows, next: next?.userId ?? null };
 }
 
 /**

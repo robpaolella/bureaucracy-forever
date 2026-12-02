@@ -4,7 +4,7 @@ import {
   buildPlan, confirmationCode, describePlan, main, parseArgs, pickSampleApplications, pickSampleMembers,
   SAMPLE_APPLICATION_PAIRS, SAMPLE_MEMBER_NAMES, type Dependents,
 } from './cleanup-sample-members';
-import { buildApplications, buildRoster } from './seed-data';
+import { buildApplications, buildBenchGuests, buildRoster } from './seed-data';
 
 const roster = buildRoster();
 const redtape = roster[1];
@@ -14,8 +14,10 @@ const none = (): Dependents => ({ characters: [], availability: [], signups: [],
 
 describe('seed name lists', () => {
   it('come from the seed builders, lowercased as the seed stores them', () => {
-    expect(SAMPLE_MEMBER_NAMES.size).toBe(roster.length);
+    expect(SAMPLE_MEMBER_NAMES.size).toBe(roster.length + buildBenchGuests().length);
     expect(SAMPLE_MEMBER_NAMES.has('redtape')).toBe(true);
+    const guests = buildBenchGuests();
+    expect(pickSampleMembers(guests.map((g, i) => member(`g${i}`, g.discordId, g.name))).sample).toHaveLength(guests.length);
     expect(SAMPLE_APPLICATION_PAIRS.size).toBe(buildApplications().length);
     expect(SAMPLE_APPLICATION_PAIRS.has('stapler\u0000Stapler')).toBe(true);
   });

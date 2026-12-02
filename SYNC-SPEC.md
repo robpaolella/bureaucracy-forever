@@ -1436,7 +1436,10 @@ are in §13 Rendering, so the contract reads in one place.
    stand-by; we'll message you if a slot opens." (site only: Discord has no line before an answer).
    The role groups show each role's slots, filled and open ("Healer 12 of 12 slots", "· 2 open"),
    with core characters tagged **Core** for everyone and core slots that haven't answered shown as
-   "Not answered"; "over by N" and the officers' moves are a later change. The summary card counts
+   "Not answered"; officers also see a role holding more members than slots as "Healer 13 of 12 slots"
+   with an **Over by N** pill and a warning line ("13 Healers hold 12 slots, so Healers are over by 1.
+   Move someone to stand-by, or add a Healer slot in Edit raid."), and the same pill and a
+   warning-coloured meter in the summary card; members never see it. The summary card counts
    "N of 40 slots filled", with a meter per role, "N on stand-by", a **Roster lock-in** block (only
    on a raid with core members, shown to everyone; after lock-in it says "Core slots nobody answered
    for have opened up.") and **Sign-ups close**, which replaces "Sign-ups lock". A **Stand-by** card
@@ -1451,7 +1454,15 @@ are in §13 Rendering, so the contract reads in one place.
    server's words; the routes and §8 are unchanged), and the raid line on the calendar list. **Keep my
    slot** (focused), Escape and the backdrop write nothing; **Confirm** sends the same change again
    with `confirm: true`. An answer needing no go-ahead saves at once, and Undo never asks (it sends
-   `confirm: true`). The officers' moves and choosing the replacement are a later change. The approved design
+   `confirm: true`). With **Manage sign-ups** on, officers get **Move to stand-by** on each slot row
+   with an answer and **Move to roster** on each stand-by row (anyone, Tentatives and socials too, even
+   past the role's number). **Move to stand-by** opens "Move <name> to stand-by?" listing that role's
+   stand-by in line order, the first raider Accept preselected and tagged "Next in line" (no tag when
+   only Tentatives or socials wait): **Move to stand-by** sends `PATCH /api/raids/:id/signups/:userId`
+   with `{ standing: 'BENCH', replacementUserId }` for the chosen member (§7), and with nobody waiting
+   in that role it sends no `replacementUserId` and the slot opens for the next who accepts. For a core
+   member the window adds that their core slot with that character ends. **Cancel**, Escape and the
+   backdrop write nothing. The approved design
    (https://github.com/robpaolella/bureaucracy-forever/issues/613) decides the details.
 6. **Roster editor** — lists everyone in the guild on Discord; a rank change (on a main, or the
    rank select on a member without one) enqueues `member.roles.sync` for the Raider, Trial and
@@ -1930,6 +1941,15 @@ roster rows (the tick adds them only to future `SCHEDULED` raids), so "No respon
 the rows that exist.
 
 ## Contract follow-ups
+
+- **Officers' moves and "Over by N" on the raid page** (site https://github.com/robpaolella/bureaucracy-forever/issues/635):
+  §9.5's raid-detail line now describes the site's **Move to stand-by** window (who gets the slot), **Move
+  to roster** and the officers' "Over by N" pill, warning line and summary meter. Site screen only: the
+  route, its optional `replacementUserId` (§7) and every status are as built in
+  https://github.com/robpaolella/bureaucracy-forever/issues/616. Consumer: `bureaucracy-forever-discord-bot`
+  copies the §9.5 wording word for word into its `package/609-raid-standby` branch, with no code change
+  (the copy in https://github.com/robpaolella/bureaucracy-forever-discord-bot/issues/490's PR). The add-on
+  and helper (`ADDON-SPEC.md`) do not read §9.5.
 
 - **Give-up warnings on the site** (site https://github.com/robpaolella/bureaucracy-forever/issues/634):
   §9.5 now describes the site's "Give up your slot?" window. Site screen only: no endpoint, field,
