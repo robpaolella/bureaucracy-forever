@@ -254,6 +254,27 @@ describe('useSignup default character', () => {
     expect(hook.raids[0]).toMatchObject({ mine: 'absent', signupRole: 'ranged', counts: { healer: 2, ranged: 0 } });
   });
 
+  it('counts a core member\'s first Accept under the held core character, not the default', async () => {
+    await render([{ ...unanswered(), coreHold: true, coreCharacterId: 'main' }], true);
+    fetcher.mockReturnValueOnce(deferred().promise);
+    await act(async () => { hook.respond('raid', 'accept'); });
+    expect(hook.raids[0]).toMatchObject({ mine: 'accept', signupRole: 'healer', counts: { healer: 3, ranged: 0 } });
+  });
+
+  it('still counts under the default role for a member without a core hold', async () => {
+    await render([{ ...unanswered(), coreHold: false, coreCharacterId: null }], true);
+    fetcher.mockReturnValueOnce(deferred().promise);
+    await act(async () => { hook.respond('raid', 'accept'); });
+    expect(hook.raids[0]).toMatchObject({ signupRole: 'ranged', counts: { healer: 2, ranged: 1 } });
+  });
+
+  it('falls back to the default role when the held core character is not in the viewer\'s list', async () => {
+    await render([{ ...unanswered(), coreHold: true, coreCharacterId: 'gone' }], true);
+    fetcher.mockReturnValueOnce(deferred().promise);
+    await act(async () => { hook.respond('raid', 'accept'); });
+    expect(hook.raids[0]).toMatchObject({ signupRole: 'ranged', counts: { healer: 2, ranged: 1 } });
+  });
+
   it('takes the role from the reply when the guess was wrong', async () => {
     await render([unanswered()]);
     fetcher.mockResolvedValue(reply('accept', 'ranged', { healer: 2, ranged: 1 }));
