@@ -41,7 +41,7 @@ export const OFFICER_ACTIONS = {
   heading: 'Officer actions',
   headingManaging: 'Officer actions · Managing sign-ups',
   manage: 'Manage sign-ups',
-  manageHint: 'Shows answer controls on each row and on stand-by.',
+  manageHint: 'Shows answer controls and moves on each row and on stand-by.',
   edit: 'Edit raid',
   editTitle: 'Edit raid',
   save: 'Save changes',
@@ -120,6 +120,28 @@ export const STANDBY = {
   place: (n: number) => `Place ${n}`,
   moveToRoster: 'Move to roster',
   moved: (name: string) => `${name} moved to the roster`,
+};
+
+/** An officer moving a slot holder to stand-by and choosing who gets the slot (design 613, officer-move-*). */
+export const MOVE_OFF = {
+  button: 'Move to stand-by',
+  title: (name: string) => `Move ${name} to stand-by?`,
+  who: (role: string) => `Who gets the ${role} slot`,
+  next: 'Next in line',
+  social: 'Social',
+  place: (n: number) => `Place ${n}`,
+  after: (name: string) => `${name} gets a Discord message and stays on stand-by until an officer moves them back.`,
+  coreEnds: (name: string, character: string) => `${name}'s core slot with ${character} ends.`,
+  nobody: (plural: string, role: string) => `Nobody is on stand-by for ${plural}, so the ${role} slot opens. The next ${role} who accepts takes it.`,
+  cancel: 'Cancel',
+  moved: (name: string, taker: string | null, role: string) => (taker ? `${name} moved to stand-by; ${taker} took the ${role} slot` : `${name} moved to stand-by; the ${role} slot is open`),
+};
+
+/** "Over by N" for officers (SYNC-SPEC §3, §9.5): a role holding more members than slots. */
+export const OVER = {
+  pill: (n: number) => `Over by ${n}`,
+  note: (held: number, slots: number, label: string, plural: string, over: number) =>
+    `${held} ${plural} hold ${slots} slots, so ${plural} are over by ${over}. Move someone to stand-by, or add ${over === 1 ? `a ${label} slot` : `${over} ${label} slots`} in Edit raid.`,
 };
 
 /** The member's own place (SYNC-SPEC §8), as the pill beside their answer. */

@@ -27,7 +27,7 @@ function Page({ officer = true, past = false, cancelled = false }: { officer?: b
     <ToastHost>
       <ManageSignupsProvider>
         {officer && <OfficerActions raid={{ ...raid, cancelled }} members={[{ id: 'm', label: 'Mum' }]} past={past} threadUrl={null} fromSeries={false} template={null} templates={[]} lootOn={false} />}
-        <RosterByRole raidId="r" rows={[row('Rostered'), row('Quiet', { response: null }), row('Away', { response: 'absent' }), row('Held', { response: null, core: true, held: true })]} now="2030-01-02T00:00:00Z" canAnswerFor={live} showAttendance={past} officer={officer} posted open requirements={{ tank: 2, healer: 8, dps: 25 }} coreUnanswered={1} lockedIn={false} live={!past && !cancelled} />
+        <RosterByRole raidId="r" rows={[row('Rostered'), row('Quiet', { response: null }), row('Away', { response: 'absent' }), row('Held', { response: null, core: true, held: true })]} now="2030-01-02T00:00:00Z" canAnswerFor={live} showAttendance={past} officer={officer} posted open requirements={{ tank: 2, healer: 8, dps: 25 }} coreUnanswered={1} lockedIn={false} live={!past && !cancelled} canMove={live} standby={[row('Benched', { standing: 'BENCH' })]} />
         <StandbyCard raidId="r" rows={[row('Benched', { standing: 'BENCH' })]} showOrder={officer} officer={live} />
       </ManageSignupsProvider>
     </ToastHost>
@@ -38,6 +38,7 @@ const render = (props: React.ComponentProps<typeof Page> = {}) => act(async () =
 const switches = () => [...host.querySelectorAll<HTMLButtonElement>('button[role="switch"]')];
 const answers = () => host.querySelectorAll('select[aria-label^="Answer for"]');
 const button = (label: string) => [...host.querySelectorAll('button')].find((b) => b.textContent === label);
+const moveButtons = () => [...host.querySelectorAll('button')].filter((b) => b.textContent === 'Move to stand-by' && !b.closest('dialog'));
 const openLists = () => act(async () => host.querySelectorAll<HTMLButtonElement>('button[aria-expanded]').forEach((b) => b.click()));
 const flip = () => act(async () => switches()[0].click());
 
@@ -73,6 +74,13 @@ describe('Manage sign-ups', () => {
     expect(host.querySelector('form[aria-label="Answer for someone not listed"]')).not.toBeNull();
     expect(button('Move to roster')).toBeDefined();
     expect(button('Nudge core members')).toBeDefined();
+  });
+
+  it('on: slot rows with an answer get Move to stand-by, and rows without one do not', async () => {
+    await render();
+    expect(moveButtons()).toHaveLength(0);
+    await flip();
+    expect(moveButtons()).toHaveLength(1);
   });
 
   it('turning it off again hides the controls; a fresh mount starts off', async () => {
@@ -117,5 +125,6 @@ describe('Manage sign-ups', () => {
     expect(switches()).toHaveLength(0);
     expect(answers()).toHaveLength(0);
     expect(button('Move to roster')).toBeUndefined();
+    expect(moveButtons()).toHaveLength(0);
   });
 });
