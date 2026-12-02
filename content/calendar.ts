@@ -43,6 +43,35 @@ export const SCHEDULE_FORM = {
   closeSignups: 'Close sign-ups before the start',
   closeSignupsOn: (guild: string, mine: string | null, before: string) => `Sign-ups close at ${guild} guild time${mine ? ` (${mine} yours)` : ''}, ${before} before the start.`,
   closeSignupsOff: 'Sign-ups stay open until the start.',
+  lockIn: 'Roster lock-in (hours before)',
+  lockInHint: (when: string, before: string) => `Lock-in at ${when}, ${before} before the start. Can't be later than sign-ups close.`,
+  lockInHintBare: "Can't be later than sign-ups close.",
+};
+
+/** The core members picker in the schedule and edit forms (design 613). */
+export const CORE_PICKER = {
+  legend: 'Core members',
+  hint: 'Optional. Each core character holds a slot in its role until roster lock-in. One character per member.',
+  picked: (n: number) => `${n} picked`,
+  rolePicked: (n: number, slots: number) => `${n} of ${slots} picked`,
+  over: (n: number) => `Over by ${n}`,
+  nonePicked: 'None picked.',
+  loading: 'Loading the roster…',
+  loadFailed: "Couldn't load the roster — close this and try again.",
+  windowTitle: (plural: string) => `Core ${plural}`,
+  windowHint: 'Raiders, Trials and Officers. One character per member.',
+  filterLabel: (plural: string) => `Filter ${plural}`,
+  filterPlaceholder: 'Filter by character or member',
+  noMatch: (role: string, query: string) => `No ${role} matches “${query}”.`,
+  done: 'Done',
+  otherPicked: (name: string, role: string) => `${name} is picked as ${role}`,
+  overBox: (n: number, plural: string, slots: number) =>
+    `${n} core ${plural} for ${slots} ${slots === 1 ? 'slot' : 'slots'}. Core members always get in, so ${plural} will be over by ${n - slots}.`,
+  removeAsk: (member: string, character: string) => `${member} is Tentative. Removing ${character} moves them to stand-by.`,
+  keep: 'Keep',
+  remove: 'Remove',
+  roles: { tank: { plural: 'Tanks', singular: 'Tank' }, healer: { plural: 'Healers', singular: 'Healer' }, dps: { plural: 'DPS', singular: 'DPS' } },
+  ranks: { officer: 'Officer', raider: 'Raider', trial: 'Trial', social: 'Social' },
 };
 
 export function scheduledToast(name: string, weekday: string): string {
