@@ -113,8 +113,8 @@ export async function runTick(now = new Date()): Promise<TickCounts> {
   counts.generated = await generateInstances(now, roster);
 
   // 1b. Roster changes: add new roster members to every future SCHEDULED raid; drop the
-  // unanswered rows of anyone who left the roster. Answered rows are kept.
-  const future = await db.raid.findMany({ where: { status: 'SCHEDULED', startsAt: { gt: now } }, select: { id: true, signups: { select: { userId: true, response: true, standing: true } } } });
+  // unanswered rows of anyone who left the roster. Answered rows and rows an officer moved are kept.
+  const future = await db.raid.findMany({ where: { status: 'SCHEDULED', startsAt: { gt: now } }, select: { id: true, signups: { select: { userId: true, response: true, standing: true, movedOffAt: true } } } });
   const rosterSet = new Set(roster);
   for (const raid of future) {
     const have = new Set(raid.signups.map((s) => s.userId));
@@ -123,9 +123,9 @@ export async function runTick(now = new Date()): Promise<TickCounts> {
       await db.signup.createMany({ data: (await rosterSignups(missing)).map((signup) => ({ raidId: raid.id, ...signup })), skipDuplicates: true });
       counts.rosterAdded += missing.length;
     }
-    const gone = raid.signups.filter((s) => s.standing === 'ROSTER' && s.response === null && !rosterSet.has(s.userId)).map((s) => s.userId);
+    const gone = raid.signups.filter((s) => s.standing === 'ROSTER' && s.response === null && s.movedOffAt === null && !rosterSet.has(s.userId)).map((s) => s.userId);
     if (gone.length > 0) {
-      const removed = await db.signup.deleteMany({ where: { raidId: raid.id, userId: { in: gone }, response: null } });
+      const removed = await db.signup.deleteMany({ where: { raidId: raid.id, userId: { in: gone }, response: null, movedOffAt: null } });
       counts.rosterRemoved += removed.count;
     }
   }
