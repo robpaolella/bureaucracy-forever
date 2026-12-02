@@ -19,23 +19,19 @@ type Props = {
   absent: DetailRow[];
   /** Officers get "Answer for them" under each name once Manage sign-ups is on. */
   canAnswerFor: boolean;
-  /** Officers get "Nudge in Discord" while the raid is open and posted. */
-  officer: boolean;
-  posted: boolean;
-  open: boolean;
 };
 
 /** The two collapsible lists under the role groups (SYNC-SPEC §9.5): roster members who have not answered, and those who declined. Closed until opened. */
-export function RosterLists({ raidId, noResponse, absent, canAnswerFor, officer, posted, open }: Props) {
+export function RosterLists({ raidId, noResponse, absent, canAnswerFor }: Props) {
   return (
     <div className="flex flex-col gap-3 pt-2">
-      <Disclosure id="list-noresponse" title={ROSTER.noResponse} rows={noResponse} empty={UNANSWERED.empty} raidId={raidId} canAnswerFor={canAnswerFor} action={officer && open && noResponse.length > 0 ? <Nudge raidId={raidId} count={noResponse.length} posted={posted} /> : null} />
-      <Disclosure id="list-absent" title={ROSTER.absent} rows={absent} empty={ROSTER.noAbsent} raidId={raidId} canAnswerFor={canAnswerFor} action={null} />
+      <Disclosure id="list-noresponse" title={ROSTER.noResponse} rows={noResponse} empty={UNANSWERED.empty} raidId={raidId} canAnswerFor={canAnswerFor} />
+      <Disclosure id="list-absent" title={ROSTER.absent} rows={absent} empty={ROSTER.noAbsent} raidId={raidId} canAnswerFor={canAnswerFor} />
     </div>
   );
 }
 
-function Disclosure({ id, title, rows, empty, raidId, canAnswerFor, action }: { id: string; title: string; rows: DetailRow[]; empty: string; raidId: string; canAnswerFor: boolean; action: React.ReactNode }) {
+function Disclosure({ id, title, rows, empty, raidId, canAnswerFor }: { id: string; title: string; rows: DetailRow[]; empty: string; raidId: string; canAnswerFor: boolean }) {
   const [expanded, setExpanded] = useState(false);
   if (rows.length === 0) {
     return (
@@ -64,7 +60,6 @@ function Disclosure({ id, title, rows, empty, raidId, canAnswerFor, action }: { 
             <span className="tabular font-normal text-fg-3">{rows.length}</span>
           </button>
         </h3>
-        {action}
       </div>
       {expanded && (
         <ul id={id} className="grid gap-x-6 border-t border-line px-4 py-2 md:grid-cols-2">
@@ -101,8 +96,8 @@ function CompactItem({ raidId, row, canAnswerFor }: { raidId: string; row: Detai
   );
 }
 
-/** "Nudge in Discord": mentions everyone still waiting, in the raid thread. */
-function Nudge({ raidId, count, posted }: { raidId: string; count: number; posted: boolean }) {
+/** "Nudge core members": DMs the core members who haven't answered. It sits on the roster heading, not on a list (design 613). */
+export function Nudge({ raidId, count, posted }: { raidId: string; count: number; posted: boolean }) {
   const router = useRouter();
   const toast = useToast();
   const [busy, setBusy] = useState(false);
@@ -127,7 +122,7 @@ function Nudge({ raidId, count, posted }: { raidId: string; count: number; poste
   }
 
   return (
-    <Button variant="secondary" size="sm" loading={busy} disabled={!posted} title={posted ? UNANSWERED.nudgeHint : UNANSWERED.noThread} onClick={nudge}>
+    <Button variant="secondary" size="sm" loading={busy} disabled={!posted} title={posted ? UNANSWERED.nudgeHint(count) : UNANSWERED.noThread} onClick={nudge}>
       {UNANSWERED.nudge}
     </Button>
   );

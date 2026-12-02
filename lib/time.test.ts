@@ -168,6 +168,7 @@ describe('viewerTime', () => {
       label: 'Sunday 18 Oct, 1:00 AM EDT, Saturday 17 Oct, 10:00 PM guild time (PDT)',
     });
     expect(viewerTime(late, 0, null, 'en-US', { date: true }).text).toBe('Saturday 17 Oct, 10:00 PM PDT');
+    expect(viewerTime(late, 0, null, 'en-US', { date: 'short' }).text).toBe('Sat, Oct 17 · 10:00 PM PDT');
   });
 
   it('shows the guild zone abbreviation once when the viewer is in guild time', () => {

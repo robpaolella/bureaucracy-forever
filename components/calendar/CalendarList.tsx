@@ -12,6 +12,7 @@ import { isTonight, isUpcoming, raidWeekday, responseToast, type RaidCard, type 
 import { MonthGrid } from './MonthGrid';
 import { AVAILABILITY_PROMPT, CALENDAR_EMPTY, CALENDAR_PAST_EMPTY, MONTH, SAVE_FAILED, SCHEDULE_RAID, scheduledToast } from '@/content/calendar';
 import { useCharacterQuestion, type QuestionCharacter } from '@/components/raid/CharacterQuestion';
+import { GiveUpSlotModal } from '@/components/raid/GiveUpSlotModal';
 import { RaidCardRow } from './RaidCardRow';
 import { useSignup } from './useSignup';
 
@@ -69,12 +70,15 @@ export function CalendarList({ raids: initial, viewer, characters, defaultCharac
       // Accept or Tentative may then open the reserves window, which takes over the line and Undo.
       // An undo never prompts, and it stops a prompt still loading for the answer it reverted.
       void afterAnswer(raid, undone ? null : response, { text: copy.title, onUndo: undo }).then((opened) => { if (opened) setToast((shown) => (shown === toast ? null : shown)); });
+      // The slots and the viewer's place depend on everyone else's answers: take them from the server.
+      router.refresh();
     },
-    [zone, afterAnswer],
+    [zone, afterAnswer, router],
   );
-  const { raids, respond, madeDefault } = useSignup(initial, viewer.raidRole, onResult, { characters, defaultId: defaultCharacterId });
+  const { raids, respond, madeDefault, warning, confirmWarning, dismissWarning } = useSignup(initial, viewer.raidRole, onResult, { characters, defaultId: defaultCharacterId });
   const { answer, question } = useCharacterQuestion(characters, madeDefault ?? defaultCharacterId, respond);
 
+  const warnedRaid = warning ? raids.find((r) => r.id === warning.raidId) : undefined;
   const canRespond = viewer.role !== 'social';
   // Sorted from the server's cards, then the optimistic answers laid on top: answering the
   // top "needs your answer" row must not move it under the pointer until the next load.
@@ -160,6 +164,7 @@ export function CalendarList({ raids: initial, viewer, characters, defaultCharac
 
       {schedule && <ScheduleRaidModal open={scheduling} initial={schedule.initial} templates={schedule.templates} lootOn={schedule.lootOn} openUntilStart={schedule.openUntilStart} onClose={closeSchedule} onScheduled={onScheduled} />}
       {question}
+      <GiveUpSlotModal warning={warning && { text: warning.text, raid: warnedRaid }} onKeep={dismissWarning} onConfirm={confirmWarning} />
       {reserveWindow}
       <Toast toast={toast} onDismiss={() => setToast(null)} />
     </div>

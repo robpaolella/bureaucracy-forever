@@ -49,4 +49,12 @@ describe('local-only connection details', () => {
     expect(childEnvironment(url, { VERIFY_BOT_SECRET: '  made-up \n' }).BOT_SHARED_SECRET).toBe('made-up');
     for (const blank of ['', '   ']) expect(childEnvironment(url, { VERIFY_BOT_SECRET: blank }).BOT_SHARED_SECRET).toBe('');
   });
+  it('blanks the Discord role ids unless made-up VERIFY_DISCORD_ROLE_* values are set', () => {
+    const url = localUrl('12345');
+    const real = { DISCORD_ROLE_OFFICER: 'real', DISCORD_ROLE_MEMBER: 'real', DISCORD_ROLE_RAIDER: 'real', DISCORD_ROLE_TRIAL: 'real', DISCORD_ROLE_SOCIAL: 'real', DISCORD_ROLE_GUEST: 'real' };
+    const blank = childEnvironment(url, real);
+    for (const key of Object.keys(real)) expect(blank[key]).toBe('');
+    const made = childEnvironment(url, { ...real, VERIFY_DISCORD_ROLE_OFFICER: ' 91 ', VERIFY_DISCORD_ROLE_MEMBER: '92', VERIFY_DISCORD_ROLE_RAIDER: '93', VERIFY_DISCORD_ROLE_TRIAL: '94', VERIFY_DISCORD_ROLE_SOCIAL: '95' });
+    expect([made.DISCORD_ROLE_OFFICER, made.DISCORD_ROLE_MEMBER, made.DISCORD_ROLE_RAIDER, made.DISCORD_ROLE_TRIAL, made.DISCORD_ROLE_SOCIAL, made.DISCORD_ROLE_GUEST]).toEqual(['91', '92', '93', '94', '95', '']);
+  });
 });

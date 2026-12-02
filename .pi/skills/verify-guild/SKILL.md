@@ -96,7 +96,13 @@ settings file, and never printed. Then send bearer-authenticated requests per
 to pull jobs, and `POST "$BASE/api/bot/outbox/<id>/ack"` with `{"ok":true}` or
 `{"ok":false,"error":"..."}` to report. Limits: local only, against the throwaway
 database; this is a real client action through the real API, not a database write, so
-it is allowed. Record each request and response in `notes.md`. Doctor passes with or
+it is allowed. Record each request and response in `notes.md`.
+
+Members syncing (`POST /api/bot/members/sync`, for example a member leaving) also needs
+role ids. Export made-up ones before Launch, never real ids (the launcher blanks the
+real ones): `VERIFY_DISCORD_ROLE_OFFICER`, `_MEMBER`, `_RAIDER`, `_TRIAL`, `_SOCIAL`
+(any distinct numbers), and build the snapshot's `roles` from them. A full snapshot
+that leaves a member out marks them as having left the guild. Doctor passes with or
 without the variable. Without it, expect 503.
 
 ## Evidence

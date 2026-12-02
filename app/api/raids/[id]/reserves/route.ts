@@ -12,7 +12,7 @@ import { isUniqueViolation } from '../../../_loot';
 import { jsonBody, NO_STORE } from '../../../_officer';
 
 class ReserveRefusal extends Error {
-  constructor(readonly status: number, reason: string) { super(reason); }
+  constructor(readonly status: number, reason: string, readonly needsConfirm = false) { super(reason); }
 }
 
 const GUILD_MEMBERS_ONLY = 'Loot reserves are for guild members.';
@@ -44,7 +44,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
 
 /**
  * PUT /api/raids/[id]/reserves — set (or, with two nulls, clear) a member's hard and soft
- * reserve for this raid. Body `{ characterId, hr, sr, forUserId? }`; `forUserId` is an
+ * reserve for this raid. Body `{ characterId, hr, sr, forUserId?, confirm? }`; a member's own switch that gives up their slot is refused with 409 `{ error: <warning>, needsConfirm: true }` until `confirm: true` (SYNC-SPEC §7, Go-ahead); `forUserId` is an
  * officer setting someone else's, which also works after the reserve lock
  * (lib/loot-rules.ts decideReserve). The unique indexes on Reserve back the rules up. A raid with
  * reserves switched off refuses every save, read under the tier lock its setter also takes.
@@ -61,6 +61,7 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
   const sr = itemOrNull(body.sr);
   const characterId = typeof body.characterId === 'string' ? body.characterId : '';
   if (hr === undefined || sr === undefined || !characterId) return NextResponse.json({ error: 'Pick a character and items.' }, { status: 400, headers: NO_STORE });
+  if (body.confirm !== undefined && typeof body.confirm !== 'boolean') return NextResponse.json({ error: 'confirm must be true or false.' }, { status: 400, headers: NO_STORE });
   const forUserId = typeof body.forUserId === 'string' && body.forUserId ? body.forUserId : null;
   if (forUserId && !officer) return NextResponse.json({ error: 'Officers only.' }, { status: 403, headers: NO_STORE });
 
@@ -68,8 +69,8 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
   const raid = await db.raid.findUnique({ where: { id: raidId }, select: { startsAt: true, cancelledAt: true, templateId: true } });
   if (!raid) return NextResponse.json({ error: 'No such raid.' }, { status: 404, headers: NO_STORE });
   const target = forUserId
-    ? await db.user.findUnique({ where: { id: forUserId }, select: { id: true, characters: { select: { id: true } } } })
-    : await db.user.findUnique({ where: { discordId: session.discordId }, select: { id: true, characters: { select: { id: true } } } });
+    ? await db.user.findUnique({ where: { id: forUserId }, select: { id: true, discordId: true, characters: { select: { id: true } } } })
+    : await db.user.findUnique({ where: { discordId: session.discordId }, select: { id: true, discordId: true, characters: { select: { id: true } } } });
   if (!target) return NextResponse.json({ error: forUserId ? 'No such member.' : 'Sign up as Accept or Tentative to reserve.' }, { status: forUserId ? 404 : 409, headers: NO_STORE });
 
   const items = raid.templateId ? await tableItemIds(raid.templateId) : new Set<number>();
@@ -90,8 +91,10 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
       let removed: RemovedReserve[] = [];
       // Clearing picks changes no character; legacy mismatched reserves must remain clearable.
       if (rows.length > 0 && (!brought || characterBrought(brought)?.id !== characterId)) {
-        const switched = await switchCharacterInTransaction(tx, { raidId, userId: target.id, characterId, actor: { role: session.role }, officerOverride: officer && !!forUserId && target.id !== setById });
-        if (!switched.ok) throw new ReserveRefusal(switched.status, switched.reason);
+        const switched = await switchCharacterInTransaction(tx, { raidId, userId: target.id, characterId, actor: { role: session.role }, officerOverride: officer && !!forUserId && target.id !== setById,
+          // The member's own switch that gives up a slot needs their go-ahead, as on the character route.
+          goAhead: target.discordId === session.discordId ? { confirmed: body.confirm === true } : undefined });
+        if (!switched.ok) throw new ReserveRefusal(switched.status, switched.reason, 'needsConfirm' in switched);
         removed = switched.removed;
       }
       const signup = await tx.signup.findUnique({ where, select: { response: true } });
@@ -118,7 +121,7 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
     }, { isolationLevel: 'ReadCommitted' });
     return NextResponse.json({ hr, sr, characterId, removed }, { headers: NO_STORE });
   } catch (e) {
-    if (e instanceof ReserveRefusal) return NextResponse.json({ error: e.message }, { status: e.status, headers: NO_STORE });
+    if (e instanceof ReserveRefusal) return NextResponse.json({ error: e.message, ...(e.needsConfirm && { needsConfirm: true }) }, { status: e.status, headers: NO_STORE });
     // decideReserve already refused the same item twice, so this is two saves racing.
     if (isUniqueViolation(e)) return NextResponse.json({ error: 'Your reserves changed at the same moment. Reload and try again.' }, { status: 409, headers: NO_STORE });
     throw e;

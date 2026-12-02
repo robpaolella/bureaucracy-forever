@@ -15,8 +15,8 @@ type Props = {
   /** Show this zone instead of the viewer's: an availability week shows the zone it was painted in. */
   zone?: string;
   weekday?: ViewerTimeOptions['weekday'];
-  /** Lead each time with its long date ("Saturday 17 Oct, 10:00 PM EDT"). */
-  date?: boolean;
+  /** Lead each time with its long date ("Saturday 17 Oct, 10:00 PM EDT"), or with 'short' a short one ("Wed, Dec 2 · 10:00 PM EDT"). */
+  date?: boolean | 'short';
   /**
    * For a row label in a grid, under a header that names the zone: no zone name, and the
    * popup is placed against the viewport so the grid's scroll box cannot clip it.

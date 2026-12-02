@@ -60,7 +60,7 @@ describe.skipIf(process.env.SIGNUP_DEFAULT_INTEGRATION !== '1')('default sign-up
   beforeEach(async () => {
     await pool.query('TRUNCATE "User", "Raid", "RaidTemplate", "OutboxJob" CASCADE');
     for (const [id, role] of [['member', 'MEMBER'], ['stranger', 'MEMBER'], ['officer', 'OFFICER']] as const) {
-      await db.user.create({ data: { id, discordId: id, discordName: id, role, inGuild: true } });
+      await db.user.create({ data: { id, discordId: id, discordName: id, role, rank: 'RAIDER', inGuild: true } });
     }
     for (const [id, userId, isMain, raidRole] of [['main', 'member', true, 'TANK'], ['alt', 'member', false, 'HEALER'], ['alt2', 'member', false, 'HEALER'], ['foreign', 'stranger', true, 'TANK']] as const) {
       await db.character.create({ data: { id, userId, name: id, isMain, raidRole, class: 'WARRIOR', spec: 'Sample' } });
@@ -172,7 +172,7 @@ describe.skipIf(process.env.SIGNUP_DEFAULT_INTEGRATION !== '1')('default sign-up
       await setDefault('main');
       await db.lootItem.create({ data: { id: 1, name: 'Sample', quality: 4, icon: 'sample', tooltipHtml: '', source: 'FOREVER', fetchedAt: new Date() } });
       await db.reserve.create({ data: { raidId: 'raid', userId: 'member', characterId: 'alt', itemId: 1, kind: 'SR' } });
-      expect((await web({ response: 'absent' })).status).toBe(200);
+      expect((await web({ response: 'absent', confirm: true })).status).toBe(200);
       const result = await web({ response: 'accept', keepCharacter: true });
       expect(result).toMatchObject({ status: 200, body: { response: 'accept', characterId: 'alt' } });
       expect(await row()).toMatchObject({ response: 'ACCEPT', characterId: 'alt' });
@@ -182,7 +182,7 @@ describe.skipIf(process.env.SIGNUP_DEFAULT_INTEGRATION !== '1')('default sign-up
     it('a plain Absent then Accept (no keepCharacter) still brings the default', async () => {
       await db.signup.update({ where: { raidId_userId: { raidId: 'raid', userId: 'member' } }, data: { response: 'ACCEPT', characterId: 'alt' } });
       await setDefault('main');
-      expect((await web({ response: 'absent' })).status).toBe(200);
+      expect((await web({ response: 'absent', confirm: true })).status).toBe(200);
       expect((await web({ response: 'accept' })).status).toBe(200);
       expect(await brought()).toBe('main');
     });

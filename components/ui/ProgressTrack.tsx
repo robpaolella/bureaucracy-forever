@@ -9,6 +9,8 @@ type Props = {
   className?: string;
   /** Fetching uses teal and the native progressbar role; requirement meters keep their status tones. */
   variant?: 'requirement' | 'fetch';
+  /** Forces the warn fill, for a role over its number. */
+  tone?: 'warn';
 };
 
 /**
@@ -16,9 +18,9 @@ type Props = {
  * met, `warn` when short and `stop` at zero, and the numbers always sit beside it, so the
  * colour is never the only signal.
  */
-export function ProgressTrack({ value, max, label, className, variant = 'requirement' }: Props) {
+export function ProgressTrack({ value, max, label, className, variant = 'requirement', tone: forced }: Props) {
   const ratio = max <= 0 ? 1 : Math.min(1, value / max);
-  const tone = variant === 'fetch' ? 'bg-teal' : value <= 0 ? 'bg-stop' : value >= max ? 'bg-ok' : 'bg-warn';
+  const tone = variant === 'fetch' ? 'bg-teal' : forced === 'warn' ? 'bg-warn' : value <= 0 ? 'bg-stop' : value >= max ? 'bg-ok' : 'bg-warn';
   return (
     <div
       role={variant === 'fetch' ? 'progressbar' : 'meter'}

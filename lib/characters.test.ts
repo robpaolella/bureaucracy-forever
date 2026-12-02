@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Prisma } from '@/lib/generated/prisma/client';
 
-const mocks = vi.hoisted(() => ({ transaction: vi.fn(), lookup: vi.fn() }));
+const mocks = vi.hoisted(() => ({ transaction: vi.fn(), lookup: vi.fn(), settled: vi.fn() }));
 vi.mock('@/lib/db', () => ({ db: { $transaction: mocks.transaction } }));
 vi.mock('@/lib/armory-store', () => ({ queueLevelLookup: mocks.lookup }));
 vi.mock('@/lib/roles-sync', () => ({ refreshPostedRaidsForCharacter: vi.fn() }));
+// Records which writes settle sign-ups, then runs the write; the slot rules are tested on PostgreSQL.
+vi.mock('@/lib/signup-fill', () => ({ settleSignups: (tx: unknown, userIds: string[], change: () => unknown) => { mocks.settled(tx, userIds); return change(); } }));
 import { addAlt, addMain, changeMain, editCharacter, removeCharacter } from './characters';
 
 const valid = { name: 'Sample Name', wowClass: 'paladin', spec: 'Protection', role: 'tank' };
@@ -159,6 +161,29 @@ describe('member.classes.sync', () => {
     tx.character.count.mockResolvedValue(1);
     expect(await removeCharacter('member', 'main')).toMatchObject({ status: 409, reason: 'main' });
     expect(tx.outboxJob.create).not.toHaveBeenCalled();
+  });
+  it('settles the member\'s sign-ups around a raid-role change, a deletion and a first main, and only those (#624)', async () => {
+    tx.character.findFirst.mockResolvedValueOnce(druidMain).mockResolvedValueOnce(null);
+    tx.character.update.mockResolvedValue({ ...druidMain, raidRole: 'HEALER' });
+    await editCharacter('member', 'main', { ...valid, wowClass: 'druid', spec: 'Restoration', role: 'healer' });
+    expect(mocks.settled).toHaveBeenCalledExactlyOnceWith(tx, ['member']);
+    mocks.settled.mockClear();
+    tx.character.findFirst.mockResolvedValueOnce(druidMain).mockResolvedValueOnce(null);
+    tx.character.update.mockResolvedValue({ ...druidMain, name: 'Fresh Name' });
+    await editCharacter('member', 'main', { ...valid, name: 'Fresh Name', wowClass: 'druid', spec: 'Feral', role: 'tank' });
+    tx.character.create.mockResolvedValue({ id: 'alt', class: 'MAGE', isMain: false });
+    await addAlt('member', { ...valid, wowClass: 'mage', spec: 'Frost', role: 'ranged' });
+    expect(mocks.settled).not.toHaveBeenCalled();
+    tx.character.findFirst.mockResolvedValue({ ...druidMain, isMain: false });
+    tx.character.delete.mockResolvedValue({ ...druidMain, isMain: false });
+    expect(await removeCharacter('member', 'alt')).toMatchObject({ status: 200 });
+    expect(mocks.settled).toHaveBeenCalledExactlyOnceWith(tx, ['member']);
+    mocks.settled.mockClear();
+    tx.user.findUnique.mockResolvedValue({ rank: 'RAIDER', characters: [] });
+    tx.character.findFirst.mockResolvedValue(null);
+    tx.character.create.mockResolvedValue({ id: 'main', class: 'PALADIN', isMain: true });
+    expect(await addMain('member', valid)).toMatchObject({ status: 201 });
+    expect(mocks.settled).toHaveBeenCalledExactlyOnceWith(tx, ['member']);
   });
 });
 

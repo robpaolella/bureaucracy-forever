@@ -40,7 +40,7 @@ describe('DELETE /api/raids/[id]', () => {
     const res = await call();
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ id: 'r1', name: 'Molten Core', deleted: true });
-    expect(mocks.deleteRaid).toHaveBeenCalledWith({ where: { id: 'r1' } });
+    expect(mocks.deleteRaid).toHaveBeenCalledWith({ where: { id: 'r1' }, select: { discordThreadId: true, discordMessageId: true, officerThreadId: true } });
   });
 
   it('refuses a raid that has loot recorded', async () => {

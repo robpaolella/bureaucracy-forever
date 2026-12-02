@@ -22,7 +22,7 @@ describe.skipIf(process.env.CHARACTERS_INTEGRATION !== '1')('character rules on 
   let container: string, pool: Pool, db: PrismaClient;
   const docker = (...args: string[]) => execFileSync('docker', args, { encoding: 'utf8', timeout: 120_000 }).trim();
   const member = (id: string, main = true) => db.user.create({ data: {
-    id, discordId: id, discordName: id, rank: 'RAIDER',
+    id, discordId: id, discordName: id, rank: 'RAIDER', inGuild: true,
     characters: main ? { create: { name: `${id} Main`, class: 'PALADIN', spec: 'Protection', raidRole: 'TANK' } } : undefined,
   }, include: { characters: true } });
   const raid = (id: string, userId: string, characterId: string | null, posted = true, status: 'SCHEDULED' | 'LOCKED' | 'DONE' = 'SCHEDULED') => db.raid.create({ data: {

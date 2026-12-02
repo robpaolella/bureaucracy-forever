@@ -131,7 +131,7 @@ describe('useSignup character switches', () => {
     expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({ response: 'absent' });
     fetcher.mockResolvedValue(response(200, { response: 'accept', counts: ZERO_COUNTS }));
     await act(async () => { hook.undo('raid'); });
-    expect(JSON.parse(fetcher.mock.calls[1][1].body)).toEqual({ response: 'accept', keepCharacter: true });
+    expect(JSON.parse(fetcher.mock.calls[1][1].body)).toEqual({ response: 'accept', keepCharacter: true, confirm: true });
   });
 
   it('prevents overlapping switches and answers on the same raid', async () => {
@@ -254,6 +254,36 @@ describe('useSignup default character', () => {
     expect(hook.raids[0]).toMatchObject({ mine: 'absent', signupRole: 'ranged', counts: { healer: 2, ranged: 0 } });
   });
 
+  it('counts a core member\'s first Accept under the held core character, not the default', async () => {
+    await render([{ ...unanswered(), coreHold: true, coreCharacterId: 'main' }], true);
+    fetcher.mockReturnValueOnce(deferred().promise);
+    await act(async () => { hook.respond('raid', 'accept'); });
+    expect(hook.raids[0]).toMatchObject({ mine: 'accept', signupRole: 'healer', counts: { healer: 3, ranged: 0 } });
+  });
+
+  it('counts under the held core character even when the member has no default', async () => {
+    const noDefault = { characters: defaults.characters, defaultId: null };
+    function NoDefault() { const state = useSignup([{ ...unanswered(), signupRole: 'ranged', coreHold: true, coreCharacterId: 'main' }], 'ranged', onResult, noDefault); useLayoutEffect(() => { hook = state; }); return null; }
+    await act(async () => root.render(<NoDefault />));
+    fetcher.mockReturnValueOnce(deferred().promise);
+    await act(async () => { hook.respond('raid', 'accept'); });
+    expect(hook.raids[0]).toMatchObject({ signupRole: 'healer', counts: { healer: 3 } });
+  });
+
+  it('still counts under the default role for a member without a core hold', async () => {
+    await render([{ ...unanswered(), coreHold: false, coreCharacterId: null }], true);
+    fetcher.mockReturnValueOnce(deferred().promise);
+    await act(async () => { hook.respond('raid', 'accept'); });
+    expect(hook.raids[0]).toMatchObject({ signupRole: 'ranged', counts: { healer: 2, ranged: 1 } });
+  });
+
+  it('falls back to the default role when the held core character is not in the viewer\'s list', async () => {
+    await render([{ ...unanswered(), coreHold: true, coreCharacterId: 'gone' }], true);
+    fetcher.mockReturnValueOnce(deferred().promise);
+    await act(async () => { hook.respond('raid', 'accept'); });
+    expect(hook.raids[0]).toMatchObject({ signupRole: 'ranged', counts: { healer: 2, ranged: 1 } });
+  });
+
   it('takes the role from the reply when the guess was wrong', async () => {
     await render([unanswered()]);
     fetcher.mockResolvedValue(reply('accept', 'ranged', { healer: 2, ranged: 1 }));
@@ -273,5 +303,71 @@ describe('useSignup default character', () => {
     fetcher.mockResolvedValue(reply('tentative', 'healer', { healer: 1 }));
     await act(async () => { hook.respond('raid', 'tentative'); });
     expect(hook.raids[0]).toMatchObject({ signupRole: 'healer', counts: { healer: 1, ranged: 0 } });
+  });
+});
+
+describe('useSignup give-up warning', () => {
+  const refusal = (error: string) => response(409, { error, needsConfirm: true });
+  const TEXT = 'Switching to Tentative gives up your Healer slot. It may go to someone on stand-by.';
+  const bodies = () => fetcher.mock.calls.map((call) => JSON.parse(call[1].body));
+
+  it('sends the answer without confirm, reverts, and holds the warning', async () => {
+    fetcher.mockResolvedValue(refusal(TEXT));
+    await render();
+    await act(async () => { hook.respond('raid', 'tentative'); });
+    expect(bodies()).toEqual([{ response: 'tentative' }]);
+    expect(hook.warning).toMatchObject({ raidId: 'raid', text: TEXT });
+    expect(hook.raids[0]).toEqual(card());
+    expect(hook.pending.size).toBe(0);
+    expect(onResult).not.toHaveBeenCalled();
+    await act(async () => { hook.undo('raid'); }); // nothing was changed, so there is nothing to undo
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it('dismissing writes nothing; confirming sends the same answer with confirm', async () => {
+    fetcher.mockResolvedValueOnce(refusal(TEXT)).mockResolvedValueOnce(refusal(TEXT)).mockResolvedValueOnce(response(200, { response: 'tentative', counts: ZERO_COUNTS }));
+    await render();
+    await act(async () => { hook.respond('raid', 'tentative'); });
+    await act(async () => { hook.dismissWarning(); });
+    expect(hook.warning).toBeNull();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    await act(async () => { hook.respond('raid', 'tentative'); });
+    await act(async () => { hook.confirmWarning(); });
+    expect(hook.warning).toBeNull();
+    expect(bodies()).toEqual([{ response: 'tentative' }, { response: 'tentative' }, { response: 'tentative', confirm: true }]);
+    expect(onResult).toHaveBeenCalledWith(true, expect.anything(), 'tentative', expect.any(Function), false);
+  });
+
+  it('puts a refused answer back on what the server last confirmed, not on a queued answer', async () => {
+    const first = deferred();
+    fetcher.mockReturnValueOnce(first.promise).mockResolvedValueOnce(refusal(TEXT)).mockResolvedValueOnce(response(200, { response: 'absent', counts: ZERO_COUNTS }));
+    await render();
+    await act(async () => { hook.respond('raid', 'tentative'); });
+    await act(async () => { hook.respond('raid', 'absent'); });
+    await act(async () => { first.resolve(refusal(TEXT)); });
+    expect(hook.warning).toMatchObject({ raidId: 'raid' });
+    expect(hook.raids[0]).toEqual(card()); // Keep my slot leaves the saved answer, not the unsaved Tentative
+    await act(async () => { hook.confirmWarning(); });
+    expect(bodies().slice(1)).toEqual([{ response: 'absent' }, { response: 'absent', confirm: true }]);
+    fetcher.mockResolvedValueOnce(response(200, { response: 'accept', counts: ZERO_COUNTS }));
+    await act(async () => { hook.undo('raid'); });
+    expect(bodies()[3]).toEqual({ response: 'accept', keepCharacter: true, confirm: true }); // Undo goes back to the saved Accept
+  });
+
+  it('treats a 409 without needsConfirm as an ordinary refusal', async () => {
+    fetcher.mockResolvedValue(response(409, { error: 'Sign-ups are locked.' }));
+    await render();
+    await act(async () => { hook.respond('raid', 'tentative'); });
+    expect(hook.warning).toBeNull();
+    expect(onResult).toHaveBeenCalledWith(false, expect.anything(), 'tentative', expect.any(Function), false, 'Sign-ups are locked.');
+  });
+
+  it('reports needsConfirm on a character switch without writing, and confirm sends it', async () => {
+    fetcher.mockResolvedValueOnce(refusal(TEXT)).mockResolvedValueOnce(response());
+    await render();
+    await act(async () => { expect(await hook.switchCharacter('raid', 'alt', 'ranged')).toEqual({ ok: false, status: 409, error: TEXT, needsConfirm: true }); });
+    expect(hook.raids[0]).toEqual(card());
+    await act(async () => { await hook.switchCharacter('raid', 'alt', 'ranged', true); });
+    expect(bodies()).toEqual([{ characterId: 'alt' }, { characterId: 'alt', confirm: true }]);
   });
 });

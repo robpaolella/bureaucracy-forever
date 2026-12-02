@@ -7,14 +7,18 @@ export const BACK_TO_CALENDAR = 'Back to the calendar';
 
 export const SUMMARY = {
   heading: 'Sign-ups',
-  acceptedOf: 'accepted of',
-  needed: 'needed',
+  slotsFilled: 'slots filled',
+  of: 'of',
+  onStandby: (n: number) => `${n} on stand-by`,
+  lockIn: 'Roster lock-in',
+  lockInPending: 'Core members answer by then to keep their slot.',
+  lockedIn: 'Core slots nobody answered for have opened up.',
   notes: 'Notes',
   noNotes: 'No notes for this raid yet.',
   cancelled: 'This raid was cancelled.',
   cancelReason: 'Reason:',
-  locksAt: 'Sign-ups lock',
-  locked: 'Sign-ups are locked',
+  locksAt: 'Sign-ups close',
+  locked: 'Sign-ups are closed',
   done: 'Finished',
 };
 
@@ -37,7 +41,7 @@ export const OFFICER_ACTIONS = {
   heading: 'Officer actions',
   headingManaging: 'Officer actions · Managing sign-ups',
   manage: 'Manage sign-ups',
-  manageHint: 'Shows answer controls on each row and the bench.',
+  manageHint: 'Shows answer controls and moves on each row and on stand-by.',
   edit: 'Edit raid',
   editTitle: 'Edit raid',
   save: 'Save changes',
@@ -84,7 +88,9 @@ export const ROSTER = {
   heading: 'Roster',
   empty: 'Nobody is on this roster yet. The roster comes from rank: raiders, trials and officers.',
   noRole: 'No main set',
-  signedUp: (signed: number, total: number) => `${signed} of ${total} signed up`,
+  slotsFilled: (filled: number, total: number) => `${filled} of ${total} slots filled`,
+  coreNotAnswered: (n: number) => `${n} core not answered`,
+  open: (n: number) => `· ${n} open`,
   emptyRole: { tank: 'No tanks have signed up yet.', healer: 'No healers have signed up yet.', dps: 'No DPS have signed up yet.' },
   noResponse: 'No response',
   absent: 'Absent',
@@ -94,6 +100,9 @@ export const ROSTER = {
   answer: 'Answer',
   via: 'Via',
   noAnswer: 'No answer yet',
+  notAnswered: 'Not answered',
+  core: 'Core',
+  you: '(you)',
   answerFor: 'Answer for them',
   attended: 'Attended',
   missed: 'Did not attend',
@@ -102,18 +111,56 @@ export const ROSTER = {
 
 export const ANSWER_LABEL = { accept: 'Accepted', tentative: 'Tentative', absent: 'Absent' } as const;
 
-export const BENCH = {
-  heading: 'Bench',
-  lede: 'Members off the roster who answered. Bench answers do not fill a slot until an officer moves them.',
-  empty: 'Nobody on the bench.',
+export const STANDBY = {
+  heading: 'Stand-by',
+  ledeMember: 'Signed up but not in a slot. Members who accepted move onto the roster automatically when a slot opens, and get a message. Tentative members stay on stand-by until they accept.',
+  ledeOfficer: 'Signed up but not in a slot, in line order for each role. The first Accept moves in when a slot opens; officers move Tentatives and socials.',
+  empty: 'Nobody on stand-by.',
+  social: 'Social',
+  place: (n: number) => `Place ${n}`,
   moveToRoster: 'Move to roster',
   moved: (name: string) => `${name} moved to the roster`,
 };
 
+/** An officer moving a slot holder to stand-by and choosing who gets the slot (design 613, officer-move-*). */
+export const MOVE_OFF = {
+  button: 'Move to stand-by',
+  title: (name: string) => `Move ${name} to stand-by?`,
+  who: (role: string) => `Who gets the ${role} slot`,
+  next: 'Next in line',
+  social: 'Social',
+  place: (n: number) => `Place ${n}`,
+  after: (name: string) => `${name} gets a Discord message and stays on stand-by until an officer moves them back.`,
+  afterUnanswered: (name: string) => `${name} hasn't answered, so they get no message and stay unanswered. An officer can still answer for them.`,
+  coreEnds: (name: string, character: string) => `${name}'s core slot with ${character} ends.`,
+  nobody: (plural: string, role: string) => `Nobody is on stand-by for ${plural}, so the ${role} slot opens. The next ${role} who accepts takes it.`,
+  cancel: 'Cancel',
+  moved: (name: string, taker: string | null, role: string) => (taker ? `${name} moved to stand-by; ${taker} took the ${role} slot` : `${name} moved to stand-by; the ${role} slot is open`),
+  coreEnded: (name: string, taker: string | null, role: string) => (taker ? `${name}'s core slot ended; ${taker} took the ${role} slot` : `${name}'s core slot ended; the ${role} slot is open`),
+};
+
+/** "Over by N" for officers (SYNC-SPEC §3, §9.5): a role holding more members than slots. */
+export const OVER = {
+  pill: (n: number) => `Over by ${n}`,
+  note: (held: number, slots: number, label: string, plural: string, over: number) =>
+    `${held} ${plural} hold ${slots} slots, so ${plural} are over by ${over}. Move someone to stand-by, or add ${over === 1 ? `a ${label} slot` : `${over} ${label} slots`} in Edit raid.`,
+};
+
+/** The member's own place (SYNC-SPEC §8), as the pill beside their answer. */
+export const PLACE_PILL = {
+  coreHeld: 'Core slot held',
+  coreTentative: 'Core · Tentative',
+  core: 'Core slot',
+  roster: 'On the roster',
+  standby: 'Stand-by',
+  noSlots: 'No slots left',
+};
+export const NO_SLOTS_LINE = "Accept to join stand-by; we'll message you if a slot opens.";
+
 export const UNANSWERED = {
   empty: 'Everyone on the roster has answered.',
-  nudge: 'Nudge in Discord',
-  nudgeHint: 'Sends each of them a Discord DM.',
+  nudge: 'Nudge core members',
+  nudgeHint: (n: number) => `Sends a Discord DM to each of the ${n} core member${n === 1 ? '' : 's'} who haven't answered.`,
   nudged: (n: number) => (n === 1 ? 'Nudged 1 member in Discord' : `Nudged ${n} members in Discord`),
   noThread: 'The raid is not posted to Discord yet.',
 };
@@ -122,7 +169,7 @@ export const ATTENDANCE = {
   heading: 'Mark attendance',
   lede: 'Tick everyone who showed up. Accepted members are ticked to start with; tentative ones are not.',
   empty: 'Nobody accepted or was tentative, so there is nobody to mark.',
-  bench: 'bench',
+  standby: 'stand-by',
   save: 'Save attendance',
   saved: (n: number) => (n === 1 ? 'Attendance saved for 1 member' : `Attendance saved for ${n} members`),
 };
@@ -130,9 +177,23 @@ export const ATTENDANCE = {
 export const RESPONSE_NOTES = {
   bringing: 'Bringing',
   characterChanged: 'Character changed',
-  locked: 'Sign-ups are locked. Ask an officer if something changed.',
-  offRoster: "You're not on this roster. Accepting puts you on the bench.",
+  locked: 'Sign-ups are closed. Ask an officer if something changed.',
   youAnswered: 'You answered',
+};
+
+/**
+ * The window before a change that gives up a slot. The server sends the warning text (SYNC-SPEC §8)
+ * in Discord's words; the site says Absent where Discord says Declining.
+ */
+export const GIVE_UP = {
+  title: 'Give up your slot?',
+  coreTitle: 'Give up your core slot?',
+  keep: 'Keep my slot',
+  confirm: 'Confirm',
+  /** The window's title: a core slot is named as one. */
+  titleFor: (warning: string) => (/ core slot\b/.test(warning) ? GIVE_UP.coreTitle : GIVE_UP.title),
+  /** The warning as the site words it. */
+  text: (warning: string) => warning.replace(/^Declining gives up/, 'Answering Absent gives up'),
 };
 
 /** The character question a member with alts answers before a first Accept or Tentative. */

@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const store = vi.hoisted(() => ({ user: vi.fn(), transaction: vi.fn(), lookup: vi.fn() }));
+const store = vi.hoisted(() => ({ user: vi.fn(), transaction: vi.fn(), lookup: vi.fn(), settled: vi.fn() }));
 vi.mock('@/lib/armory-store', () => ({ queueLevelLookup: store.lookup }));
 vi.mock('@/lib/db', () => ({ db: { user: { findUnique: store.user }, $transaction: store.transaction } }));
 const refresh = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/roles-sync', () => ({ refreshPostedRaidsFor: refresh }));
+vi.mock('@/lib/signup-fill', () => ({ settleSignups: (_tx: unknown, userIds: string[], change: () => unknown) => { store.settled(userIds); return change(); } }));
 import { PUT } from './route';
 
 const discordId = '100000000000000001';
@@ -60,6 +61,7 @@ describe('PUT /api/bot/members/:discordId/main', () => {
       expect((await call(input)).status).toBe(200);
       expect(queued()).toEqual([{ discordId, classes: ['mage'], main: true }]);
       expect(tx.user.findUniqueOrThrow).toHaveBeenCalledWith({ where: { id: 'member' }, select: { discordId: true } });
+      expect(store.settled).toHaveBeenCalledExactlyOnceWith(['member']);
     });
 
     it('queues only the new class when "Set my main" changes a Druid main to a Warrior', async () => {
@@ -76,6 +78,7 @@ describe('PUT /api/bot/members/:discordId/main', () => {
       tx.character.update.mockResolvedValue(mage);
       expect((await call(input)).status).toBe(200);
       expect(queued()).toEqual([{ discordId, classes: [], main: true }]);
+      expect(store.settled).toHaveBeenCalledExactlyOnceWith(['member']);
     });
 
     it('queues nothing when the main keeps its class and raid role', async () => {
@@ -83,6 +86,7 @@ describe('PUT /api/bot/members/:discordId/main', () => {
       tx.character.update.mockResolvedValue(mage);
       expect((await call(input)).status).toBe(200);
       expect(tx.outboxJob.create).not.toHaveBeenCalled();
+      expect(store.settled).not.toHaveBeenCalled();
     });
 
     it('queues nothing when another member holds the name', async () => {

@@ -2,11 +2,14 @@ import 'server-only';
 import { db } from '@/lib/db';
 import { characterBrought, MAIN_CHARACTER } from '@/lib/signup-character';
 import type { Role } from '@/lib/design/class-colors';
-import { countAccepted, parseRequirements, type RaidCard, type RaidResponse, type RaidTemplateOption } from '@/lib/raids';
+import { heldSlots, holdState } from '@/lib/core-hold';
+import { signupsClosed, takenSlots, viewerPlace } from '@/lib/raid-detail';
+import { parseRequirements, type RaidCard, type RaidResponse, type RaidTemplateOption } from '@/lib/raids';
+import { freeSlots } from '@/lib/signup-slots';
 
 /**
- * Raids from `since` onward as calendar cards, with accepted counts per role from each
- * member's character brought and the viewer's own answer. Shared by the calendar page and GET /api/raids.
+ * Raids from `since` onward as calendar cards, with the slots filled per role (each member's character
+ * brought, and core slots held) and the viewer's own answer and place. Shared by the calendar page and GET /api/raids.
  */
 export async function loadRaidCards(since: Date, viewerDiscordId: string | null): Promise<RaidCard[]> {
   const raids = await db.raid.findMany({
@@ -23,34 +26,56 @@ export async function loadRaidCards(since: Date, viewerDiscordId: string | null)
       status: true,
       locksAt: true,
       template: { select: { short: true } },
-      signups: { select: { response: true, standing: true, character: { select: MAIN_CHARACTER.select }, user: { select: { discordId: true, characters: MAIN_CHARACTER } } } },
+      core: { select: { userId: true, characterId: true, releasedAt: true, character: { select: { name: true, raidRole: true } }, user: { select: { discordId: true } } } },
+      signups: { select: { userId: true, response: true, standing: true, movedOffAt: true, character: { select: MAIN_CHARACTER.select }, user: { select: { discordId: true, rank: true, characters: MAIN_CHARACTER } } } },
     },
   });
+  const now = new Date();
   return raids.map((r) => {
-    const signups = r.signups.map((s) => ({
-      // Composition counts roster acceptances only (SYNC-SPEC §7); bench answers do not fill a slot.
-      response: s.standing === 'ROSTER' ? ((s.response?.toLowerCase() as RaidResponse | undefined) ?? null) : null,
-      ownResponse: (s.response?.toLowerCase() as RaidResponse | undefined) ?? null,
-      standing: s.standing,
-      role: (characterBrought(s)?.raidRole.toLowerCase() as Role | undefined) ?? null,
-      mine: viewerDiscordId !== null && s.user.discordId === viewerDiscordId,
-    }));
+    const signups = r.signups.map((s) => {
+      const brought = characterBrought(s);
+      return {
+        userId: s.userId,
+        characterId: brought?.id ?? null,
+        response: (s.response?.toLowerCase() as RaidResponse | undefined) ?? null,
+        standing: s.standing,
+        role: (brought?.raidRole.toLowerCase() as Role | undefined) ?? null,
+        rank: s.user.rank,
+        movedOffAt: s.movedOffAt,
+        mine: viewerDiscordId !== null && s.user.discordId === viewerDiscordId,
+      };
+    });
+    const requirements = parseRequirements(r.requirements);
+    const holds = r.core.map((c) => ({ userId: c.userId, characterId: c.characterId, releasedAt: c.releasedAt, role: c.character.raidRole.toLowerCase() as Role }));
+    const held = heldSlots(holds, signups);
+    const taken = takenSlots(held, signups);
     const me = signups.find((s) => s.mine);
+    const myCore = viewerDiscordId !== null ? r.core.find((c) => c.user.discordId === viewerDiscordId) : undefined;
+    const card = { startsAt: r.startsAt.toISOString(), cancelled: r.cancelledAt !== null, status: r.status, locksAt: r.locksAt.toISOString() };
+    const open = !signupsClosed(card, r.startsAt.getTime() + r.durationMin * 60_000 < now.getTime(), now);
+    const free = freeSlots(requirements, held, signups);
+    const core = myCore ? { characterName: myCore.character.name, state: holdState({ userId: myCore.userId, characterId: myCore.characterId, releasedAt: myCore.releasedAt, role: null }, me ?? null) } : null;
+    // Someone with no sign-up and no core slot is only told when there is nothing left to take.
+    const place = viewerDiscordId !== null ? viewerPlace(me ?? null, core, open, Object.values(free).some((n) => n > 0)) : null;
     return {
       id: r.id,
       name: r.name,
-      startsAt: r.startsAt.toISOString(),
+      startsAt: card.startsAt,
       durationMin: r.durationMin,
       notes: r.notes,
-      cancelled: r.cancelledAt !== null,
-      requirements: parseRequirements(r.requirements),
-      counts: countAccepted(signups),
-      mine: me?.ownResponse ?? null,
+      cancelled: card.cancelled,
+      requirements,
+      // DPS rides in `melee`: the cards show three roles and read the pair as one (lib/raids.ts toComposition).
+      counts: { tank: taken.tank, healer: taken.healer, melee: taken.dps, ranged: 0 },
+      mine: me?.response ?? null,
       signupRole: me?.role,
       status: r.status,
-      locksAt: r.locksAt.toISOString(),
+      locksAt: card.locksAt,
       short: r.template?.short ?? null,
       onRoster: me?.standing === 'ROSTER',
+      coreHold: myCore !== undefined && myCore.releasedAt === null,
+      coreCharacterId: myCore !== undefined && myCore.releasedAt === null ? myCore.characterId : null,
+      place: place && { ...place, answer: me?.response ?? null },
     };
   });
 }

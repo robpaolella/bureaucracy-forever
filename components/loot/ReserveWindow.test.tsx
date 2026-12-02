@@ -88,6 +88,38 @@ describe('ReserveWindow character choice', () => {
     await render(); fetcher.mockResolvedValue(response(403, { error: "That character isn't yours." })); await save();
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("That character isn't yours."); expect(onClose).not.toHaveBeenCalled();
   });
+  describe('a switch that gives up a slot', () => {
+    const WARNING = 'Switching to Triplicate gives up your core slot with Redtape.';
+    const needs = () => response(409, { error: WARNING, needsConfirm: true });
+    const dialogText = () => host.querySelector('dialog[open]:last-of-type')?.textContent ?? '';
+    it('picks kept: warns before saving, Keep changes nothing, Confirm sends the same save with the go-ahead', async () => {
+      await render(); await choose('alt'); fetcher.mockResolvedValueOnce(needs()); await save();
+      expect(body(0)).toEqual({ characterId: 'alt', hr: 1, sr: 2 });
+      expect(host.textContent).toContain('Give up your core slot?'); expect(host.textContent).toContain(WARNING);
+      expect(notify).not.toHaveBeenCalled(); expect(onClose).not.toHaveBeenCalled(); expect(host.querySelector('[role="alert"]')).toBeNull();
+      await click('Keep my slot');
+      expect(fetcher).toHaveBeenCalledOnce(); expect(onClose).not.toHaveBeenCalled();
+      fetcher.mockResolvedValueOnce(needs()); await save(); fetcher.mockResolvedValueOnce(response()); await click('Confirm');
+      expect(fetcher).toHaveBeenCalledTimes(3); expect(body(2)).toEqual({ characterId: 'alt', hr: 1, sr: 2, confirm: true });
+      expect(onClose).toHaveBeenCalledOnce(); expect(notify).toHaveBeenCalledOnce();
+    });
+    it('picks cleared: keeps the cleared picks, Keep leaves the character, Confirm sends only the switch', async () => {
+      await render(); await choose('alt'); await click('Clear hard'); await click('Clear soft');
+      fetcher.mockResolvedValueOnce(response()).mockResolvedValueOnce(needs()); await save();
+      expect(fetcher.mock.calls.map(([url]) => url)).toEqual(['/api/raids/raid/reserves', '/api/raids/raid/signup/character']);
+      expect(body(1)).toEqual({ characterId: 'alt' }); expect(dialogText()).toContain('Give up your core slot?'); expect(onClose).not.toHaveBeenCalled();
+      await click('Keep my slot');
+      expect(fetcher).toHaveBeenCalledTimes(2); expect(notify).toHaveBeenCalledWith(expect.objectContaining({ title: 'Reserves cleared' }));
+      expect(onClose).toHaveBeenCalledOnce(); expect(refresh).toHaveBeenCalled(); expect(select().value).toBe('main');
+    });
+    it('picks cleared: Confirm sends the switch with the go-ahead and nothing else', async () => {
+      await render(); await choose('alt'); await click('Clear hard'); await click('Clear soft');
+      fetcher.mockResolvedValueOnce(response()).mockResolvedValueOnce(needs()); await save();
+      fetcher.mockResolvedValueOnce(response()); await click('Confirm');
+      expect(fetcher).toHaveBeenCalledTimes(3); expect(fetcher.mock.calls[2][0]).toBe('/api/raids/raid/signup/character');
+      expect(body(2)).toEqual({ characterId: 'alt', confirm: true }); expect(onClose).toHaveBeenCalledOnce(); expect(notify).toHaveBeenCalledOnce();
+    });
+  });
   it('handles a failed second request without announcing success', async () => {
     await render(); await choose('alt'); await click('Clear hard'); await click('Clear soft');
     fetcher.mockResolvedValueOnce(response()).mockRejectedValueOnce(new Error('offline')); await save();
