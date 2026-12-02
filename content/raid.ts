@@ -9,6 +9,7 @@ export const SUMMARY = {
   heading: 'Sign-ups',
   slotsFilled: 'slots filled',
   of: 'of',
+  classes: 'Classes on the roster',
   onStandby: (n: number) => `${n} on stand-by`,
   lockIn: 'Roster lock-in',
   lockInPending: 'Core members answer by then to keep their slot.',
