@@ -14,10 +14,16 @@ describe('RaidSummary', () => {
     expect(html).toContain('Classes on the roster');
     expect(html.indexOf('Classes on the roster')).toBeGreaterThan(html.lastIndexOf('role="meter"'));
     expect(html.indexOf('Classes on the roster')).toBeLessThan(html.indexOf('on stand-by'));
-    const order = ['Warrior', 'Paladin', 'Hunter', 'Rogue', 'Priest', 'Shaman', 'Mage', 'Warlock', 'Druid'].map((c) => html.indexOf(`<span>${c}</span>`));
+    const order = ['Warrior', 'Paladin', 'Hunter', 'Rogue', 'Priest', 'Shaman', 'Mage', 'Warlock', 'Druid'].map((c) => html.indexOf(`>${c}</span>`));
     expect(order.every((n, i) => n > 0 && (i === 0 || n > order[i - 1]))).toBe(true);
-    expect(html).toContain('color:#C79C6E');
-    expect(html.match(/tabular text-fg-2">0</g)).toHaveLength(7);
+    // A class with someone: name in its class colour, number bright and semibold.
+    expect(html).toContain('<span style="color:#C79C6E">Warrior</span>');
+    expect(html).toContain('tabular font-semibold text-fg">2<');
+    // A class with nobody: name dimmed toward the card, number muted.
+    expect(html).toContain('<span style="color:color-mix(in srgb, #F58CBA 85%, var(--ink-850))">Paladin</span>');
+    expect(html.match(/tabular text-fg-muted">0</g)).toHaveLength(7);
+    expect(html.match(/color-mix\(/g)).toHaveLength(7);
+    expect(html.match(/<span class="tabular[^"]*" style/g)).toBeNull();
   });
 
   it('counts slots filled against the slots, with a meter and figures per role', () => {
