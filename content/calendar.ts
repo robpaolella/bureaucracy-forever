@@ -46,6 +46,11 @@ export const SCHEDULE_FORM = {
   lockIn: 'Roster lock-in (hours before)',
   lockInHint: (when: string, before: string) => `Lock-in at ${when}, ${before} before the start. Can't be later than sign-ups close.`,
   lockInHintBare: "Can't be later than sign-ups close.",
+  scopeLegend: 'Apply the core list change to',
+  scopeIntro: (series: string) => `You changed the core list. This raid is part of the ${series} series.`,
+  scopeThis: 'This raid only',
+  scopeFuture: 'This and future raids',
+  scopeFutureHint: "Also changes the series' list, so raids it makes later use it.",
 };
 
 /** The core members picker in the schedule and edit forms (design 613). */

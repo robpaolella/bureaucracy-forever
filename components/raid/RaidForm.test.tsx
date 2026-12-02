@@ -306,4 +306,45 @@ describe('RaidForm core members and roster lock-in', () => {
     await submit();
     expect(host.querySelector('[role=alert]')?.textContent).toBe("Couldn't save that — try again.");
   });
+
+  describe('Edit raid on a raid from a series', () => {
+    const edit = (props: Partial<Parameters<typeof RaidForm>[0]> = {}) => render([mc], { initial: ready, raidId: 'r1', seriesName: 'Thursday Molten Core', ...props });
+    const scopeRadios = () => [...host.querySelectorAll('input[type=radio]')] as HTMLInputElement[];
+
+    it('asks which raids once the core list changed, with This raid only picked, and sends that scope', async () => {
+      await edit();
+      expect(scopeRadios()).toHaveLength(0);
+      await pickMira();
+      expect(host.textContent).toContain('You changed the core list. This raid is part of the Thursday Molten Core series.');
+      expect(scopeRadios().map((r) => [r.value, r.checked])).toEqual([['this', true], ['future', false]]);
+      expect(host.textContent).toContain("Also changes the series' list, so raids it makes later use it.");
+      await submit();
+      expect(onSubmit).toHaveBeenLastCalledWith(expect.objectContaining({ core: ['oakley', 'mira'] }), 'this');
+    });
+
+    it('sends This and future raids when picked', async () => {
+      await edit();
+      await pickMira();
+      await click(scopeRadios()[1]);
+      await submit();
+      expect(onSubmit).toHaveBeenLastCalledWith(expect.anything(), 'future');
+    });
+
+    it('hides the choice and sends no scope while the core list is unchanged, or if it changes back', async () => {
+      await edit();
+      await submit();
+      expect(onSubmit.mock.calls.at(-1)).toHaveLength(1);
+      await pickMira();
+      await pickMira();
+      expect(scopeRadios()).toHaveLength(0);
+    });
+
+    it('shows no choice and sends no scope for a raid that is not from a series', async () => {
+      await edit({ seriesName: undefined });
+      await pickMira();
+      expect(scopeRadios()).toHaveLength(0);
+      await submit();
+      expect(onSubmit.mock.calls.at(-1)).toHaveLength(1);
+    });
+  });
 });
