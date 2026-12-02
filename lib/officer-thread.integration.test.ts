@@ -363,6 +363,26 @@ describe.skipIf(process.env.OFFICER_THREAD_INTEGRATION !== '1')("officers' raid 
       expect(await claimedPosts()).toEqual([second.id]);
     });
 
+    it('keeps the order of posts queued at the same moment, even one job at a time', async () => {
+      const createdAt = new Date();
+      const [a, b] = ['z-second', 'a-first'].sort();
+      for (const id of [b, a]) await db.outboxJob.create({ data: { id, type: 'raid.officers.post', payload: { raidId: 'raid', kind: 'core_slot' }, createdAt } });
+      expect((await claimJobs(1)).map((j) => j.id)).toEqual([a]);
+      await ackJob(a, { ok: true, result: { threadId: 'officers-1', messageId: 'm1' } });
+      expect((await claimJobs(1)).map((j) => j.id)).toEqual([b]);
+    });
+
+    it('archives a thread the bot made for a raid deleted while it posted', async () => {
+      await runTick(lockIn);
+      const [post] = await db.outboxJob.findMany({ where: { type: 'raid.officers.post' } });
+      await db.outboxJob.updateMany({ where: { id: post.id }, data: { status: 'RUNNING', lockedAt: new Date() } });
+      as(9);
+      expect((await RAID_DELETE(new Request('http://localhost', { method: 'DELETE' }), params)).status).toBe(200);
+      await db.outboxJob.deleteMany({ where: { type: 'raid.delete' } });
+      expect(await ackJob(post.id, { ok: true, result: { threadId: 'officers-late', messageId: 'm1' } })).toEqual({ status: 'DONE', applied: 'raid gone, officers thread archived' });
+      expect((await db.outboxJob.findMany({ where: { type: 'raid.delete' } })).map((j) => j.payload)).toEqual([{ raidId: 'raid', threadId: null, messageId: null, officerThreadId: 'officers-late' }]);
+    });
+
     it('sends the thread id with raid.delete', async () => {
       await db.raid.update({ where: { id: 'raid' }, data: { officerThreadId: 'officers-1' } });
       as(9);

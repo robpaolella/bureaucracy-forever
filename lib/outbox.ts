@@ -28,7 +28,8 @@ export async function claimJobs(limit: number, now = new Date()): Promise<Claime
   const stale = new Date(now.getTime() - LOCK_TIMEOUT_MS);
   const candidates = await db.outboxJob.findMany({
     where: { OR: [{ status: 'PENDING', runAfter: { lte: now } }, { status: 'RUNNING', lockedAt: { lt: stale } }] },
-    orderBy: { createdAt: 'asc' },
+    // Ties (jobs queued in one transaction) by id, the order waitsForEarlierPost uses too.
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     take: limit,
     select: { id: true, type: true, payload: true, attempts: true, status: true, lockedAt: true, createdAt: true },
   });
@@ -111,8 +112,15 @@ async function applyResult(type: JobType, payload: Record<string, unknown>, resu
   }
   // The officers' thread: the first id stays, so a later post never moves the raid to another thread.
   if (type === 'raid.officers.post' && threadId) {
-    const stored = await db.raid.updateMany({ where: { id: String(payload.raidId), officerThreadId: null }, data: { officerThreadId: threadId } });
-    return stored.count === 0 ? 'officers thread already stored' : 'officers thread stored';
+    const raidId = String(payload.raidId);
+    const stored = await db.raid.updateMany({ where: { id: raidId, officerThreadId: null }, data: { officerThreadId: threadId } });
+    if (stored.count > 0) return 'officers thread stored';
+    // Deleted while the bot was posting it: archive the new thread quietly, as raid.delete does.
+    if (!(await raidExists(payload))) {
+      await enqueue('raid.delete', { raidId, threadId: null, messageId: null, officerThreadId: threadId });
+      return 'raid gone, officers thread archived';
+    }
+    return 'officers thread already stored';
   }
   if (type === 'application.note.post' && messageId) {
     await db.officerNote.updateMany({ where: { id: String(payload.noteId) }, data: { discordMessageId: messageId } });
