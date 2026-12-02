@@ -15,6 +15,7 @@ import { DIGEST_ORDER, DIGEST_SELECT, digestKey, digestPayload, digestUsers, dig
 import { refreshCharacterLevels } from '@/lib/character-level-refresh';
 import { lockInRaid, unansweredCore } from '@/lib/core-lockin';
 import { reserveReminderDue, reserveReminderRecipients } from '@/lib/reserve-reminder';
+import { queueClosingPost } from '@/lib/officer-thread';
 
 const RECONCILE_MARKER = 'tick:reconcile';
 /** DONE and FAILED jobs and idempotency keys older than this are trimmed by the hourly reconcile. */
@@ -128,19 +129,24 @@ export async function runTick(now = new Date()): Promise<TickCounts> {
       counts.rosterRemoved += removed.count;
     }
   }
-  // Members who left the guild still holding a slot in a raid not yet started (a missed sync):
-  // the slot goes to stand-by with the answer kept, and fills (SYNC-SPEC §7).
-  const leftHolding = await db.signup.findMany({
-    where: { standing: 'ROSTER', response: { in: ['ACCEPT', 'TENTATIVE'] }, user: { inGuild: false }, raid: { startsAt: { gt: now }, cancelledAt: null, status: { in: ['SCHEDULED', 'LOCKED'] } } },
-    select: { userId: true }, distinct: ['userId'],
+  // Members who left the guild still holding a slot or an active core hold in a raid not yet
+  // started (a missed sync): the slot goes to stand-by with the answer kept, the hold ends
+  // (LEFT_GUILD), and both fill (SYNC-SPEC §7). Each member is settled once.
+  const notStarted = { startsAt: { gt: now }, cancelledAt: null, status: { in: ['SCHEDULED' as const, 'LOCKED' as const] } };
+  const leftHolding = await db.user.findMany({
+    where: { inGuild: false, OR: [
+      { signups: { some: { standing: 'ROSTER', response: { in: ['ACCEPT', 'TENTATIVE'] }, raid: notStarted } } },
+      { raidCore: { some: { releasedAt: null, raid: notStarted } } },
+    ] },
+    select: { id: true },
   });
-  for (const { userId } of leftHolding) await db.$transaction((tx) => settleSignups(tx, [userId], async () => {}, { now }));
+  for (const { id: userId } of leftHolding) await db.$transaction((tx) => settleSignups(tx, [userId], async () => {}, { now }));
 
   // 2–5. Post, core reminders, lock-in, lock, close. One pass over the raids that are not finished.
   const live = await db.raid.findMany({
     where: { status: { in: ['SCHEDULED', 'LOCKED'] } },
     orderBy: { startsAt: 'asc' },
-    select: { id: true, status: true, startsAt: true, durationMin: true, locksAt: true, postedAt: true, lockInHours: true, lockedInAt: true, coreRemind48At: true, coreRemind24At: true, discordThreadId: true, series: { select: { postAheadDays: true } } },
+    select: { id: true, status: true, startsAt: true, durationMin: true, locksAt: true, postedAt: true, lockInHours: true, lockedInAt: true, coreRemind48At: true, coreRemind24At: true, discordThreadId: true, officerThreadId: true, series: { select: { postAheadDays: true } } },
   });
   for (const raid of live) {
     const postAheadDays = raid.series?.postAheadDays ?? 14;
@@ -188,11 +194,15 @@ export async function runTick(now = new Date()): Promise<TickCounts> {
       }
     }
     if (dueForClose(raid, now)) {
-      await db.$transaction(async (tx) => {
-        await tx.raid.update({ where: { id: raid.id }, data: { status: 'DONE' } });
+      // Conditional on the status read, so an overlapping tick closes it and queues its jobs once.
+      const closed = await db.$transaction(async (tx) => {
+        const { count } = await tx.raid.updateMany({ where: { id: raid.id, status: 'LOCKED' }, data: { status: 'DONE' } });
+        if (count === 0) return false;
         if (raid.discordThreadId) await enqueue('raid.close', { raidId: raid.id }, tx);
+        await queueClosingPost(tx, raid, 'finished');
+        return true;
       });
-      counts.closed += 1;
+      if (closed) counts.closed += 1;
     }
   }
 
@@ -215,7 +225,7 @@ export async function runTick(now = new Date()): Promise<TickCounts> {
           data: { remindReservesAt: now },
         });
         if (marked.count === 0) return false;
-        const signups = await tx.signup.findMany({ where: { raidId: raid.id }, select: { userId: true, response: true, user: { select: { discordId: true, rank: true, characters: { select: { id: true } } } } } });
+        const signups = await tx.signup.findMany({ where: { raidId: raid.id }, select: { userId: true, response: true, standing: true, user: { select: { discordId: true, rank: true, characters: { select: { id: true } } } } } });
         const reserves = await tx.reserve.findMany({ where: { raidId: raid.id }, select: { userId: true, kind: true } });
         const discordIds = reserveReminderRecipients(signups, reserves);
         if (discordIds.length === 0) return false;

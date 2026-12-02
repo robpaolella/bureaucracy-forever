@@ -2,6 +2,7 @@ import { after, NextResponse } from 'next/server';
 import { coreCandidates, coreListError, editCoreList, editSeriesCore, lockOpenRaid, overlapWarnings, overWarnings, sameCoreList, type CoreCandidate, type CoreWarning } from '@/lib/core-list';
 import { setReservesAllowed } from '@/lib/loot-blocks';
 import { enqueue } from '@/lib/outbox';
+import { queueClosingPost } from '@/lib/officer-thread';
 import { db } from '@/lib/db';
 import { editRoleNumbers } from '@/lib/raid-edit';
 import { lockInError, lockMinutesFor, lockOffsetMinutes, locksAtFor, neededError, parseRaidInput, PICK_TEMPLATE, toComposition } from '@/lib/raids';
@@ -44,7 +45,16 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     // Restoring lands on SCHEDULED, or LOCKED if the lock time has already passed.
     const status = b.cancelled ? 'CANCELLED' : raid.locksAt.getTime() <= now.getTime() ? 'LOCKED' : 'SCHEDULED';
     const reason = typeof b.reason === 'string' ? b.reason.trim().slice(0, 500) : '';
-    const updated = await db.raid.update({ where: { id: raid.id }, data: { cancelledAt: b.cancelled ? now : null, cancelReason: b.cancelled ? reason || null : null, status, lockedAt: status === 'LOCKED' ? now : null }, select: { id: true, cancelledAt: true, discordThreadId: true } });
+    // Conditional on the state read, so of two requests at once only one changes it and queues
+    // its jobs; the officers' closing line commits with the cancel (SYNC-SPEC §5, raid.cancel).
+    const updated = await db.$transaction(async (tx) => {
+      const { count } = await tx.raid.updateMany({ where: { id: raid.id, cancelledAt: b.cancelled ? null : { not: null } }, data: { cancelledAt: b.cancelled ? now : null, cancelReason: b.cancelled ? reason || null : null, status, lockedAt: status === 'LOCKED' ? now : null } });
+      if (count === 0) return null;
+      const saved = await tx.raid.findUniqueOrThrow({ where: { id: raid.id }, select: { id: true, cancelledAt: true, discordThreadId: true, officerThreadId: true } });
+      if (b.cancelled) await queueClosingPost(tx, saved, 'cancelled');
+      return saved;
+    });
+    if (!updated) return NextResponse.json({ id: raid.id, cancelled: b.cancelled }, { headers: NO_STORE });
     // Only a raid the bot has posted needs the thread told (SYNC-SPEC §5). Cancelling also
     // lists who had accepted, so the bot can DM them.
     if (updated.discordThreadId) {
@@ -158,7 +168,7 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
   if (session.role !== 'officer') return NextResponse.json({ error: 'Officers manage raids.' }, { status: 403, headers: NO_STORE });
 
   const { id } = await params;
-  const raid = await db.raid.findUnique({ where: { id }, select: { id: true, name: true, startsAt: true, seriesId: true, discordThreadId: true, discordMessageId: true } });
+  const raid = await db.raid.findUnique({ where: { id }, select: { id: true, name: true, startsAt: true, seriesId: true } });
   if (!raid) return NextResponse.json({ error: 'No such raid.' }, { status: 404, headers: NO_STORE });
   // Loot records are never deleted, so neither is their raid (the foreign key restricts it too).
   if ((await db.lootAward.count({ where: { raidId: raid.id } })) > 0) return NextResponse.json({ error: LOOT_RECORDED }, { status: 409, headers: NO_STORE });
@@ -176,9 +186,10 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
       // the ack path (lib/outbox.ts): a late raid.post takes its post down again, and any
       // other raid job that fails against the missing raid is closed rather than retried.
       await tx.outboxJob.updateMany({ where: { status: 'PENDING', type: { startsWith: 'raid.' }, payload: { path: ['raidId'], equals: raid.id } }, data: { status: 'DONE', lastError: 'raid deleted' } });
-      await tx.raid.delete({ where: { id: raid.id } });
-      if (raid.discordThreadId || raid.discordMessageId) {
-        await enqueue('raid.delete', { raidId: raid.id, threadId: raid.discordThreadId, messageId: raid.discordMessageId }, tx);
+      // The ids as deleted, not as first read: an ack that stored one in between is kept.
+      const gone = await tx.raid.delete({ where: { id: raid.id }, select: { discordThreadId: true, discordMessageId: true, officerThreadId: true } });
+      if (gone.discordThreadId || gone.discordMessageId || gone.officerThreadId) {
+        await enqueue('raid.delete', { raidId: raid.id, threadId: gone.discordThreadId, messageId: gone.discordMessageId, officerThreadId: gone.officerThreadId }, tx);
       }
     });
   } catch (error) {

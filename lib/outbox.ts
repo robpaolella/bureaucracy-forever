@@ -4,7 +4,7 @@ import type { Prisma } from '@/lib/generated/prisma/client';
 import { db } from '@/lib/db';
 import { applyNudgeAck } from '@/lib/application-reminders';
 import { sendOutcome } from '@/lib/relay';
-import { entityKey, lockExpired, LOCK_TIMEOUT_MS, nextAttempt, oneJobPerEntity, type AckBody, type JobType } from './outbox-rules';
+import { entityKey, lockExpired, LOCK_TIMEOUT_MS, nextAttempt, oneJobPerEntity, waitsForEarlierPost, type AckBody, type JobType } from './outbox-rules';
 
 type Tx = Prisma.TransactionClient;
 
@@ -28,7 +28,8 @@ export async function claimJobs(limit: number, now = new Date()): Promise<Claime
   const stale = new Date(now.getTime() - LOCK_TIMEOUT_MS);
   const candidates = await db.outboxJob.findMany({
     where: { OR: [{ status: 'PENDING', runAfter: { lte: now } }, { status: 'RUNNING', lockedAt: { lt: stale } }] },
-    orderBy: { createdAt: 'asc' },
+    // Ties (jobs queued in one transaction) by id, the order waitsForEarlierPost uses too.
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     take: limit,
     select: { id: true, type: true, payload: true, attempts: true, status: true, lockedAt: true, createdAt: true },
   });
@@ -36,7 +37,11 @@ export async function claimJobs(limit: number, now = new Date()): Promise<Claime
   // within this batch only the oldest job per entity goes out.
   const inFlight = await db.outboxJob.findMany({ where: { status: 'RUNNING', lockedAt: { gte: stale } }, select: { type: true, payload: true } });
   const busy = new Set(inFlight.map((j) => entityKey(j.type as JobType, (j.payload ?? {}) as Record<string, unknown>)));
-  const eligible = oneJobPerEntity(candidates.map((job) => ({ ...job, entity: entityKey(job.type as JobType, (job.payload ?? {}) as Record<string, unknown>) })), busy);
+  // An officers' post never overtakes an older one still unfinished, even one backed off after a failure.
+  const posts = candidates.some((j) => j.type === 'raid.officers.post')
+    ? await db.outboxJob.findMany({ where: { type: 'raid.officers.post', status: { in: ['PENDING', 'RUNNING'] } }, select: { id: true, payload: true, createdAt: true } })
+    : [];
+  const eligible = oneJobPerEntity(candidates.filter((job) => !waitsForEarlierPost(job, posts)).map((job) => ({ ...job, entity: entityKey(job.type as JobType, (job.payload ?? {}) as Record<string, unknown>) })), busy);
   const claimed: ClaimedJob[] = [];
   for (const job of eligible) {
     const abandoned = job.status === 'RUNNING' && lockExpired(job.lockedAt, now);
@@ -100,10 +105,22 @@ async function applyResult(type: JobType, payload: Record<string, unknown>, resu
     const stored = await db.raid.updateMany({ where: { id: String(payload.raidId) }, data: { discordThreadId: threadId, discordMessageId: messageId } });
     // Deleted while the bot was posting it: take the post down again.
     if (stored.count === 0) {
-      await enqueue('raid.delete', { raidId: String(payload.raidId), threadId, messageId });
+      await enqueue('raid.delete', { raidId: String(payload.raidId), threadId, messageId, officerThreadId: null });
       return 'raid gone, post removed';
     }
     return 'raid ids stored';
+  }
+  // The officers' thread: the first id stays, so a later post never moves the raid to another thread.
+  if (type === 'raid.officers.post' && threadId) {
+    const raidId = String(payload.raidId);
+    const stored = await db.raid.updateMany({ where: { id: raidId, officerThreadId: null }, data: { officerThreadId: threadId } });
+    if (stored.count > 0) return 'officers thread stored';
+    // Deleted while the bot was posting it: archive the new thread quietly, as raid.delete does.
+    if (!(await raidExists(payload))) {
+      await enqueue('raid.delete', { raidId, threadId: null, messageId: null, officerThreadId: threadId });
+      return 'raid gone, officers thread archived';
+    }
+    return 'officers thread already stored';
   }
   if (type === 'application.note.post' && messageId) {
     await db.officerNote.updateMany({ where: { id: String(payload.noteId) }, data: { discordMessageId: messageId } });

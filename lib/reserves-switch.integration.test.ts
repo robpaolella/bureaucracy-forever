@@ -74,7 +74,7 @@ describe.skipIf(process.env.RESERVES_SWITCH_INTEGRATION !== '1')('the per-raid r
   beforeEach(async () => {
     await pool.query('TRUNCATE "User", "Raid", "RaidTemplate", "LootItem", "OutboxJob" CASCADE');
     for (const who of ['member', 'officer'] as const) {
-      await db.user.create({ data: { id: who, discordId: `d-${who}`, discordName: who, role: who === 'officer' ? 'OFFICER' : 'MEMBER' } });
+      await db.user.create({ data: { id: who, discordId: `d-${who}`, discordName: who, role: who === 'officer' ? 'OFFICER' : 'MEMBER', inGuild: true } });
       await db.character.create({ data: { id: `${who}-main`, userId: who, name: `${who} Main`, isMain: true, raidRole: 'TANK', class: 'WARRIOR', spec: 'Sample' } });
     }
     await db.lootItem.createMany({ data: [1, 2, 3].map((id) => ({ id, name: `Item ${id}`, quality: 4, icon: 'sample', tooltipHtml: '', source: 'FOREVER', fetchedAt: new Date() })) });

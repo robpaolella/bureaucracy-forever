@@ -5,12 +5,14 @@ import 'server-only';
  * decisions 15 and 18–20, critique findings 6 and 9). The rules are pure and unit-tested;
  * `lockInRaid` applies them in one transaction with the messages they send.
  */
-import { coreHolds, fillSlots, lockRaidSlots, slotRaid, slotRows, type SlotRow } from '@/lib/character-switch';
-import { endHold, holdState, type CoreHold, type CoreRelease } from '@/lib/core-hold';
+import { coreHolds, fillSlots, type Held, lockRaidSlots, slotRaid, slotRows, type SlotRow } from '@/lib/character-switch';
+import { endHold, heldSlots, holdState, type CoreHold, type CoreRelease } from '@/lib/core-hold';
 import type { CompositionRole } from '@/lib/design/class-colors';
 import { db } from '@/lib/db';
 import type { Prisma } from '@/lib/generated/prisma/client';
 import { enqueue } from '@/lib/outbox';
+import { lockInPost, queueOfficerPost, type CoreEntry } from '@/lib/officer-thread';
+import { toComposition } from '@/lib/raids';
 import { slotRole } from '@/lib/signup-slots';
 
 type Tx = Prisma.TransactionClient;
@@ -23,7 +25,7 @@ export type CoreRemindee = { discordId: string; characterName: string };
  * released" and frees its slot; a pending one ends quietly. Answered holds, Tentative included,
  * and ended ones are left out.
  */
-export function lockInEnds(holds: CoreHold[], rows: Pick<SlotRow, 'userId' | 'response' | 'characterId'>[]): { hold: CoreHold; release: CoreRelease; notify: boolean }[] {
+export function lockInEnds<H extends CoreHold>(holds: H[], rows: Pick<SlotRow, 'userId' | 'response' | 'characterId'>[]): { hold: H; release: CoreRelease; notify: boolean }[] {
   const byUser = new Map(rows.map((r) => [r.userId, r]));
   return holds.flatMap((hold) => {
     const row = byUser.get(hold.userId) ?? null;
@@ -49,8 +51,8 @@ export type LockInRaid = { id: string; startsAt: Date; lockInHours: number; disc
 /**
  * Locks a raid in (§6 step 3b) once: guarded on `lockedInAt` still null and the raid as read,
  * under the raid slot lock. Releases the unanswered holds with "core slot released", ends the
- * pending ones quietly, fills the freed slots and refreshes the raid post, all in the same transaction. The officers'
- * lock-in summary is #619. Returns whether this call locked it in.
+ * pending ones quietly, fills the freed slots, refreshes the raid post and queues the officers'
+ * lock-in summary, all in the same transaction. Returns whether this call locked it in.
  */
 export async function lockInRaid(raid: LockInRaid, now: Date): Promise<boolean> {
   return db.$transaction(async (tx) => {
@@ -62,19 +64,25 @@ export async function lockInRaid(raid: LockInRaid, now: Date): Promise<boolean> 
     if (count === 0) return false;
     const rows = await slotRows(tx, raid.id);
     const ends = lockInEnds(await coreHolds(tx, raid.id), rows);
-    if (ends.length === 0) return true;
-    const names = new Map((await tx.character.findMany({ where: { id: { in: ends.map((e) => e.hold.characterId) } }, select: { id: true, name: true } })).map((c) => [c.id, c.name]));
-    const discordIds = new Map((await tx.user.findMany({ where: { id: { in: ends.map((e) => e.hold.userId) } }, select: { id: true, discordId: true } })).map((u) => [u.id, u.discordId]));
-    const freed: (CompositionRole | null)[] = [];
-    for (const { hold, release, notify } of ends) {
-      await tx.raidCore.updateMany({ where: { raidId: raid.id, characterId: hold.characterId, releasedAt: null }, data: { releasedAt: now, releaseReason: release } });
-      if (!notify) continue;
-      const role = slotRole(hold.role);
-      freed.push(role);
-      await enqueue('raid.core.released', { raidId: raid.id, discordId: discordIds.get(hold.userId), characterName: names.get(hold.characterId), role }, tx);
+    if (ends.length > 0) {
+      const discordIds = new Map((await tx.user.findMany({ where: { id: { in: ends.map((e) => e.hold.userId) } }, select: { id: true, discordId: true } })).map((u) => [u.id, u.discordId]));
+      const freed: (CompositionRole | null)[] = [];
+      for (const { hold, release, notify } of ends) {
+        await tx.raidCore.updateMany({ where: { raidId: raid.id, characterId: hold.characterId, releasedAt: null }, data: { releasedAt: now, releaseReason: release } });
+        if (!notify) continue;
+        const role = slotRole(hold.role);
+        freed.push(role);
+        await enqueue('raid.core.released', { raidId: raid.id, discordId: discordIds.get(hold.userId), characterName: hold.characterName, role }, tx);
+      }
+      if (freed.length > 0) await fillSlots(tx, await slotRaid(tx, raid.id), rows, freed, now);
+      if (raid.discordThreadId) await enqueue('raid.update', { raidId: raid.id }, tx);
     }
-    if (freed.length > 0) await fillSlots(tx, await slotRaid(tx, raid.id), rows, freed, now);
-    if (raid.discordThreadId) await enqueue('raid.update', { raidId: raid.id }, tx);
+    // The released slots are listed here, not in a core_slot post each.
+    const holds = await coreHolds(tx, raid.id);
+    const entry = (h: Held): CoreEntry => ({ userId: h.userId, characterId: h.characterId, characterName: h.characterName, role: slotRole(h.role) });
+    const { requirements } = await slotRaid(tx, raid.id);
+    await queueOfficerPost(tx, raid.id, lockInPost(toComposition(requirements), heldSlots(holds, rows), rows,
+      holds.filter((h) => !h.releasedAt).map(entry), ends.filter((e) => e.notify).map((e) => entry(e.hold))));
     return true;
   });
 }

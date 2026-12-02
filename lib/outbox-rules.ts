@@ -29,6 +29,7 @@ export type JobType =
   | 'raid.standby.moved'
   | 'raid.core.released'
   | 'raid.core.remind'
+  | 'raid.officers.post'
   | 'member.roles.sync'
   | 'member.classes.sync'
   | 'trial.checkin'
@@ -81,6 +82,18 @@ export function oneJobPerEntity<T extends { entity: string }>(candidates: T[], b
     out.push(c);
   }
   return out;
+}
+
+/**
+ * An officers' post waits while an older one for the same raid is unfinished (PENDING, even
+ * backed off, or RUNNING): the first post's ack stores the thread the later ones post in
+ * (SYNC-SPEC §8, Officers' raid threads). Other jobs never wait on it.
+ */
+export function waitsForEarlierPost(job: { id: string; type: string; payload: unknown; createdAt: Date }, unfinished: { id: string; payload: unknown; createdAt: Date }[]): boolean {
+  if (job.type !== 'raid.officers.post') return false;
+  const raidOf = (payload: unknown) => String((payload as Record<string, unknown> | null)?.raidId ?? '');
+  return unfinished.some((other) => other.id !== job.id && raidOf(other.payload) === raidOf(job.payload)
+    && (other.createdAt.getTime() < job.createdAt.getTime() || (other.createdAt.getTime() === job.createdAt.getTime() && other.id < job.id)));
 }
 
 /** The entity a job belongs to, so the bot can order work per entity. */

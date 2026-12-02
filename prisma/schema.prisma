@@ -336,6 +336,8 @@ model Raid {
   /// Set when each core reminder was evaluated, 48 and 24 hours before lock-in (§6 step 3a).
   coreRemind48At   DateTime?
   coreRemind24At   DateTime?
+  /// The officers' raid thread in #officer-chat, from the first raid.officers.post ack (SYNC-SPEC §8).
+  officerThreadId  String?       @unique
   core             RaidCore[]
   /// Off: nobody reserves and stored reserves are hidden, not deleted. Set only under the tier lock (lib/loot-blocks.ts setReservesAllowed).
   reservesAllowed  Boolean       @default(true)
