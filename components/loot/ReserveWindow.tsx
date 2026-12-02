@@ -32,7 +32,7 @@ type Props = {
 };
 
 /** A character change the server won't make without the member's go-ahead: the warning, and what Keep and Confirm do. */
-type GiveUpAsk = { text: string; raid: WindowRaid; onKeep: () => void; onConfirm: () => void };
+type GiveUpAsk = { text: string; onKeep: () => void; onConfirm: () => void };
 
 type Draft = { userId: string; characterId: string; hr: number | null; sr: number | null };
 
@@ -129,7 +129,7 @@ export function ReserveWindow({ open, onClose, raid, data, targetId, confirm, no
         if (!res.ok) {
           if (res.status === 409 && result?.needsConfirm === true && result.error) {
             // Nothing was saved: Keep leaves the window as it was, Confirm sends the same save again.
-            setGiveUp({ text: result.error, raid, onKeep: () => setGiveUp(null), onConfirm: () => { setGiveUp(null); void save(undefined, true); } });
+            setGiveUp({ text: result.error, onKeep: () => setGiveUp(null), onConfirm: () => { setGiveUp(null); void save(undefined, true); } });
             return;
           }
           fail(result?.error ?? SAVE_FAILED, res.status);
@@ -150,7 +150,7 @@ export function ReserveWindow({ open, onClose, raid, data, targetId, confirm, no
             // The cleared picks stay saved. Keep leaves the character as it was; Confirm sends only the switch again.
             const kept = removed;
             setGiveUp({
-              text: answer.error, raid,
+              text: answer.error,
               onKeep: () => { setGiveUp(null); setDraft({ ...draft, characterId: originalCharacter }); done(kept); },
               onConfirm: () => { setGiveUp(null); void save(undefined, true, true); },
             });
