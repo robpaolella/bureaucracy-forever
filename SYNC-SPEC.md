@@ -1443,9 +1443,15 @@ are in §13 Rendering, so the contract reads in one place.
    replaces the Bench card, grouped by role: officers see each role's line in order with "Place N",
    members see the names alphabetically and no order. Nudge moves from the No response list to the
    roster heading as **Nudge core members**: officers only, on an open raid before lock-in, only
-   while core members haven't answered; it reaches only them (enqueuing `raid.core.remind`). Warnings
-   before a change that gives up a slot (sending `confirm` only after the member agrees) and the
-   officers' moves and choosing the replacement are a later change. The approved design
+   while core members haven't answered; it reaches only them (enqueuing `raid.core.remind`). Before a
+   change that gives up a slot (an answer, or a character change on the raid page), the page and the
+   calendar list send it without `confirm`; on `409 { error, needsConfirm: true }` they open "Give up
+   your slot?" ("Give up your core slot?" when the text names a core slot) with the server's text,
+   showing "Answering Absent gives up…" where §8's text says "Declining gives up…" (the page maps the
+   server's words; the routes and §8 are unchanged), and the raid line on the calendar list. **Keep my
+   slot** (focused), Escape and the backdrop write nothing; **Confirm** sends the same change again
+   with `confirm: true`. An answer needing no go-ahead saves at once, and Undo never asks (it sends
+   `confirm: true`). The officers' moves and choosing the replacement are a later change. The approved design
    (https://github.com/robpaolella/bureaucracy-forever/issues/613) decides the details.
 6. **Roster editor** — lists everyone in the guild on Discord; a rank change (on a main, or the
    rank select on a member without one) enqueues `member.roles.sync` for the Raider, Trial and
@@ -1924,6 +1930,12 @@ roster rows (the tick adds them only to future `SCHEDULED` raids), so "No respon
 the rows that exist.
 
 ## Contract follow-ups
+
+- **Give-up warnings on the site** (site https://github.com/robpaolella/bureaucracy-forever/issues/634):
+  §9.5 now describes the site's "Give up your slot?" window. Site screen only: no endpoint, field,
+  status or §8 text changes, and the site words the Decline warning "Answering Absent gives up…" on its
+  own pages, so the bot keeps "Declining gives up…". Consumer: `bureaucracy-forever-discord-bot` copies
+  the §9.5 wording word for word, with no code change.
 
 - **Main's group role** (bot https://github.com/robpaolella/bureaucracy-forever-discord-bot/issues/481):
   `member.classes.sync` with `main: true` now also gives the main's Tank, Healer or DPS role and takes

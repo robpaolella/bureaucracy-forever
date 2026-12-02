@@ -117,7 +117,7 @@ export function useCharacterQuestion(characters: QuestionCharacter[], defaultId:
 }
 
 /** "Thu, Nov 26 · 8:00 PM PST": the day in the viewer's zone (guild time until it is known), then the start. */
-function raidWhen(startsAt: string, zone: string | null, locale?: string): string {
+export function raidWhen(startsAt: string, zone: string | null, locale?: string): string {
   const start = new Date(startsAt);
   const day = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: zone ?? GUILD_TIMEZONE }).format(start);
   return `${day} · ${viewerTime(start, 0, zone, locale, { weekday: 'never' }).text}`;
