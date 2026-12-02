@@ -7,7 +7,7 @@ import 'server-only';
  * applies them in the edit's transaction, so every "You're in" commits with the change.
  */
 import { fillSlots, lockRaidSlots, slotRaid, slotRows, type SlotRow } from '@/lib/character-switch';
-import type { EndedHold } from '@/lib/officer-thread';
+import type { EndedHold, GivenSlot } from '@/lib/officer-thread';
 import { endHold, holdState, type CoreHold, type CoreRelease, type HoldSignup } from '@/lib/core-hold';
 import { GUILD_TIMEZONE } from '@/lib/config';
 import { compositionRole, type CompositionRole, type Role } from '@/lib/design/class-colors';
@@ -151,6 +151,7 @@ export async function editCoreList(tx: Tx, raidId: string, next: CoreCandidate[]
   const warnings: CoreWarning[] = [];
   const freed: (CompositionRole | null)[] = [];
   const ended: EndedHold[] = [];
+  const given: GivenSlot[] = [];
 
   for (const core of current.filter((c) => !listed.has(c.characterId))) {
     const row = rowOf(core.userId);
@@ -172,22 +173,23 @@ export async function editCoreList(tx: Tx, raidId: string, next: CoreCandidate[]
     const row = rowOf(c.userId);
     const { place, release } = additionEffect(c, row, lockedInAt !== null);
     await tx.raidCore.create({ data: { raidId, characterId: c.id, userId: c.userId, ...(release ? { releasedAt: now, releaseReason: release } : {}) } });
-    if (place === 'roster' && row && row.standing === 'BENCH') await giveSlot(tx, raidId, row);
+    if (place === 'roster' && row && row.standing === 'BENCH') given.push(await giveSlot(tx, raidId, row));
     else if (release) warnings.push({ kind: 'after_lock_in', characterId: c.id, message: `Lock-in has passed and ${c.ownerName} hasn't signed up with ${c.name}, so ${c.name} holds no core slot.` });
     else if (place === 'other_character') warnings.push({ kind: 'other_character', characterId: c.id, message: `Signed up with ${row?.characterName ?? 'another character'}. Holds no core slot unless they switch to ${c.name} before lock-in.` });
     else if (place === 'declined') warnings.push({ kind: 'declined', characterId: c.id, message: 'Declined this raid. Stays declined unless they accept.' });
   }
 
-  if (freed.length > 0 || ended.length > 0) await fillSlots(tx, await slotRaid(tx, raidId), rows, freed, now, { ended });
+  if (freed.length > 0 || ended.length > 0) await fillSlots(tx, await slotRaid(tx, raidId), rows, freed, now, { ended, given });
   return warnings;
 }
 
 /** An officer's addition puts a member waiting with the core character onto the roster, as an officer's move in does. */
-async function giveSlot(tx: Tx, raidId: string, row: SlotRow) {
+async function giveSlot(tx: Tx, raidId: string, row: SlotRow): Promise<GivenSlot> {
   await tx.signup.update({ where: { id: row.id }, data: { standing: 'ROSTER', movedOffAt: null } });
   row.standing = 'ROSTER';
   row.movedOffAt = null;
   await enqueue('raid.slot.given', { raidId, discordId: row.discordId, characterName: row.characterName, role: slotRole(row.role), byOfficer: true }, tx);
+  return { row, role: slotRole(row.role), byOfficer: true };
 }
 
 /** Whether two lists name the same characters, whatever the order. */

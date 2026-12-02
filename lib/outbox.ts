@@ -4,7 +4,7 @@ import type { Prisma } from '@/lib/generated/prisma/client';
 import { db } from '@/lib/db';
 import { applyNudgeAck } from '@/lib/application-reminders';
 import { sendOutcome } from '@/lib/relay';
-import { entityKey, lockExpired, LOCK_TIMEOUT_MS, nextAttempt, oneJobPerEntity, type AckBody, type JobType } from './outbox-rules';
+import { entityKey, lockExpired, LOCK_TIMEOUT_MS, nextAttempt, oneJobPerEntity, waitsForEarlierPost, type AckBody, type JobType } from './outbox-rules';
 
 type Tx = Prisma.TransactionClient;
 
@@ -36,7 +36,11 @@ export async function claimJobs(limit: number, now = new Date()): Promise<Claime
   // within this batch only the oldest job per entity goes out.
   const inFlight = await db.outboxJob.findMany({ where: { status: 'RUNNING', lockedAt: { gte: stale } }, select: { type: true, payload: true } });
   const busy = new Set(inFlight.map((j) => entityKey(j.type as JobType, (j.payload ?? {}) as Record<string, unknown>)));
-  const eligible = oneJobPerEntity(candidates.map((job) => ({ ...job, entity: entityKey(job.type as JobType, (job.payload ?? {}) as Record<string, unknown>) })), busy);
+  // An officers' post never overtakes an older one still unfinished, even one backed off after a failure.
+  const posts = candidates.some((j) => j.type === 'raid.officers.post')
+    ? await db.outboxJob.findMany({ where: { type: 'raid.officers.post', status: { in: ['PENDING', 'RUNNING'] } }, select: { id: true, payload: true, createdAt: true } })
+    : [];
+  const eligible = oneJobPerEntity(candidates.filter((job) => !waitsForEarlierPost(job, posts)).map((job) => ({ ...job, entity: entityKey(job.type as JobType, (job.payload ?? {}) as Record<string, unknown>) })), busy);
   const claimed: ClaimedJob[] = [];
   for (const job of eligible) {
     const abandoned = job.status === 'RUNNING' && lockExpired(job.lockedAt, now);

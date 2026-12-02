@@ -45,12 +45,16 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     // Restoring lands on SCHEDULED, or LOCKED if the lock time has already passed.
     const status = b.cancelled ? 'CANCELLED' : raid.locksAt.getTime() <= now.getTime() ? 'LOCKED' : 'SCHEDULED';
     const reason = typeof b.reason === 'string' ? b.reason.trim().slice(0, 500) : '';
-    // The officers' closing line commits with the cancel (SYNC-SPEC §5, raid.cancel).
+    // Conditional on the state read, so of two requests at once only one changes it and queues
+    // its jobs; the officers' closing line commits with the cancel (SYNC-SPEC §5, raid.cancel).
     const updated = await db.$transaction(async (tx) => {
-      const saved = await tx.raid.update({ where: { id: raid.id }, data: { cancelledAt: b.cancelled ? now : null, cancelReason: b.cancelled ? reason || null : null, status, lockedAt: status === 'LOCKED' ? now : null }, select: { id: true, cancelledAt: true, discordThreadId: true, officerThreadId: true } });
+      const { count } = await tx.raid.updateMany({ where: { id: raid.id, cancelledAt: b.cancelled ? null : { not: null } }, data: { cancelledAt: b.cancelled ? now : null, cancelReason: b.cancelled ? reason || null : null, status, lockedAt: status === 'LOCKED' ? now : null } });
+      if (count === 0) return null;
+      const saved = await tx.raid.findUniqueOrThrow({ where: { id: raid.id }, select: { id: true, cancelledAt: true, discordThreadId: true, officerThreadId: true } });
       if (b.cancelled) await queueClosingPost(tx, saved, 'cancelled');
       return saved;
     });
+    if (!updated) return NextResponse.json({ id: raid.id, cancelled: b.cancelled }, { headers: NO_STORE });
     // Only a raid the bot has posted needs the thread told (SYNC-SPEC §5). Cancelling also
     // lists who had accepted, so the bot can DM them.
     if (updated.discordThreadId) {

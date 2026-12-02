@@ -194,12 +194,15 @@ export async function runTick(now = new Date()): Promise<TickCounts> {
       }
     }
     if (dueForClose(raid, now)) {
-      await db.$transaction(async (tx) => {
-        await tx.raid.update({ where: { id: raid.id }, data: { status: 'DONE' } });
+      // Conditional on the status read, so an overlapping tick closes it and queues its jobs once.
+      const closed = await db.$transaction(async (tx) => {
+        const { count } = await tx.raid.updateMany({ where: { id: raid.id, status: 'LOCKED' }, data: { status: 'DONE' } });
+        if (count === 0) return false;
         if (raid.discordThreadId) await enqueue('raid.close', { raidId: raid.id }, tx);
         await queueClosingPost(tx, raid, 'finished');
+        return true;
       });
-      counts.closed += 1;
+      if (closed) counts.closed += 1;
     }
   }
 

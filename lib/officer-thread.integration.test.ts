@@ -27,7 +27,7 @@ import { PATCH as MOVE } from '@/app/api/raids/[id]/signups/[userId]/route';
 import { PATCH as RAID_PATCH, DELETE as RAID_DELETE } from '@/app/api/raids/[id]/route';
 import { DELETE as MEMBER_DELETE } from '@/app/api/me/characters/[characterId]/route';
 import { coreCandidates, editCoreList, editSeriesCore } from './core-list';
-import { ackJob } from './outbox';
+import { ackJob, claimJobs } from './outbox';
 import { runTick } from './tick';
 
 // The officers' raid thread (#619; SYNC-SPEC §8, Officers' raid threads) and tick's sweep of
@@ -135,6 +135,12 @@ describe.skipIf(process.env.OFFICER_THREAD_INTEGRATION !== '1')("officers' raid 
       await web(1, { response: 'accept' });
       await db.$transaction((tx) => editCoreList(tx, 'raid', []));
       expect(await posts()).toEqual([coreSlot({ reason: 'removed', outcome: 'kept' })]);
+    });
+
+    it('taken off the list and replaced by a member waiting with their core character: an officer gave the slot', async () => {
+      await tankWaiting();
+      await db.$transaction(async (tx) => editCoreList(tx, 'raid', await coreCandidates(tx, ['c2'])));
+      expect(await posts()).toEqual([coreSlot({ reason: 'removed', outcome: 'filled', filledBy: { character: 'Sample Two', name: 'Member 2', byOfficer: true } })]);
     });
 
     it("taken off the series' list reaches the raid too", async () => {
@@ -300,6 +306,22 @@ describe.skipIf(process.env.OFFICER_THREAD_INTEGRATION !== '1')("officers' raid 
       expect(await closing()).toEqual([{ raidId: 'raid', kind: 'closed', mentionOfficers: false, outcome: 'cancelled' }]);
     });
 
+    it('goes out once when two cancels race, and once when two ticks close the raid together', async () => {
+      await db.raid.update({ where: { id: 'raid' }, data: { officerThreadId: 'officers' } });
+      const [a, b] = await Promise.all([cancel(), cancel()]);
+      expect([a.status, b.status]).toEqual([200, 200]);
+      expect(await closing()).toHaveLength(1);
+      // raid.cancel is queued after the response (next/server `after`).
+      await vi.waitFor(async () => expect(await db.outboxJob.count({ where: { type: 'raid.cancel' } })).toBe(1));
+      await db.outboxJob.deleteMany();
+      await db.raid.update({ where: { id: 'raid' }, data: { cancelledAt: null, status: 'LOCKED' } });
+      const done = new Date(startsAt.getTime() + 5 * HOUR);
+      const counts = await Promise.all([runTick(done), runTick(done)]);
+      expect(counts[0].closed + counts[1].closed).toBe(1);
+      expect(await closing()).toHaveLength(1);
+      expect(await db.outboxJob.count({ where: { type: 'raid.close' } })).toBe(1);
+    });
+
     it('goes out when the raid finishes, after a post that opens the thread, even before its ack', async () => {
       await runTick(lockIn);
       await runTick(new Date(startsAt.getTime() + 5 * HOUR));
@@ -316,6 +338,23 @@ describe.skipIf(process.env.OFFICER_THREAD_INTEGRATION !== '1')("officers' raid 
       expect(await ackJob(first.id, { ok: true, result: { threadId: 'officers-1', messageId: 'm1' } })).toMatchObject({ status: 'DONE' });
       expect(await ackJob(second.id, { ok: true, result: { threadId: 'officers-2', messageId: 'm2' } })).toMatchObject({ status: 'DONE' });
       expect((await db.raid.findUniqueOrThrow({ where: { id: 'raid' } })).officerThreadId).toBe('officers-1');
+    });
+
+    it('a later post waits for the first one, even backed off after a failure, so it sees the thread', async () => {
+      await web(1, { response: 'accept' });
+      await runTick(lockIn);
+      await web(1, { response: 'absent', confirm: true });
+      // Only the two posts, so the raid's other jobs don't hold its turn.
+      await db.outboxJob.deleteMany({ where: { type: { not: 'raid.officers.post' } } });
+      const [first, second] = await db.outboxJob.findMany({ where: { type: 'raid.officers.post' }, orderBy: { createdAt: 'asc' } });
+      const claimedPosts = async () => (await claimJobs(50)).filter((j) => j.type === 'raid.officers.post').map((j) => j.id);
+      expect(await claimedPosts()).toEqual([first.id]);
+      expect(await ackJob(first.id, { ok: false, error: 'Discord was down' })).toMatchObject({ status: 'PENDING' });
+      expect(await claimedPosts()).toEqual([]);
+      await db.outboxJob.update({ where: { id: first.id }, data: { runAfter: new Date() } });
+      expect(await claimedPosts()).toEqual([first.id]);
+      await ackJob(first.id, { ok: true, result: { threadId: 'officers-1', messageId: 'm1' } });
+      expect(await claimedPosts()).toEqual([second.id]);
     });
 
     it('sends the thread id with raid.delete', async () => {
