@@ -207,4 +207,3 @@ describe('CorePicker with a saved character that can no longer sign up', () => {
     expect([...dialog().querySelectorAll('label')].some((l) => l.textContent?.includes('Gone Healer'))).toBe(false);
   });
 });
-
