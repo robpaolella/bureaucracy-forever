@@ -17,7 +17,7 @@ describe('RaidSummary', () => {
     const order = ['Warrior', 'Paladin', 'Hunter', 'Rogue', 'Priest', 'Shaman', 'Mage', 'Warlock', 'Druid'].map((c) => html.indexOf(`<span>${c}</span>`));
     expect(order.every((n, i) => n > 0 && (i === 0 || n > order[i - 1]))).toBe(true);
     expect(html).toContain('color:#C79C6E');
-    expect(html.match(/opacity-60/g)).toHaveLength(7);
+    expect(html.match(/tabular text-fg-2">0</g)).toHaveLength(7);
   });
 
   it('counts slots filled against the slots, with a meter and figures per role', () => {
