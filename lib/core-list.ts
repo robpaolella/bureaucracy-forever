@@ -185,3 +185,47 @@ async function giveSlot(tx: Tx, raidId: string, row: SlotRow) {
   row.movedOffAt = null;
   await enqueue('raid.slot.given', { raidId, discordId: row.discordId, characterName: row.characterName, role: slotRole(row.role), byOfficer: true }, tx);
 }
+
+/** Whether two lists name the same characters, whatever the order. */
+export function sameCoreList(a: string[], b: string[]): boolean {
+  return a.length === b.length && new Set([...a, ...b]).size === a.length;
+}
+
+/** Replaces a series' own core list, which the raids it makes later copy (SYNC-SPEC §6 step 1). */
+export async function setSeriesCore(tx: Tx, seriesId: string, next: CoreCandidate[]): Promise<void> {
+  await tx.raidSeriesCore.deleteMany({ where: { seriesId } });
+  if (next.length > 0) await tx.raidSeriesCore.createMany({ data: next.map((c) => ({ seriesId, characterId: c.id, userId: c.userId })) });
+}
+
+/**
+ * "This and future raids" (decision 12): the series' list changes, and every raid of the series
+ * that starts after `after` and hasn't started, been cancelled or finished (a detached one too)
+ * goes through `editCoreList` on its own, in the caller's transaction. A failure on any raid
+ * rolls the whole edit back. Changing a core list never detaches a raid. Returns every raid's warnings.
+ */
+export async function editSeriesCore(tx: Tx, seriesId: string, after: Date, next: CoreCandidate[], now = new Date()): Promise<CoreWarning[]> {
+  await setSeriesCore(tx, seriesId, next);
+  const later = await tx.raid.findMany({
+    where: { seriesId, cancelledAt: null, status: { in: ['SCHEDULED', 'LOCKED'] }, startsAt: { gt: new Date(Math.max(after.getTime(), now.getTime())) } },
+    select: { id: true },
+    orderBy: { startsAt: 'asc' },
+  });
+  const warnings: CoreWarning[] = [];
+  for (const { id } of later) warnings.push(...(await editCoreList(tx, id, next, now)));
+  return warnings;
+}
+
+/** A series' core list as the routes read it: the candidates, or the plain refusal (one per member, owners who can sign up). */
+export async function checkedCoreList(client: Reader, ids: string[]): Promise<{ ok: true; list: CoreCandidate[] } | { ok: false; error: string }> {
+  const list = await coreCandidates(client, ids);
+  const error = coreListError(ids, list);
+  return error ? { ok: false, error } : { ok: true, list };
+}
+
+/** Overlap warnings for the raids a series' list reaches: every raid of the series that hasn't started or been cancelled. */
+export async function seriesOverlapWarnings(client: Reader & Pick<Tx, 'raid'>, seriesId: string, list: CoreCandidate[], now = new Date()): Promise<CoreWarning[]> {
+  const raids = await client.raid.findMany({ where: { seriesId, cancelledAt: null, startsAt: { gt: now } }, select: { id: true, startsAt: true, durationMin: true }, orderBy: { startsAt: 'asc' } });
+  const warnings: CoreWarning[] = [];
+  for (const raid of raids) warnings.push(...(await overlapWarnings(client, raid, list)));
+  return warnings;
+}

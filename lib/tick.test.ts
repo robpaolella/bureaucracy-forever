@@ -207,7 +207,7 @@ describe('tick generation', () => {
     ['an old-shape', { tank: 2, healer: 8, melee: 11, ranged: 14 }],
     ['a new-shape', { tank: 2, healer: 8, dps: 25 }],
   ])('stores exactly three requirement keys on each raid generated from %s template', async (_shape, requirements) => {
-    mocks.raidSeries.findMany.mockResolvedValue([{ id: 's', templateId: 't', weekday: 3, startTime: '20:00', horizonWeeks: 1, lockMinutesBefore: 120, durationMin: 180, notes: null, skippedDates: [], raids: [], template: { name: 'Onyxia', requirements } }]);
+    mocks.raidSeries.findMany.mockResolvedValue([{ id: 's', templateId: 't', weekday: 3, startTime: '20:00', horizonWeeks: 1, lockMinutesBefore: 120, durationMin: 180, notes: null, lockInHours: 24, core: [], skippedDates: [], raids: [], template: { name: 'Onyxia', requirements } }]);
     mocks.character.findMany.mockResolvedValue([]);
     mocks.raid.create.mockResolvedValue({});
     await runTick(now);
@@ -221,7 +221,7 @@ describe('tick generation', () => {
     // The template was renamed longer after the series was saved: cut to fit, never over 100.
     ['x'.repeat(40), `${'O'.repeat(60)}: ${'x'.repeat(25)} — `, 'x'.repeat(25), 'O'.repeat(60)],
   ])('copies the series title addition %j into every raid it generates', async (addition, prefix, stored, templateName = 'Onyxia') => {
-    mocks.raidSeries.findMany.mockResolvedValue([{ id: 's', templateId: 't', weekday: 3, startTime: '20:00', horizonWeeks: 1, lockMinutesBefore: 120, durationMin: 180, notes: null, titleAddition: addition, skippedDates: [], raids: [], template: { name: templateName, requirements: { tank: 2, healer: 8, dps: 25 } } }]);
+    mocks.raidSeries.findMany.mockResolvedValue([{ id: 's', templateId: 't', weekday: 3, startTime: '20:00', horizonWeeks: 1, lockMinutesBefore: 120, durationMin: 180, notes: null, titleAddition: addition, lockInHours: 24, core: [], skippedDates: [], raids: [], template: { name: templateName, requirements: { tank: 2, healer: 8, dps: 25 } } }]);
     mocks.character.findMany.mockResolvedValue([]);
     mocks.raid.create.mockResolvedValue({});
     await runTick(now);
@@ -231,6 +231,31 @@ describe('tick generation', () => {
       expect(data.name.length).toBeLessThanOrEqual(100);
       expect(data.titleAddition).toBe(stored);
     }
+  });
+});
+
+describe('tick generation with a core list and lock-in hours', () => {
+  const series = (over: object = {}) => ({ id: 's', templateId: 't', weekday: 3, startTime: '20:00', horizonWeeks: 1, lockMinutesBefore: 120, durationMin: 180, notes: null, titleAddition: null, lockInHours: 36, core: [{ characterId: 'c1' }, { characterId: 'c2' }], skippedDates: [], raids: [], template: { name: 'Onyxia', requirements: { tank: 2, healer: 8, dps: 25 } }, ...over });
+  const found = (id: string, userId: string, over: object = {}) => ({ id, name: `Char ${id}`, userId, raidRole: 'HEALER', user: { discordName: userId, role: 'MEMBER', inGuild: true }, ...over });
+
+  it('copies the series lock-in hours and core list onto every raid it makes', async () => {
+    mocks.raidSeries.findMany.mockResolvedValue([series()]);
+    mocks.character.findMany.mockResolvedValue([found('c1', 'u1'), found('c2', 'u2')]);
+    mocks.raid.create.mockResolvedValue({});
+    await runTick(now);
+    expect(mocks.raid.create).toHaveBeenCalled();
+    for (const [{ data }] of mocks.raid.create.mock.calls) {
+      expect(data.lockInHours).toBe(36);
+      expect(data.core).toEqual({ create: [{ characterId: 'c1', userId: 'u1' }, { characterId: 'c2', userId: 'u2' }] });
+    }
+  });
+
+  it('leaves off a core member who can no longer sign up', async () => {
+    mocks.raidSeries.findMany.mockResolvedValue([series()]);
+    mocks.character.findMany.mockResolvedValue([found('c1', 'u1'), found('c2', 'u2', { user: { discordName: 'u2', role: 'SOCIAL', inGuild: true } })]);
+    mocks.raid.create.mockResolvedValue({});
+    await runTick(now);
+    for (const [{ data }] of mocks.raid.create.mock.calls) expect(data.core).toEqual({ create: [{ characterId: 'c1', userId: 'u1' }] });
   });
 });
 

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/lib/db', () => ({ db: {} }));
-import { additionEffect, CORE_REASONS, coreListError, overlapWarnings, overWarnings, removalEffect, type CoreCandidate } from './core-list';
+import { additionEffect, CORE_REASONS, coreListError, overlapWarnings, overWarnings, removalEffect, sameCoreList, type CoreCandidate } from './core-list';
 
 const char = (id: string, userId: string, over: Partial<CoreCandidate> = {}): CoreCandidate => ({ id, name: `Char ${id}`, userId, ownerName: `owner-${userId}`, role: 'healer', canSignUp: true, ...over });
 
@@ -106,5 +106,14 @@ describe('core-list edit rules (finding 5)', () => {
       expect(additionEffect(c, signup('accept', 'c2'), true)).toEqual({ place: 'other_character', release: 'NOT_BROUGHT' });
       expect(additionEffect(c, signup('absent'), true)).toEqual({ place: 'declined', release: 'DECLINED' });
     });
+  });
+});
+
+describe('sameCoreList', () => {
+  it('compares the characters, not their order', () => {
+    expect(sameCoreList(['a', 'b'], ['b', 'a'])).toBe(true);
+    expect(sameCoreList([], [])).toBe(true);
+    expect(sameCoreList(['a'], ['b'])).toBe(false);
+    expect(sameCoreList(['a'], ['a', 'b'])).toBe(false);
   });
 });
