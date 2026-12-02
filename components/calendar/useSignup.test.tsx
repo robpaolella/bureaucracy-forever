@@ -263,7 +263,7 @@ describe('useSignup default character', () => {
 
   it('counts under the held core character even when the member has no default', async () => {
     const noDefault = { characters: defaults.characters, defaultId: null };
-    function NoDefault() { const state = useSignup([{ ...unanswered(), coreHold: true, coreCharacterId: 'main' }], 'healer', onResult, noDefault); useLayoutEffect(() => { hook = state; }); return null; }
+    function NoDefault() { const state = useSignup([{ ...unanswered(), signupRole: 'ranged', coreHold: true, coreCharacterId: 'main' }], 'ranged', onResult, noDefault); useLayoutEffect(() => { hook = state; }); return null; }
     await act(async () => root.render(<NoDefault />));
     fetcher.mockReturnValueOnce(deferred().promise);
     await act(async () => { hook.respond('raid', 'accept'); });
