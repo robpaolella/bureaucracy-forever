@@ -136,7 +136,7 @@ function RoleWindow({ role, options, picked, onChange, slots, onClose }: WindowP
   const pickedSet = new Set(picked);
   const pickedByMember = new Map(options.filter((o) => pickedSet.has(o.id)).map((o) => [o.userId, o]));
   const q = query.trim().toLowerCase();
-  const all = options.filter((o) => compositionRole(o.role) === role && (o.rank !== 'social' || pickedSet.has(o.id))).sort((a, b) => a.name.localeCompare(b.name));
+  const all = options.filter((o) => compositionRole(o.role) === role && (o.eligible || pickedSet.has(o.id)) && (o.rank !== 'social' || pickedSet.has(o.id))).sort((a, b) => a.name.localeCompare(b.name));
   const rows = all.filter((o) => !q || o.name.toLowerCase().includes(q) || o.member.toLowerCase().includes(q));
   const count = all.filter((o) => pickedSet.has(o.id)).length;
 

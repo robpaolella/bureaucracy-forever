@@ -8,7 +8,7 @@ import { CorePicker } from './CorePicker';
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const opt = (id: string, name: string, member: string, over: Partial<CoreOption> = {}): CoreOption => ({
-  id, name, member, userId: member, wowClass: 'priest', spec: 'Holy', role: 'healer', rank: 'raider', core: false, removalMovesToStandby: false, notes: [], ...over,
+  id, name, member, userId: member, wowClass: 'priest', spec: 'Holy', role: 'healer', rank: 'raider', core: false, eligible: true, removalMovesToStandby: false, notes: [], ...over,
 });
 const options: CoreOption[] = [
   opt('mira', 'Mira Sollen', 'mira', { notes: [{ tone: 'warn', text: 'Also core in Hyjal Summit at 9:00 PM guild time. The times overlap.' }] }),
@@ -186,3 +186,25 @@ describe('CorePicker', () => {
     });
   });
 });
+
+describe('CorePicker with a saved character that can no longer sign up', () => {
+  const gone = opt('gone', 'Gone Healer', 'goner', { eligible: false, notes: [{ tone: 'warn', text: 'Can no longer sign up for raids. Untick to remove them.' }] });
+  const rows = [...options, gone];
+
+  it('shows it ticked with its note, lets it be unticked, and never offers it again', async () => {
+    await render({ start: ['gone'], rows });
+    expect(host.textContent).toContain('Can no longer sign up for raids. Untick to remove them.');
+    await click(roleButton('Healers'));
+    expect(box('Gone Healer').checked).toBe(true);
+    await click(box('Gone Healer'));
+    expect(latest).toEqual([]);
+    expect([...dialog().querySelectorAll('label')].some((l) => l.textContent?.includes('Gone Healer'))).toBe(false);
+  });
+
+  it('does not offer it when it was never picked', async () => {
+    await render({ rows });
+    await click(roleButton('Healers'));
+    expect([...dialog().querySelectorAll('label')].some((l) => l.textContent?.includes('Gone Healer'))).toBe(false);
+  });
+});
+

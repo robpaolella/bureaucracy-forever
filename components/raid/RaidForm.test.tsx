@@ -15,7 +15,7 @@ const initial = emptyRaidInput({}, new Date('2099-01-01T12:00:00Z'));
 let root: Root, host: HTMLDivElement;
 const onSubmit = vi.fn(async () => null);
 /** The officers-only character lookup the picker reads (app/api/roster GET), with sample characters. */
-const coreChar = (id: string, name: string, member: string, over: Record<string, unknown> = {}) => ({ id, name, member, userId: member, wowClass: 'priest', spec: 'Holy', role: 'healer', rank: 'raider', core: false, removalMovesToStandby: false, notes: [], ...over });
+const coreChar = (id: string, name: string, member: string, over: Record<string, unknown> = {}) => ({ id, name, member, userId: member, wowClass: 'priest', spec: 'Holy', role: 'healer', rank: 'raider', core: false, eligible: true, removalMovesToStandby: false, notes: [], ...over });
 const roster = { characters: [coreChar('mira', 'Mira Sollen', 'mira'), coreChar('oakley', 'Oakley Brin', 'addendum', { core: true })], lockInHours: 36 };
 const fetchMock = vi.fn();
 const answer = (body: unknown, ok = true) => fetchMock.mockResolvedValue({ ok, json: async () => body });

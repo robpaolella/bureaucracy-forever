@@ -218,7 +218,7 @@ function Planner({ templates, series, canDeleteTemplates }: Props) {
         {editingTemplate && <TemplateForm initial={editingTemplate} onSubmit={saveTemplate} onCancel={() => setEditingTemplate(null)} />}
       </Modal>
       <Modal open={editingSeries !== null} onClose={() => setEditingSeries(null)} title={SERIES.editTitle}>
-        {editingSeries && <SeriesForm templates={templates.filter((t) => t.active || t.id === editingSeries.templateId)} initial={editingSeries} submitLabel={SERIES.save} hint={SERIES.saveHint} onSubmit={saveSeries} onCancel={() => setEditingSeries(null)} />}
+        {editingSeries && <SeriesForm seriesId={editingSeries.id} templates={templates.filter((t) => t.active || t.id === editingSeries.templateId)} initial={editingSeries} submitLabel={SERIES.save} hint={SERIES.saveHint} onSubmit={saveSeries} onCancel={() => setEditingSeries(null)} />}
       </Modal>
       <Modal
         open={deactivating !== null}
