@@ -297,9 +297,9 @@ describe('RaidForm core members and roster lock-in', () => {
     for (const value of ['9999999999', '1e400', '']) {
       await change(lockIn(), value);
       expect(host.textContent).toContain('Roster lock-in is a whole number of hours, up to 168.');
+      await submit();
+      expect(onSubmit).not.toHaveBeenCalled();
     }
-    await submit();
-    expect(onSubmit).not.toHaveBeenCalled();
   });
 
   it('shows "Couldn’t save that — try again." when the save is refused', async () => {

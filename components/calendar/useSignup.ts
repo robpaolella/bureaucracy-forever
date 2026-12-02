@@ -9,7 +9,7 @@ import { isFirstAnswer } from '@/lib/signup-rules';
 import { applyResponse, mergeLocal, signupRoleFor, type LocalAnswer, type RaidCard, type RaidResponse, type RoleCounts } from '@/lib/raids';
 
 type Result = { raidId: string; userId: string; response: RaidResponse | null; characterId?: string | null; role?: Role | null; counts: RoleCounts };
-/** The viewer's characters and default, so a first answer with no choice counts under the default's role, as the server will sign it up. */
+/** The viewer's characters and default, so a first answer with no choice counts under the default's role (or the held core character's), as the server will sign it up. */
 export type DefaultCharacters = { characters: readonly { id: string; role: Role }[]; defaultId: string | null };
 /** The character the member picked in the question: sent with a first Accept or Tentative; `role` feeds the optimistic counts only. */
 export type CharacterChoice = { characterId: string; role: Role; makeDefault: boolean };
@@ -89,8 +89,10 @@ export function useSignup(initial: RaidCard[], viewerRole: Role | null, onResult
 
       // A first Accept or Tentative with no choice brings the default character (Undo keeps the brought one).
       const defaultId = madeDefault ?? defaults?.defaultId ?? null;
-      const defaultRole = !choice && remember && response && isFirstAnswer(before.mine, response) && before.onRoster !== false && defaultId
-        ? defaults?.characters.find((c) => c.id === defaultId)?.role : undefined;
+      // An active core hold brings the held core character, not the default (it must be in the viewer's list).
+      const coreRole = before.coreHold && before.coreCharacterId ? defaults?.characters.find((c) => c.id === before.coreCharacterId)?.role : undefined;
+      const defaultRole = !choice && remember && response && isFirstAnswer(before.mine, response) && before.onRoster !== false
+        ? coreRole ?? (defaultId ? defaults?.characters.find((c) => c.id === defaultId)?.role : undefined) : undefined;
       const brought = choice ? choice.role : defaultRole;
       const signupRole = brought ?? before.signupRole;
       setRaid(id, { mine: response, signupRole, counts: applyResponse(before.counts, brought && before.onRoster !== false ? brought : signupRoleFor(before, viewerRole), before.mine, response) });
