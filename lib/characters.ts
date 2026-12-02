@@ -7,6 +7,7 @@ import { Prisma, type Character } from '@/lib/generated/prisma/client';
 import { enqueue } from '@/lib/outbox';
 import { parseCharacterInput } from '@/lib/roster-edit';
 import { refreshPostedRaidsForCharacter } from '@/lib/roles-sync';
+import { settleSignups } from '@/lib/signup-fill';
 
 export type CharacterFailureReason = 'no_main' | 'has_main' | 'name_taken' | 'limit' | 'main' | 'invalid' | 'not_found' | 'busy';
 
@@ -100,7 +101,8 @@ export async function addMain(userId: string, input: unknown): Promise<Character
     const named = await tx.character.findFirst({ where: { name: { equals: parsed.value.name, mode: 'insensitive' } } });
     if (named) return nameTaken(named.userId === userId);
     if (user.characters.length >= 8) return failure(409, 'limit', 'You can have up to 8 characters.');
-    const character = await tx.character.create({ data: { ...parsed.value, userId, isMain: true, rank: user.rank } });
+    // Sign-ups that brought no character now bring the main, in its role (SYNC-SPEC §7).
+    const character = await settleSignups(tx, [userId], () => tx.character.create({ data: { ...parsed.value, userId, isMain: true, rank: user.rank } }));
     await queueClassSync(tx, userId, [character.class], true);
     return { status: 201, character };
   }));
@@ -118,8 +120,10 @@ export async function editCharacter(userId: string, characterId: string, input: 
     if (named) return nameTaken(named.userId === userId);
     // A rename clears the old name's level in the same write; the new name is looked up after.
     renamed = isRename(existing.name, parsed.value.name);
-    const character = await tx.character.update({ where: { id: characterId }, data: renamed ? { ...parsed.value, ...LEVEL_CLEARED } : parsed.value });
-    if (existing.raidRole !== character.raidRole) await refreshPostedRaidsForCharacter(existing, tx);
+    const write = () => tx.character.update({ where: { id: characterId }, data: renamed ? { ...parsed.value, ...LEVEL_CLEARED } : parsed.value });
+    // A new raid role moves the character's slots with it and fills the ones it left (SYNC-SPEC §7).
+    const character = existing.raidRole === parsed.value.raidRole ? await write()
+      : await settleSignups(tx, [userId], write, { refreshed: await refreshPostedRaidsForCharacter(existing, tx) });
     // One job covers both: a class change, or a main's raid role change (its group role follows).
     // Name, spec and an alt's raid role leave Discord as it is.
     if (existing.class !== character.class) await queueClassSync(tx, userId, [existing.class, character.class], existing.isMain);
@@ -162,8 +166,9 @@ export async function removeCharacter(userId: string, characterId: string, optio
       return failure(409, 'main', 'Make another character the main first.');
     }
     // Select and queue before SetNull erases the chosen character. Jobs and deletion are atomic.
-    await refreshPostedRaidsForCharacter(existing, tx);
-    const character = await tx.character.delete({ where: { id: characterId } });
+    const refreshed = await refreshPostedRaidsForCharacter(existing, tx);
+    // Its sign-ups go on stand-by with the character they now bring; their slots fill (SYNC-SPEC §7).
+    const character = await settleSignups(tx, [userId], () => tx.character.delete({ where: { id: characterId } }), { refreshed });
     await queueClassSync(tx, userId, [character.class], existing.isMain);
     return { status: 200, character };
   });

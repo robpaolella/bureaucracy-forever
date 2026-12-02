@@ -7,6 +7,7 @@ import { Prisma } from '@/lib/generated/prisma/client';
 import { withIdempotency, reply } from '@/lib/idempotency';
 import { refreshPostedRaidsFor } from '@/lib/roles-sync';
 import { parseCharacterInput } from '@/lib/roster-edit';
+import { settleSignups } from '@/lib/signup-fill';
 import { authorizeBot, isSnowflake, NO_STORE, readJson } from '../../../_lib';
 import { toPrismaCharacter } from '../../../../roster/fields';
 
@@ -40,9 +41,12 @@ export async function PUT(request: Request, { params }: { params: Promise<{ disc
           const current = await tx.character.findFirst({ where: { userId: user.id, isMain: true }, select: { id: true, name: true, class: true, raidRole: true } });
           // A new main, or a renamed one, is looked up after the response; a rename clears the old level in this write.
           const lookUp = !current || isRename(current.name, data.name);
-          const main = current
-            ? await tx.character.update({ where: { id: current.id }, data: lookUp ? { ...data, ...LEVEL_CLEARED } : data, select: { id: true, name: true, class: true, spec: true, raidRole: true } })
-            : await tx.character.create({ data: { userId: user.id, isMain: true, ...data }, select: { id: true, name: true, class: true, spec: true, raidRole: true } });
+          const write = () => current
+            ? tx.character.update({ where: { id: current.id }, data: lookUp ? { ...data, ...LEVEL_CLEARED } : data, select: { id: true, name: true, class: true, spec: true, raidRole: true } })
+            : tx.character.create({ data: { userId: user.id, isMain: true, ...data }, select: { id: true, name: true, class: true, spec: true, raidRole: true } });
+          // A new raid role, or a first main, moves sign-ups' slots and fills the ones left (SYNC-SPEC §7).
+          // Every posted raid of the member is refreshed below for the role change, so not here too.
+          const main = current?.raidRole === data.raidRole ? await write() : await settleSignups(tx, [user.id], write, { refreshed: 'all' });
           // Only the new class: the panel chose to leave the old class tag in place (SYNC-SPEC §5).
           if (current?.class !== main.class) await queueClassSync(tx, user.id, [main.class], true);
           // Same class, new raid role: the main's group role moves, so ask for the main alone.

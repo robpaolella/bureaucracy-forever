@@ -25,7 +25,7 @@ describe.skipIf(process.env.CHARACTER_SWITCH_INTEGRATION !== '1')('character swi
   const input = { raidId: 'raid', userId: 'member', characterId: 'alt', actor: { role: 'member' as const } };
   const signup = () => db.signup.findUniqueOrThrow({ where: { id: 'signup' } });
   const reserves = () => db.reserve.findMany({ where: { raidId: 'raid', userId: 'member' }, orderBy: { kind: 'asc' } });
-  const request = (body: unknown = { characterId: 'alt' }, id = 'raid') => PUT(new Request('http://localhost', { method: 'PUT', body: JSON.stringify(body) }), { params: Promise.resolve({ id }) });
+  const request = (body: unknown = { characterId: 'alt', confirm: true }, id = 'raid') => PUT(new Request('http://localhost', { method: 'PUT', body: JSON.stringify(body) }), { params: Promise.resolve({ id }) });
   const award = (data: Partial<Prisma.LootAwardUncheckedCreateInput> = {}) => db.lootAward.create({ data: { raidId: 'other', itemId: 1, characterId: 'alt', characterName: 'alt', method: 'HR', recordedById: 'officer', ...data } });
   const policy = (itemId: number, data: { blocked?: boolean; winLimit?: number }) => db.lootReserveSetting.create({ data: { templateId: 'tier', itemId, ...data } });
 
@@ -64,7 +64,8 @@ describe.skipIf(process.env.CHARACTER_SWITCH_INTEGRATION !== '1')('character swi
     }
   });
 
-  const save = (body: object = { characterId: 'alt', hr: 1, sr: 2 }) => saveReserves(new Request('http://localhost', { method: 'PUT', body: JSON.stringify(body) }), { params: Promise.resolve({ id: 'raid' }) });
+  // Callers confirm by default so each case reaches its own refusal; the go-ahead cases pass `confirm` themselves.
+  const save = (body: object = { characterId: 'alt', hr: 1, sr: 2 }) => saveReserves(new Request('http://localhost', { method: 'PUT', body: JSON.stringify({ confirm: true, ...body }) }), { params: Promise.resolve({ id: 'raid' }) });
 
   it('a reserve save switches the signup and reports removed reserves', async () => {
     await award();
@@ -73,6 +74,21 @@ describe.skipIf(process.env.CHARACTER_SWITCH_INTEGRATION !== '1')('character swi
     expect(await response.json()).toEqual({ characterId: 'alt', hr: null, sr: 2, removed: [{ kind: 'HR', itemId: 1, itemName: 'Item 1', reason: 'This character already won that item.' }] });
     expect((await signup()).characterId).toBe('alt');
     expect(await reserves()).toMatchObject([{ characterId: 'alt', kind: 'SR', itemId: 2 }]);
+  });
+  it('a member\'s own slot-losing reserve save asks first, changing nothing until confirmed', async () => {
+    // The raid has no healer slots, so bringing the healer alt gives up the tank's slot.
+    await award();
+    const before = { signup: await signup(), reserves: await reserves() };
+    const refused = await save({ characterId: 'alt', hr: null, sr: 2, confirm: undefined });
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toEqual({ error: expect.stringMatching(/^Healers are full\. Bringing alt gives up your/), needsConfirm: true });
+    expect({ signup: await signup(), reserves: await reserves() }).toEqual(before);
+    expect(await db.outboxJob.count()).toBe(0);
+    expect((await save({ characterId: 'alt', hr: null, sr: 2, confirm: false })).status).toBe(409);
+    expect((await save({ characterId: 'alt', hr: null, sr: 2, confirm: 'yes' })).status).toBe(400);
+    expect((await signup()).characterId).toBe('main');
+    expect((await save({ characterId: 'alt', hr: null, sr: 2, confirm: true })).status).toBe(200);
+    expect((await signup()).characterId).toBe('alt');
   });
   it.each(['won', 'reserve-lock', 'foreign', 'absent', 'cancelled', 'done'])('refused reserve save (%s) rolls back signup, reserves and outbox', async (reason) => {
     if (reason === 'won') await award();
@@ -171,7 +187,9 @@ describe.skipIf(process.env.CHARACTER_SWITCH_INTEGRATION !== '1')('character swi
     if (kind === 'same-role') await db.character.update({ where: { id: 'alt' }, data: { raidRole: 'TANK' } });
     if (kind === 'unposted') await db.raid.update({ where: { id: 'raid' }, data: { discordThreadId: null } });
     if (kind === 'bench') await db.signup.update({ where: { id: 'signup' }, data: { standing: 'BENCH' } });
+    // A Tentative slot moves to a role with a free slot, and Tentatives are never in the bars.
     if (kind === 'tentative') await db.signup.update({ where: { id: 'signup' }, data: { response: 'TENTATIVE' } });
+    if (kind === 'tentative') await db.raid.update({ where: { id: 'raid' }, data: { requirements: { tank: 1, healer: 1, dps: 0 } } });
     expect(await switchCharacter(input)).toMatchObject({ ok: true });
     expect(await db.outboxJob.count()).toBe(0);
   });

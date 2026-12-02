@@ -7,12 +7,12 @@ import { RAID_LOOT } from '@/content/loot';
 import { loadMemberRaidLoot } from '@/lib/member-loot';
 import { Reserves } from '@/components/loot/Reserves';
 import { AttendanceForm } from '@/components/raid/AttendanceForm';
-import { BenchCard } from '@/components/raid/BenchCard';
 import { ManageSignupsProvider } from '@/components/raid/ManageSignups';
 import { OfficerActions, type MemberOption } from '@/components/raid/OfficerActions';
 import { RaidResponseControl } from '@/components/raid/RaidResponse';
 import { RaidSummary } from '@/components/raid/RaidSummary';
 import { RosterByRole } from '@/components/raid/RosterByRole';
+import { StandbyCard } from '@/components/raid/StandbyCard';
 import { LocalTime } from '@/components/time/LocalTime';
 import { ToastHost } from '@/components/ui';
 import { db } from '@/lib/db';
@@ -25,8 +25,11 @@ import { lootEnabled, openUntilStart } from '@/lib/flags';
 import { loadActiveReserves, loadAwards, loadLootLogContext, loadLootTable, loadReserveTargets } from '@/lib/loot-data';
 import { reservesLockAt, reservesLocked } from '@/lib/loot-rules';
 import { loadActiveTemplates } from '@/lib/raid-cards';
-import { splitStanding, type DetailRow } from '@/lib/raid-detail';
+import { heldSlots, holdState } from '@/lib/core-hold';
+import { overByRole, signupsClosed, splitStanding, takenSlots, viewerPlace, type DetailRow } from '@/lib/raid-detail';
 import { countAccepted, isUpcoming, linkOpensReserves, parseRequirements, RESERVES_PARAM, sourceSplit, type RaidCard, type RaidResponse } from '@/lib/raids';
+import { freeSlots } from '@/lib/signup-slots';
+import { lockInAt } from '@/lib/tick-rules';
 import { getSession } from '@/lib/session';
 import { BACK_TO_CALENDAR, RAID_EYEBROW, SUMMARY } from '@/content/raid';
 import { RESERVES } from '@/content/reserves';
@@ -49,8 +52,8 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
 /**
  * Raid detail (docs/04 § Raid detail, SYNC-SPEC §9.5): the viewer's own response in the
  * head, the roster grouped by role (signed-up members only) with Answer and Via columns, the
- * No response and Absent lists, the bench, and the composition card. Officers get the actions row, "Answer for them" on
- * every row, "Nudge in Discord" (on No response), "Move to roster" and, after the night, attendance.
+ * No response and Absent lists, the stand-by, and the composition card. Officers get the actions row, "Answer for them" on
+ * every row, "Nudge core members" (on the roster heading), "Move to stand-by" and "Move to roster", "Over by N" and, after the night, attendance.
  * Guild Members and officers only: a social gets the 404 before anything is read.
  */
 export default async function RaidDetailPage({ params, searchParams }: Props) {
@@ -78,18 +81,24 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
         templateId: true,
         reservesAllowed: true,
         titleAddition: true,
+        lockInHours: true,
+        lockedInAt: true,
+        core: { select: { userId: true, characterId: true, releasedAt: true, character: { select: SIGNUP_CHARACTER }, user: { select: { discordId: true, discordName: true } } } },
         template: { select: { id: true, short: true, name: true } },
         signups: {
           select: {
+            id: true,
             userId: true,
             response: true,
             standing: true,
             attended: true,
+            queuedAt: true,
+            movedOffAt: true,
             source: true,
             reason: true,
             updatedAt: true,
             character: { select: SIGNUP_CHARACTER },
-            user: { select: { discordId: true, discordName: true, characters: { ...MAIN_CHARACTER, select: SIGNUP_CHARACTER } } },
+            user: { select: { discordId: true, discordName: true, rank: true, characters: { ...MAIN_CHARACTER, select: SIGNUP_CHARACTER } } },
             setBy: { select: { discordName: true } },
           },
         },
@@ -107,27 +116,56 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
   if (!raid) notFound();
 
   const now = new Date();
-  const rows: DetailRow[] = raid.signups.map((s) => {
-    const main = characterBrought(s);
+  const holdOf = new Map(raid.core.map((c) => [c.userId, c]));
+  // A core member holds a slot in the core character's role until they answer, whether or not they have a sign-up row.
+  const toRow = (s: (typeof raid.signups)[number]): DetailRow => {
+    const hold = holdOf.get(s.userId);
+    const held = !!hold && hold.releasedAt === null && s.response === null;
+    const main = held ? hold.character : characterBrought(s);
     return {
       userId: s.userId,
+      signupId: s.id,
       name: s.user.discordName,
       character: main?.name ?? null,
       wowClass: (main?.class.toLowerCase() as WowClass | undefined) ?? null,
       spec: main?.spec ?? null,
       role: (main?.raidRole.toLowerCase() as Role | undefined) ?? null,
       level: main ? freshLevel(main) : null,
-      standing: s.standing,
+      standing: held ? 'ROSTER' : s.standing,
       response: (s.response?.toLowerCase() as RaidResponse | undefined) ?? null,
       attended: s.attended,
       source: s.source.toLowerCase() as 'web' | 'discord',
       reason: s.reason,
       setBy: s.setBy?.discordName ?? null,
       updatedAt: s.updatedAt.toISOString(),
+      rank: s.user.rank,
+      queuedAt: s.queuedAt?.toISOString() ?? null,
+      movedOff: s.movedOffAt !== null,
+      core: !!hold && hold.releasedAt === null && (held || main?.id === hold.characterId),
+      held,
     };
-  });
-  const { roster, bench } = splitStanding(rows);
+  };
+  const rows: DetailRow[] = raid.signups.map(toRow);
+  const signed = new Set(rows.map((r) => r.userId));
+  for (const c of raid.core) {
+    if (signed.has(c.userId) || c.releasedAt !== null) continue;
+    const { character: ch } = c;
+    rows.push({
+      userId: c.userId, name: c.user.discordName, character: ch.name, wowClass: ch.class.toLowerCase() as WowClass, spec: ch.spec, role: ch.raidRole.toLowerCase() as Role,
+      level: freshLevel(ch), standing: 'ROSTER', response: null, attended: null, source: 'web', reason: null, setBy: null, updatedAt: now.toISOString(), rank: null, queuedAt: null, core: true, held: true,
+    });
+  }
+  const { roster, standby } = splitStanding(rows);
   const mine = raid.signups.find((s) => s.user.discordId === session.discordId);
+  const requirements = parseRequirements(raid.requirements);
+  const holdSignups = raid.signups.map((s) => ({ userId: s.userId, response: (s.response?.toLowerCase() as RaidResponse | undefined) ?? null, characterId: characterBrought(s)?.id ?? null }));
+  const holds = raid.core.map((c) => ({ userId: c.userId, characterId: c.characterId, releasedAt: c.releasedAt, role: c.character.raidRole.toLowerCase() as Role }));
+  const held = heldSlots(holds, holdSignups);
+  const taken = takenSlots(held, rows);
+  // "Over by N" is for officers only (SYNC-SPEC §9.5).
+  const over = officer ? overByRole(requirements, held, rows) : null;
+  const coreUnanswered = rows.filter((r) => r.held).length;
+  const activeHold = raid.core.find((c) => c.user.discordId === session.discordId && c.releasedAt === null);
   const card: RaidCard = {
     id: raid.id,
     name: raid.name,
@@ -135,7 +173,7 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
     durationMin: raid.durationMin,
     notes: raid.notes,
     cancelled: raid.cancelledAt !== null,
-    requirements: parseRequirements(raid.requirements),
+    requirements,
     // Composition counts roster acceptances only (SYNC-SPEC §7).
     counts: countAccepted(roster),
     mine: (mine?.response?.toLowerCase() as RaidResponse | undefined) ?? null,
@@ -145,10 +183,24 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
     short: raid.template?.short ?? null,
     onRoster: mine?.standing === 'ROSTER',
     reservesAllowed: raid.reservesAllowed,
+    coreHold: activeHold !== undefined,
+    coreCharacterId: activeHold?.characterId ?? null,
     titleAddition: raid.titleAddition,
   };
   const past = !isUpcoming(card, now);
-  const open = !past && !card.cancelled && raid.status === 'SCHEDULED';
+  // Taking answers now: not past, cancelled, locked or beyond the sign-ups close, even before the tick flips the status.
+  const open = !signupsClosed(card, past, now);
+  // Roster lock-in has run or is due: the tick may not have processed it yet.
+  const lockedIn = raid.lockedInAt !== null || now.getTime() >= lockInAt(raid).getTime();
+  const myHold = raid.core.find((c) => c.user.discordId === session.discordId);
+  const myPlace = past || card.cancelled
+    ? null
+    : viewerPlace(
+        mine ? { standing: mine.standing, response: card.mine, role: (characterBrought(mine)?.raidRole.toLowerCase() as Role | undefined) ?? null, rank: mine.user.rank, movedOffAt: mine.movedOffAt } : null,
+        myHold ? { characterName: myHold.character.name, state: holdState({ userId: myHold.userId, characterId: myHold.characterId, releasedAt: myHold.releasedAt, role: null }, holdSignups.find((s) => s.userId === myHold.userId) ?? null) } : null,
+        open,
+        Object.values(freeSlots(requirements, held, rows)).some((n) => n > 0),
+      );
   const listed = new Set(rows.map((r) => r.userId));
   const memberOptions: MemberOption[] = members
     .filter((m) => !listed.has(m.id))
@@ -219,6 +271,7 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
             broughtId={mine ? characterBrought(mine)?.id ?? null : null}
             past={past}
             now={now.toISOString()}
+            place={myPlace && { ...myPlace, answer: card.mine }}
           />
         </section>
 
@@ -227,11 +280,11 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
           <div className="order-2 flex flex-col gap-6 md:order-1">
             {officer && <OfficerActions raid={card} members={memberOptions} past={past} threadUrl={discordThreadUrl(raid.discordThreadId)} fromSeries={raid.seriesId !== null} template={raid.template ? { id: raid.template.id, name: raid.template.name } : null} templates={templates} lootOn={lootEnabled()} openUntilStart={openUntilStart()} />}
             {officer && past && !card.cancelled && <AttendanceForm raidId={raid.id} rows={rows} />}
-            <RosterByRole raidId={raid.id} rows={roster} now={now.toISOString()} canAnswerFor={officer && !past && !card.cancelled} showAttendance={past} officer={officer} posted={raid.discordThreadId !== null} open={open} />
+            <RosterByRole raidId={raid.id} rows={roster} now={now.toISOString()} canAnswerFor={officer && !past && !card.cancelled} showAttendance={past} officer={officer} posted={raid.discordThreadId !== null} open={open} requirements={requirements} coreUnanswered={coreUnanswered} lockedIn={lockedIn} live={!past && !card.cancelled} me={mine?.userId ?? myHold?.userId} standby={standby} canMove={officer && !past && !card.cancelled} over={over} />
           </div>
           <div className="order-1 flex flex-col gap-6 md:order-2">
-            <RaidSummary counts={card.counts} requirements={card.requirements} split={sourceSplit(answered)} notes={raid.notes} cancelled={card.cancelled} status={raid.status} locksAt={raid.locksAt.toISOString()} />
-            <BenchCard raidId={raid.id} rows={bench} officer={officer && !past && !card.cancelled} />
+            <RaidSummary taken={taken} requirements={requirements} standby={standby.length} split={sourceSplit(answered)} notes={raid.notes} cancelled={card.cancelled} status={raid.status} locksAt={raid.locksAt.toISOString()} core={raid.core.length > 0} lockedIn={raid.lockedInAt !== null} lockInAt={lockInAt(raid).toISOString()} over={over} />
+            <StandbyCard raidId={raid.id} rows={standby} showOrder={officer} officer={officer && !past && !card.cancelled} me={mine?.userId} />
           </div>
         </div>
         </ManageSignupsProvider>

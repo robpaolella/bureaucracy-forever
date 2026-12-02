@@ -2,12 +2,17 @@
  * Officer inputs for raid templates and series (SYNC-SPEC §3, §9.3). Pure validation shared
  * by the routes and the forms.
  */
-import { mustAddUpTo, parseRequirementsInput, totalCounts, type Composition } from '@/lib/raids';
+import { DEFAULT_LOCK_IN_HOURS, lockInError, locksAtFor, MAX_CORE, MAX_LOCK_IN_HOURS, mustAddUpTo, parseRequirementsInput, totalCounts, type Composition } from '@/lib/raids';
 import { parseTitleAddition } from '@/lib/series';
 
 export type TemplateInput = { name: string; short: string; size: number; durationMin: number; requirements: Composition; active: boolean; /** The in-game instance id (GetInstanceInfo), or null when not set. */ instance: number | null };
 /** `titleAddition` is the words after the template name in every raid the series makes; empty or null means none. */
-export type SeriesInput = { templateId: string; weekday: number; startTime: string; durationMin: number; notes: string; titleAddition: string | null; postAheadDays: number; lockMinutesBefore: number; horizonWeeks: number; active: boolean };
+export type SeriesInput = { templateId: string; weekday: number; startTime: string; durationMin: number; notes: string; titleAddition: string | null; postAheadDays: number; lockMinutesBefore: number; horizonWeeks: number; active: boolean;
+  /** Roster lock-in, in hours before each raid's start (default 24). */
+  lockInHours?: number;
+  /** The series' core list as character ids; left out, an edit keeps the stored list and a new series has none. */
+  core?: string[];
+};
 
 type Parsed<T> = { ok: true; value: T } | { ok: false; error: string };
 
@@ -69,7 +74,16 @@ export function parseSeriesInput(body: unknown): Parsed<SeriesInput> {
   if (!inRange(lockMinutesBefore, 0, 1440)) return { ok: false, error: 'Lock is 0 to 1440 minutes before the start.' };
   const horizonWeeks = b.horizonWeeks === undefined ? 4 : int(b.horizonWeeks);
   if (!inRange(horizonWeeks, 1, 12)) return { ok: false, error: 'Horizon is 1 to 12 weeks.' };
-  return { ok: true, value: { templateId, weekday, startTime, durationMin, notes, titleAddition: addition.value, postAheadDays, lockMinutesBefore, horizonWeeks, active: b.active !== false } };
+  const lockInHours = b.lockInHours === undefined ? DEFAULT_LOCK_IN_HOURS : int(b.lockInHours);
+  if (!inRange(lockInHours, 0, MAX_LOCK_IN_HOURS)) return { ok: false, error: `Lock-in is 0 to ${MAX_LOCK_IN_HOURS} hours before the start.` };
+  // Lock-in against "Sign-ups close": the same rule as a raid's, on the series' offset.
+  const at = new Date(0);
+  const lateLockIn = lockInError(at, locksAtFor(at, lockMinutesBefore), lockInHours);
+  if (lateLockIn) return { ok: false, error: lateLockIn };
+  if (b.core !== undefined && !(Array.isArray(b.core) && b.core.every((c) => typeof c === 'string' && c !== ''))) return { ok: false, error: 'Pick core members from the list.' };
+  const core = b.core === undefined ? undefined : [...new Set(b.core as string[])];
+  if (core && core.length > MAX_CORE) return { ok: false, error: `Pick at most ${MAX_CORE} core characters.` };
+  return { ok: true, value: { templateId, weekday, startTime, durationMin, notes, titleAddition: addition.value, postAheadDays, lockMinutesBefore, horizonWeeks, active: b.active !== false, lockInHours, ...(core === undefined ? {} : { core }) } };
 }
 
 export const WEEKDAY_LABELS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const;

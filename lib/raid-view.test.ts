@@ -10,7 +10,7 @@ const alt = { id: 'alt', name: 'Samplealt', class: 'PRIEST', spec: 'Holy', raidR
 const raid = (character: Record<string, unknown> | null = main, mains: Record<string, unknown>[] = [main]) => ({
   id: 'raid', name: 'Sample raid', status: 'SCHEDULED', startsAt: new Date('2099-01-01'), locksAt: new Date('2099-01-01'),
   durationMin: 180, notes: null, cancelReason: null, postedAt: null, requirements: {}, templateId: null, template: null, series: null,
-  discordThreadId: null, discordMessageId: null,
+  discordThreadId: null, discordMessageId: null, officerThreadId: null, lockInHours: 24, lockedInAt: null, core: [],
   signups: [{ standing: 'ROSTER', response: 'ACCEPT', attended: null, character,
     user: { discordId: 'member', characters: mains, reserves: [] } }],
 });
@@ -68,4 +68,65 @@ it('sends requirements and bars as exactly tank, healer and dps', async () => {
   expect(view?.requirements).toEqual({ tank: 2, healer: 8, dps: 20 });
   expect(Object.keys(view!.bars).sort()).toEqual(['dps', 'healer', 'tank']);
   expect(Object.keys(view!.requirements).sort()).toEqual(['dps', 'healer', 'tank']);
+});
+
+it('counts stand-by as bench: Accept and Tentative bench rows only', async () => {
+  const row = (standing: string, response: string | null) => ({ standing, response, attended: null, character: main, user: { discordId: `${standing}-${response}`, characters: [main], reserves: [] } });
+  mocks.raid.mockResolvedValue({ ...raid(), signups: [row('ROSTER', 'ACCEPT'), row('BENCH', 'ACCEPT'), row('BENCH', 'TENTATIVE'), row('BENCH', null), row('BENCH', 'ABSENT'), row('ROSTER', null)] });
+  const view = await loadRaidView('raid', null);
+  expect(view?.counts).toMatchObject({ bench: 2, accepted: 1, tentative: 1 });
+  expect(view?.bars).toEqual({ tank: 1, healer: 0, dps: 0 });
+});
+
+it('reports stand-by, slots left and the viewer\'s place and placement (SYNC-SPEC §4)', async () => {
+  const row = (discordId: string, standing: string, response: string | null, character = alt, rank = 'RAIDER') => ({ standing, response, attended: null, movedOffAt: null, character, user: { discordId, rank, characters: [character], reserves: [] } });
+  const signups = [row('member', 'BENCH', 'ACCEPT'), row('holder', 'ROSTER', 'ACCEPT'), row('tank', 'ROSTER', 'ACCEPT', main), row('maybe', 'BENCH', 'TENTATIVE')];
+  mocks.raid.mockResolvedValue({ ...raid(), requirements: { tank: 1, healer: 1, dps: 0 }, signups });
+  const full = await loadRaidView('raid', 'member');
+  expect(full?.counts).toMatchObject({ standby: 2, bench: 2 });
+  expect(full?.slotsLeft).toBe(false);
+  expect(full?.viewer).toMatchObject({ place: 'standby', placement: "Healers are full. You're on stand-by; we'll message you if a slot opens." });
+  mocks.raid.mockResolvedValue({ ...raid(), requirements: { tank: 1, healer: 2, dps: 0 }, signups });
+  expect((await loadRaidView('raid', 'holder'))).toMatchObject({ slotsLeft: true, viewer: { place: 'roster', placement: "You're on the roster as a Healer." } });
+  mocks.raid.mockResolvedValue({ ...raid(), signups: [row('member', 'ROSTER', 'ABSENT')] });
+  expect((await loadRaidView('raid', 'member'))?.viewer).toMatchObject({ place: null, placement: null });
+});
+
+it('holds unanswered core characters\' slots, so the raid has no slots left for anyone else (#617)', async () => {
+  const row = (userId: string, character: typeof main, response: string | null) => ({ userId, standing: 'ROSTER', response, attended: null, movedOffAt: null, character, user: { discordId: userId, rank: 'RAIDER', characters: [character], reserves: [] } });
+  const core = (userId: string, characterId: string, raidRole: string, releasedAt: Date | null = null) => ({ userId, characterId, releasedAt, character: { raidRole } });
+  const base = { ...raid(), requirements: { tank: 1, healer: 1, dps: 0 }, signups: [row('tank', main, 'ACCEPT'), row('healer', alt, null)] };
+  // Without core characters the healer slot is free, as before.
+  mocks.raid.mockResolvedValue(base);
+  expect((await loadRaidView('raid', null))?.slotsLeft).toBe(true);
+  // The unanswered core healer holds it.
+  mocks.raid.mockResolvedValue({ ...base, core: [core('healer', 'alt', 'HEALER')] });
+  expect((await loadRaidView('raid', null))?.slotsLeft).toBe(false);
+  // A released hold holds nothing.
+  mocks.raid.mockResolvedValue({ ...base, core: [core('healer', 'alt', 'HEALER', new Date())] });
+  expect((await loadRaidView('raid', null))?.slotsLeft).toBe(true);
+  expect(mocks.raid.mock.calls.at(-1)?.[0].select.core).toBeDefined();
+});
+
+it("sends the officers' thread, null until its first post's ack, so the bot reuses it (SYNC-SPEC §8)", async () => {
+  expect((await loadRaidView('raid', null))?.officerThreadId).toBeNull();
+  mocks.raid.mockResolvedValue({ ...raid(), officerThreadId: 'officers-thread' });
+  expect((await loadRaidView('raid', null))?.officerThreadId).toBe('officers-thread');
+  expect(mocks.raid.mock.calls.at(-1)?.[0].select.officerThreadId).toBe(true);
+});
+
+it('sends lockInAt as startsAt − lockInHours and lockedInAt null until lock-in ran (SYNC-SPEC §4)', async () => {
+  const view = await loadRaidView('raid', null);
+  expect(view?.lockInAt).toBe('2098-12-31T00:00:00.000Z');
+  expect(view?.lockedInAt).toBeNull();
+  expect(mocks.raid.mock.calls.at(-1)?.[0].select).toMatchObject({ lockInHours: true, lockedInAt: true });
+});
+
+it('uses a non-default lockInHours, and the stored time once locked in', async () => {
+  mocks.raid.mockResolvedValue({ ...raid(), lockInHours: 48, lockedInAt: new Date('2098-12-30T12:34:56.000Z') });
+  for (const viewer of [null, 'member']) {
+    const view = await loadRaidView('raid', viewer);
+    expect(view?.lockInAt).toBe('2098-12-30T00:00:00.000Z');
+    expect(view?.lockedInAt).toBe('2098-12-30T12:34:56.000Z');
+  }
 });

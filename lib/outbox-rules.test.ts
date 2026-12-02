@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { entityKey, lockExpired, LOCK_TIMEOUT_MS, MAX_ATTEMPTS, nextAttempt, oneJobPerEntity, parseAck } from './outbox-rules';
+import { entityKey, lockExpired, LOCK_TIMEOUT_MS, MAX_ATTEMPTS, nextAttempt, oneJobPerEntity, parseAck, waitsForEarlierPost } from './outbox-rules';
 
 describe('outbox rules', () => {
   const now = new Date('2026-10-01T00:00:00.000Z');
@@ -34,6 +34,7 @@ describe('outbox rules', () => {
 
   it('keys jobs by entity', () => {
     expect(entityKey('raid.update', { raidId: 'r1' })).toBe('raid:r1');
+    expect(entityKey('raid.slot.given', { raidId: 'r1', discordId: '1', characterName: 'Red Tape', role: 'healer', byOfficer: false })).toBe('raid:r1');
     expect(entityKey('application.note.post', { applicationId: 'a1', noteId: 'n1' })).toBe('application:a1');
     expect(entityKey('application.message.copy', { applicationId: 'a1', messageId: 'm1' })).toBe('application:a1');
     expect(entityKey('application.message.send', { applicationId: 'a1', messageId: 'm1' })).toBe('application:a1');
@@ -56,5 +57,26 @@ describe('outbox rules', () => {
 
   it('keys interview.digest to officers, not an application', () => {
     expect(entityKey('interview.digest', { date: '2026-10-16', interviews: [{ applicationId: 'a1', interviewId: 'i1' }] })).toBe('officers');
+  });
+});
+
+describe('waitsForEarlierPost', () => {
+  const t = (minutes: number) => new Date(Date.UTC(2026, 11, 1, 20, minutes));
+  const post = (id: string, raidId: string, minutes: number) => ({ id, type: 'raid.officers.post', payload: { raidId, kind: 'core_slot' }, createdAt: t(minutes) });
+  const first = post('a', 'r1', 0);
+
+  it('holds a later officers\' post while an older one for the raid is unfinished', () => {
+    expect(waitsForEarlierPost(post('b', 'r1', 5), [first])).toBe(true);
+  });
+  it('lets the oldest go, and posts for another raid', () => {
+    expect(waitsForEarlierPost(first, [first, post('b', 'r1', 5)])).toBe(false);
+    expect(waitsForEarlierPost(post('c', 'r2', 5), [first])).toBe(false);
+  });
+  it('breaks a tie on the creation time by id', () => {
+    expect(waitsForEarlierPost(post('b', 'r1', 0), [first])).toBe(true);
+    expect(waitsForEarlierPost(first, [post('b', 'r1', 0)])).toBe(false);
+  });
+  it('never holds other job types', () => {
+    expect(waitsForEarlierPost({ ...post('d', 'r1', 5), type: 'raid.update' }, [first])).toBe(false);
   });
 });

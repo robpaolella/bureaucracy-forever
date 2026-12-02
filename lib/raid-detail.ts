@@ -1,10 +1,14 @@
 /**
  * Raid detail (SYNC-SPEC §9.5): the roster grouped by role with Answer and Via columns,
- * the bench, the No response and Absent lists, and who can be marked attended. Pure, so the grouping
+ * stand-by, the No response and Absent lists, and who can be marked attended. Pure, so the grouping
  * and the attendance defaults are unit-tested instead of improvised in the page.
  */
 import { compositionRole, COMPOSITION_ROLES, type CompositionRole, type Role, type WowClass } from '@/lib/design/class-colors';
-import type { RaidResponse, SignupSource } from '@/lib/raids';
+import type { Composition, RaidResponse, SignupSource } from '@/lib/raids';
+import { NO_SLOTS_LINE, PLACE_PILL } from '@/content/raid';
+import type { HoldState } from '@/lib/core-hold';
+import { placementSentence, type Placed } from '@/lib/signup-placement';
+import { compareStandby, holdsSlot, isRaider, overBy, slotRole, type Rank } from '@/lib/signup-slots';
 
 export type Standing = 'ROSTER' | 'BENCH';
 
@@ -28,6 +32,18 @@ export type DetailRow = {
   /** The officer who answered on the member's behalf, if any. */
   setBy: string | null;
   updatedAt: string;
+  /** The member's rank; stand-by shows "Social" for socials and orders raiders ahead of them. */
+  rank?: Rank | null;
+  /** The sign-up row's id, which breaks a tie in stand-by's order exactly as the server does (lib/signup-slots.ts compareStandby). */
+  signupId?: string;
+  /** When the row joined stand-by's line (SYNC-SPEC §7); the line's order is its own, never shown to members. */
+  queuedAt?: string | null;
+  /** An officer moved the row to stand-by: it is never picked as next in line (lib/signup-slots.ts nextInLine). */
+  movedOff?: boolean;
+  /** The brought character is on the raid's core list and its hold is active: shows the Core tag. */
+  core?: boolean;
+  /** An active core hold with no answer: the row holds a slot in its role and reads "Not answered". */
+  held?: boolean;
 };
 
 export type RoleGroupKey = CompositionRole | 'none';
@@ -41,8 +57,15 @@ export function compareRows(a: DetailRow, b: DetailRow): number {
   return byAnswer !== 0 ? byAnswer : a.name.localeCompare(b.name);
 }
 
+/** Accepts, then Tentatives, then held core slots that have not answered; core first, then by name, inside each. */
+function compareSlotRows(a: DetailRow, b: DetailRow): number {
+  const byAnswer = ANSWER_ORDER[String(a.response)] - ANSWER_ORDER[String(b.response)];
+  if (byAnswer !== 0) return byAnswer;
+  return Number(!!b.core) - Number(!!a.core) || a.name.localeCompare(b.name);
+}
+
 /**
- * Signed-up roster rows (Accept or Tentative) by the role of the character each brings (melee and
+ * Slot holders (roster rows with Accept or Tentative, and held core slots) by the role of the character each brings (melee and
  * ranged together as DPS) in raid order. Tank, Healer and DPS always appear, even empty, so the page
  * can say nobody has signed up; answered members without a character land last under `none`, which
  * appears only when someone is in it.
@@ -50,30 +73,106 @@ export function compareRows(a: DetailRow, b: DetailRow): number {
 export function groupByRole(rows: DetailRow[]): RoleGroup[] {
   const groups: RoleGroup[] = [...COMPOSITION_ROLES, 'none' as const].map((role) => ({ role, rows: [] }));
   for (const row of rows) {
-    if (row.response !== 'accept' && row.response !== 'tentative') continue;
+    if (row.standing !== 'ROSTER' || (!row.held && row.response !== 'accept' && row.response !== 'tentative')) continue;
     groups.find((g) => g.role === (row.role ? compositionRole(row.role) : 'none'))!.rows.push(row);
   }
-  for (const g of groups) g.rows.sort(compareRows);
+  for (const g of groups) g.rows.sort(compareSlotRows);
   return groups.filter((g) => g.role !== 'none' || g.rows.length > 0);
 }
 
-export type Split = { roster: DetailRow[]; bench: DetailRow[]; noResponse: DetailRow[]; absent: DetailRow[] };
+export type Split = { roster: DetailRow[]; standby: DetailRow[]; noResponse: DetailRow[]; absent: DetailRow[] };
 
 const byName = (a: DetailRow, b: DetailRow) => a.name.localeCompare(b.name);
 
-/** Roster rows, bench rows, and the roster rows with no answer or an Absent answer (the two lists under the role groups). */
+/** On stand-by (SYNC-SPEC §3): a BENCH row with Accept or Tentative. */
+const onStandby = (r: DetailRow) => r.standing === 'BENCH' && (r.response === 'accept' || r.response === 'tentative');
+
+/**
+ * The roster (slot holders plus the No response and Absent lists, the two lists under the role
+ * groups) and stand-by. A BENCH row with no answer or a Decline is not stand-by, so it lands in
+ * those lists: nobody who answered is dropped.
+ */
 export function splitStanding(rows: DetailRow[]): Split {
-  const roster = rows.filter((r) => r.standing === 'ROSTER');
+  const roster = rows.filter((r) => !onStandby(r));
   return {
     roster,
-    bench: rows.filter((r) => r.standing === 'BENCH').sort(compareRows),
-    noResponse: roster.filter((r) => r.response === null).sort(byName),
+    standby: rows.filter(onStandby).sort(compareRows),
+    noResponse: roster.filter((r) => r.response === null && !r.held).sort(byName),
     absent: roster.filter((r) => r.response === 'absent').sort(byName),
   };
 }
 
+export type StandbyGroup = { role: RoleGroupKey; rows: DetailRow[] };
+
 /**
- * Who the attendance form lists: everyone who accepted or was tentative, roster or bench.
+ * Stand-by grouped by the role of the character each brings, in raid order (SYNC-SPEC §7): officers get each
+ * role's line in order, members the same names alphabetically so the order is never shown. Roles nobody
+ * waits in are left out.
+ */
+export function standbyByRole(standby: DetailRow[], officer: boolean): StandbyGroup[] {
+  const queue = (r: DetailRow) => ({ id: r.signupId ?? r.userId, standing: r.standing, response: r.response, role: r.role, rank: r.rank ?? null, queuedAt: r.queuedAt ? new Date(r.queuedAt) : null, movedOffAt: null, inGuild: true });
+  const groups: StandbyGroup[] = [...COMPOSITION_ROLES, 'none' as const].map((role) => ({
+    role,
+    rows: standby.filter((r) => (r.role ? compositionRole(r.role) : 'none') === role),
+  }));
+  for (const g of groups) g.rows.sort(officer ? (a, b) => compareStandby(queue(a), queue(b)) : byName);
+  return groups.filter((g) => g.rows.length > 0);
+}
+
+/**
+ * Who can take a slot an officer frees in `role` (SYNC-SPEC §7): that role's stand-by in line order, and
+ * `next`, the member the server picks when no one is chosen (the first raider Accept not moved off by an
+ * officer; null when only Tentatives or socials wait).
+ */
+export function replacementChoices(standby: DetailRow[], role: CompositionRole): { rows: DetailRow[]; next: string | null } {
+  const rows = standbyByRole(standby, true).find((g) => g.role === role)?.rows ?? [];
+  const next = rows.find((r) => r.response === 'accept' && isRaider(r.rank ?? null) && !r.movedOff);
+  return { rows, next: next?.userId ?? null };
+}
+
+/**
+ * Slots taken per role (SYNC-SPEC §3): the slot rows (Accept or Tentative on the roster) plus the slots held
+ * for core characters who haven't answered (`held`, lib/core-hold.ts heldSlots). A row with no character takes none.
+ */
+export function takenSlots(held: Composition, rows: { standing: Standing; response: RaidResponse | null; role: Role | null }[]): Composition {
+  const out: Composition = { ...held };
+  for (const row of rows) {
+    const role = slotRole(row.role);
+    if (role && holdsSlot(row)) out[role] += 1;
+  }
+  return out;
+}
+
+/** The member's place as the pill and sentence show it (design 613, "Your place"). */
+export type ViewerPlace = { tone: 'ok' | 'warn' | 'closed'; pill: string; text: string };
+
+/**
+ * Where the viewer stands, or null when there is nothing to say (declined, or unanswered with slots left).
+ * `core` is the viewer's own hold; the sentence is lib/signup-placement.ts's, and an unanswered member
+ * with no slot left and the raid open is invited to stand-by.
+ */
+export function viewerPlace(row: Placed | null, core: { characterName: string; state: HoldState } | null, open: boolean, slotsLeft: boolean): ViewerPlace | null {
+  const text = row ? placementSentence(row, core) : core ? placementSentence({ standing: 'ROSTER', response: null, role: null, rank: null, movedOffAt: null }, core) : null;
+  if (text) {
+    if (core?.state === 'unanswered') return { tone: 'warn', pill: PLACE_PILL.coreHeld, text };
+    const place = row && holdsSlot(row) ? 'roster' : 'standby';
+    if (core?.state === 'answered' && place === 'roster') return row?.response === 'tentative' ? { tone: 'warn', pill: PLACE_PILL.coreTentative, text } : { tone: 'ok', pill: PLACE_PILL.core, text };
+    return place === 'roster' ? { tone: 'ok', pill: PLACE_PILL.roster, text } : { tone: 'closed', pill: PLACE_PILL.standby, text };
+  }
+  if ((row?.response ?? null) === null && open && !slotsLeft) return { tone: 'closed', pill: PLACE_PILL.noSlots, text: NO_SLOTS_LINE };
+  return null;
+}
+
+/**
+ * "Over by N" per role for the role groups (SYNC-SPEC §7): nobody is moved off; officers sort it
+ * out. `held` is the raid's held core slots (lib/core-hold.ts heldSlots).
+ */
+export function overByRole(requirements: Composition, held: Composition, rows: DetailRow[]): Composition {
+  return overBy(requirements, held, rows);
+}
+
+/**
+ * Who the attendance form lists: everyone who accepted or was tentative, roster or stand-by.
  * Ticked by default when they accepted, unless an officer already recorded otherwise.
  */
 export function attendanceCandidates(rows: DetailRow[]): { row: DetailRow; checked: boolean }[] {

@@ -2,16 +2,20 @@ import 'server-only';
 
 import { db } from '@/lib/db';
 import type { Prisma } from '@/lib/generated/prisma/client';
+import { coreCandidates } from '@/lib/core-list';
 import { enqueue } from '@/lib/outbox';
+import { settleSignups } from '@/lib/signup-fill';
 import { locksAtFor, parseRequirements } from '@/lib/raids';
 import { fitTitleAddition, instanceName, isRosterRank, missingOccurrences, occurrences } from '@/lib/series';
 import { trialCheckInDue } from '@/lib/rank-rules';
-import { applicationReminderDue, dueForClose, dueForLock, dueForPost, HOUR_MS, interviewDone, interviewExpired, interviewHeadsUpDue, interviewReminderDue, joinNoticeDue, pacificDay, proposalLapsed, reminderActivityTime, reminderDue, INTERVIEW_JOIN_EARLY_MS, INTERVIEW_JOIN_LATE_MS } from '@/lib/tick-rules';
+import { applicationReminderDue, dueForClose, dueForLock, dueForPost, HOUR_MS, interviewDone, interviewExpired, interviewHeadsUpDue, interviewReminderDue, joinNoticeDue, pacificDay, proposalLapsed, reminderActivityTime, coreReminderDue, dueForLockIn, lockInAt, INTERVIEW_JOIN_EARLY_MS, INTERVIEW_JOIN_LATE_MS } from '@/lib/tick-rules';
 import { lootEnabled } from '@/lib/flags';
 import { reserveLockMinutes, reservesLockAt } from '@/lib/loot-rules';
 import { DIGEST_ORDER, DIGEST_SELECT, digestKey, digestPayload, digestUsers, digestWindow } from '@/lib/interview-digest';
 import { refreshCharacterLevels } from '@/lib/character-level-refresh';
+import { lockInRaid, unansweredCore } from '@/lib/core-lockin';
 import { reserveReminderDue, reserveReminderRecipients } from '@/lib/reserve-reminder';
+import { queueClosingPost } from '@/lib/officer-thread';
 
 const RECONCILE_MARKER = 'tick:reconcile';
 /** DONE and FAILED jobs and idempotency keys older than this are trimmed by the hourly reconcile. */
@@ -22,7 +26,8 @@ export type TickCounts = {
   rosterAdded: number;
   rosterRemoved: number;
   posted: number;
-  reminded: number;
+  coreReminded: number;
+  lockedIn: number;
   reservesReminded: number;
   locked: number;
   closed: number;
@@ -59,8 +64,10 @@ export async function rosterSignups(userIds: string[]) {
  */
 export async function generateInstances(now: Date, roster: string[], seriesId?: string): Promise<number> {
   let generated = 0;
-  const seriesList = await db.raidSeries.findMany({ where: { id: seriesId, active: true, template: { active: true } }, include: { template: true, raids: { select: { startsAt: true } } } });
+  const seriesList = await db.raidSeries.findMany({ where: { id: seriesId, active: true, template: { active: true } }, include: { template: true, raids: { select: { startsAt: true } }, core: { select: { characterId: true } } } });
   for (const s of seriesList) {
+    // A core member who can no longer sign up (left the guild, now view-only) is left off the new raid's list.
+    const core = (await coreCandidates(db, s.core.map((c) => c.characterId))).filter((c) => c.canSignUp);
     const addition = fitTitleAddition(s.template.name, s.titleAddition);
     const wanted = occurrences({ weekday: s.weekday, startTime: s.startTime, horizonWeeks: s.horizonWeeks }, now);
     for (const startsAt of missingOccurrences(wanted, s.raids.map((r) => r.startsAt), s.skippedDates)) {
@@ -75,7 +82,9 @@ export async function generateInstances(now: Date, roster: string[], seriesId?: 
             notes: s.notes,
             requirements: parseRequirements(s.template.requirements) as unknown as Prisma.InputJsonValue,
             templateId: s.templateId,
+            lockInHours: s.lockInHours,
             seriesId: s.id,
+            core: { create: core.map((c) => ({ characterId: c.id, userId: c.userId })) },
             signups: { create: await rosterSignups(roster) },
           },
         });
@@ -97,15 +106,15 @@ function isUniqueViolation(error: unknown): boolean {
  * missed or doubled tick changes nothing but timing.
  */
 export async function runTick(now = new Date()): Promise<TickCounts> {
-  const counts: TickCounts = { generated: 0, rosterAdded: 0, rosterRemoved: 0, posted: 0, reminded: 0, reservesReminded: 0, locked: 0, closed: 0, trialsRaised: 0, interviewsReminded: 0, interviewsExpired: 0, interviewsHeadsUp: 0, interviewsLapsed: 0, interviewsDone: 0, interviewDigests: 0, remindersQueued: 0, reconciled: 0, levelsRefreshed: 0 };
+  const counts: TickCounts = { generated: 0, rosterAdded: 0, rosterRemoved: 0, posted: 0, coreReminded: 0, lockedIn: 0, reservesReminded: 0, locked: 0, closed: 0, trialsRaised: 0, interviewsReminded: 0, interviewsExpired: 0, interviewsHeadsUp: 0, interviewsLapsed: 0, interviewsDone: 0, interviewDigests: 0, remindersQueued: 0, reconciled: 0, levelsRefreshed: 0 };
   const roster = await rosterUserIds();
 
   // 1. Generate instances for every active series.
   counts.generated = await generateInstances(now, roster);
 
   // 1b. Roster changes: add new roster members to every future SCHEDULED raid; drop the
-  // unanswered rows of anyone who left the roster. Answered rows are kept.
-  const future = await db.raid.findMany({ where: { status: 'SCHEDULED', startsAt: { gt: now } }, select: { id: true, signups: { select: { userId: true, response: true, standing: true } } } });
+  // unanswered rows of anyone who left the roster. Answered rows and rows an officer moved are kept.
+  const future = await db.raid.findMany({ where: { status: 'SCHEDULED', startsAt: { gt: now } }, select: { id: true, signups: { select: { userId: true, response: true, standing: true, movedOffAt: true } } } });
   const rosterSet = new Set(roster);
   for (const raid of future) {
     const have = new Set(raid.signups.map((s) => s.userId));
@@ -114,18 +123,30 @@ export async function runTick(now = new Date()): Promise<TickCounts> {
       await db.signup.createMany({ data: (await rosterSignups(missing)).map((signup) => ({ raidId: raid.id, ...signup })), skipDuplicates: true });
       counts.rosterAdded += missing.length;
     }
-    const gone = raid.signups.filter((s) => s.standing === 'ROSTER' && s.response === null && !rosterSet.has(s.userId)).map((s) => s.userId);
+    const gone = raid.signups.filter((s) => s.standing === 'ROSTER' && s.response === null && s.movedOffAt === null && !rosterSet.has(s.userId)).map((s) => s.userId);
     if (gone.length > 0) {
-      const removed = await db.signup.deleteMany({ where: { raidId: raid.id, userId: { in: gone }, response: null } });
+      const removed = await db.signup.deleteMany({ where: { raidId: raid.id, userId: { in: gone }, response: null, movedOffAt: null } });
       counts.rosterRemoved += removed.count;
     }
   }
+  // Members who left the guild still holding a slot or an active core hold in a raid not yet
+  // started (a missed sync): the slot goes to stand-by with the answer kept, the hold ends
+  // (LEFT_GUILD), and both fill (SYNC-SPEC §7). Each member is settled once.
+  const notStarted = { startsAt: { gt: now }, cancelledAt: null, status: { in: ['SCHEDULED' as const, 'LOCKED' as const] } };
+  const leftHolding = await db.user.findMany({
+    where: { inGuild: false, OR: [
+      { signups: { some: { standing: 'ROSTER', response: { in: ['ACCEPT', 'TENTATIVE'] }, raid: notStarted } } },
+      { raidCore: { some: { releasedAt: null, raid: notStarted } } },
+    ] },
+    select: { id: true },
+  });
+  for (const { id: userId } of leftHolding) await db.$transaction((tx) => settleSignups(tx, [userId], async () => {}, { now }));
 
-  // 2–5. Post, remind, lock, close. One pass over the raids that are not finished.
+  // 2–5. Post, core reminders, lock-in, lock, close. One pass over the raids that are not finished.
   const live = await db.raid.findMany({
     where: { status: { in: ['SCHEDULED', 'LOCKED'] } },
     orderBy: { startsAt: 'asc' },
-    select: { id: true, status: true, startsAt: true, durationMin: true, locksAt: true, postedAt: true, remind72At: true, remind24At: true, discordThreadId: true, series: { select: { postAheadDays: true } } },
+    select: { id: true, status: true, startsAt: true, durationMin: true, locksAt: true, postedAt: true, lockInHours: true, lockedInAt: true, coreRemind48At: true, coreRemind24At: true, discordThreadId: true, officerThreadId: true, series: { select: { postAheadDays: true } } },
   });
   for (const raid of live) {
     const postAheadDays = raid.series?.postAheadDays ?? 14;
@@ -138,14 +159,27 @@ export async function runTick(now = new Date()): Promise<TickCounts> {
       });
       counts.posted += 1;
     }
-    const reminder = reminderDue(raid, now);
+    // 3a. Core reminders, 48 and 24 hours before lock-in, conditional on the raid as read.
+    const reminder = coreReminderDue(raid, now);
     if (reminder) {
-      const unanswered = await db.signup.findMany({ where: { raidId: raid.id, standing: 'ROSTER', response: null }, select: { user: { select: { discordId: true } } } });
-      await db.$transaction(async (tx) => {
-        await tx.raid.update({ where: { id: raid.id }, data: reminder === 72 ? { remind72At: now } : { remind24At: now } });
-        await enqueue('raid.remind', { raidId: raid.id, hours: reminder, discordIds: unanswered.map((s) => s.user.discordId) }, tx);
+      const sent = await db.$transaction(async (tx) => {
+        const { count } = await tx.raid.updateMany({
+          where: { id: raid.id, status: 'SCHEDULED', lockedInAt: null, startsAt: raid.startsAt, lockInHours: raid.lockInHours, coreRemind24At: null, ...(reminder === 48 ? { coreRemind48At: null } : {}) },
+          // The 24-hour reminder also marks the 48, so a missed one is never sent late.
+          data: reminder === 24 ? { coreRemind24At: now, coreRemind48At: raid.coreRemind48At ?? now } : { coreRemind48At: now },
+        });
+        if (count === 0) return false;
+        const members = await unansweredCore(tx, raid.id);
+        if (members.length === 0) return false;
+        await enqueue('raid.core.remind', { raidId: raid.id, members, hours: reminder, lockInAt: lockInAt(raid).toISOString() }, tx);
+        return true;
       });
-      counts.reminded += 1;
+      if (sent) counts.coreReminded += 1;
+    }
+    // 3b. Lock-in, before the lock.
+    if (dueForLockIn(raid, now) && (await lockInRaid(raid, now))) {
+      raid.lockedInAt = now;
+      counts.lockedIn += 1;
     }
     if (dueForLock(raid, now)) {
       // Checked again as it writes: an edit may have reopened the raid since it was read.
@@ -160,11 +194,15 @@ export async function runTick(now = new Date()): Promise<TickCounts> {
       }
     }
     if (dueForClose(raid, now)) {
-      await db.$transaction(async (tx) => {
-        await tx.raid.update({ where: { id: raid.id }, data: { status: 'DONE' } });
+      // Conditional on the status read, so an overlapping tick closes it and queues its jobs once.
+      const closed = await db.$transaction(async (tx) => {
+        const { count } = await tx.raid.updateMany({ where: { id: raid.id, status: 'LOCKED' }, data: { status: 'DONE' } });
+        if (count === 0) return false;
         if (raid.discordThreadId) await enqueue('raid.close', { raidId: raid.id }, tx);
+        await queueClosingPost(tx, raid, 'finished');
+        return true;
       });
-      counts.closed += 1;
+      if (closed) counts.closed += 1;
     }
   }
 
@@ -187,7 +225,7 @@ export async function runTick(now = new Date()): Promise<TickCounts> {
           data: { remindReservesAt: now },
         });
         if (marked.count === 0) return false;
-        const signups = await tx.signup.findMany({ where: { raidId: raid.id }, select: { userId: true, response: true, user: { select: { discordId: true, rank: true, characters: { select: { id: true } } } } } });
+        const signups = await tx.signup.findMany({ where: { raidId: raid.id }, select: { userId: true, response: true, standing: true, user: { select: { discordId: true, rank: true, characters: { select: { id: true } } } } } });
         const reserves = await tx.reserve.findMany({ where: { raidId: raid.id }, select: { userId: true, kind: true } });
         const discordIds = reserveReminderRecipients(signups, reserves);
         if (discordIds.length === 0) return false;

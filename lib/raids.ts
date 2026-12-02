@@ -5,6 +5,7 @@
  */
 import type { CompositionRole, Role, WowClass } from '@/lib/design/class-colors';
 import { GUILD_TIMEZONE, SITE_URL } from '@/lib/config';
+import type { ViewerPlace } from '@/lib/raid-detail';
 import { openUntilStart } from '@/lib/flags';
 import { reservesLocked } from '@/lib/loot-rules';
 import { parseTitleAddition } from '@/lib/series';
@@ -25,7 +26,7 @@ export type RaidCard = {
   notes: string | null;
   cancelled: boolean;
   requirements: Composition;
-  /** Accepted sign-ups per role. */
+  /** Slots filled per role (SYNC-SPEC §3): Accept and Tentative on the roster, and core slots held. DPS is melee plus ranged. */
   counts: RoleCounts;
   /** The viewer's own response, if any. */
   mine: RaidResponse | null;
@@ -38,6 +39,12 @@ export type RaidCard = {
   short?: string | null;
   /** The viewer holds a roster row on this raid (answered or not). */
   onRoster?: boolean;
+  /** Where the viewer stands (a pill beside the name); `answer` is the answer it was worked out for, so a newer local answer hides it until the page refreshes. */
+  place?: (ViewerPlace & { answer: RaidResponse | null }) | null;
+  /** The viewer has an active (unreleased) core hold on this raid: a first answer brings the core character, so no character question (decision 17). */
+  coreHold?: boolean;
+  /** The character that active core hold brings (its id); null or undefined without one. */
+  coreCharacterId?: string | null;
   /** Officers have not switched reserves off for this raid; the edit form shows it. */
   reservesAllowed?: boolean;
   /** The words after the template name in the title ("Key Run"); the edit form starts with them. */
@@ -302,6 +309,10 @@ export type RaidInput = {
   titleAddition?: string | null;
   /** Sign-ups close before the start (on) or stay open until it (off). Left out, a new raid closes 2 hours before and an edit keeps its lock offset. */
   closeBeforeStart?: boolean;
+  /** The core list, as character ids (SYNC-SPEC §7, Core characters). Left out, a new raid has none and an edit keeps its list. */
+  core?: string[];
+  /** Roster lock-in, whole hours before the start. Left out, a new raid takes 24 and an edit keeps its own. */
+  lockInHours?: number;
 };
 
 export const RAID_NOTES_MAX = 500;
@@ -363,6 +374,23 @@ export function lockMinutesFor(closeBeforeStart: boolean | undefined, current: n
   return current !== null && current > 0 ? current : DEFAULT_LOCK_MINUTES;
 }
 
+/** SYNC-SPEC §7, Roster lock-in: 24 hours before the start unless set, at most a week. */
+export const DEFAULT_LOCK_IN_HOURS = 24;
+export const MAX_LOCK_IN_HOURS = 168;
+/** A raid's core list is never longer than the biggest raid. */
+export const MAX_CORE = 40;
+
+/**
+ * Lock-in can't be later than "Sign-ups close" (SYNC-SPEC §7, Roster lock-in): `lockInHours`
+ * must reach at least as far before the start as the lock does. Null when it does.
+ */
+export function lockInError(startsAt: Date, locksAt: Date, lockInHours: number): string | null {
+  const close = lockOffsetMinutes(startsAt, locksAt);
+  if (lockInHours * 60 >= close) return null;
+  const least = Math.ceil(close / 60);
+  return `Lock-in can't be later than sign-ups close, ${durationLabel(close)} before the start. Use ${least} ${least === 1 ? 'hour' : 'hours'} or more.`;
+}
+
 export type ParsedRaid = { ok: true; value: RaidInput; startsAt: Date } | { ok: false; error: string };
 
 /**
@@ -408,9 +436,18 @@ export function parseRaidInput(body: unknown): ParsedRaid {
   const addition = parseTitleAddition(b.titleAddition);
   if (!addition.ok) return addition;
 
+  // Lock-in against "Sign-ups close" and the characters themselves are checked by the route (`lockInError`, lib/core-list.ts).
+  const lockInHours = b.lockInHours;
+  if (lockInHours !== undefined && !(typeof lockInHours === 'number' && Number.isInteger(lockInHours) && lockInHours >= 0 && lockInHours <= MAX_LOCK_IN_HOURS)) {
+    return { ok: false, error: `Roster lock-in is a whole number of hours, up to ${MAX_LOCK_IN_HOURS}.` };
+  }
+  if (b.core !== undefined && !(Array.isArray(b.core) && b.core.every((c) => typeof c === 'string' && c !== ''))) return { ok: false, error: 'Pick core members from the list.' };
+  const core = b.core === undefined ? undefined : [...new Set(b.core as string[])];
+  if (core && core.length > MAX_CORE) return { ok: false, error: `Pick at most ${MAX_CORE} core characters.` };
+
   return {
     ok: true,
-    value: { templateId, date, time, durationMin, requirements: req, notes, ...(b.reservesAllowed === undefined ? {} : { reservesAllowed: b.reservesAllowed }), ...(b.titleAddition === undefined ? {} : { titleAddition: addition.value }), ...(b.closeBeforeStart === undefined ? {} : { closeBeforeStart: b.closeBeforeStart }) },
+    value: { templateId, date, time, durationMin, requirements: req, notes, ...(b.reservesAllowed === undefined ? {} : { reservesAllowed: b.reservesAllowed }), ...(b.titleAddition === undefined ? {} : { titleAddition: addition.value }), ...(b.closeBeforeStart === undefined ? {} : { closeBeforeStart: b.closeBeforeStart }), ...(core === undefined ? {} : { core }), ...(lockInHours === undefined ? {} : { lockInHours: lockInHours as number }) },
     startsAt,
   };
 }

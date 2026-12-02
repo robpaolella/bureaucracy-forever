@@ -15,8 +15,10 @@ export type TickRaid = {
   durationMin: number;
   locksAt: Date;
   postedAt: Date | null;
-  remind72At: Date | null;
-  remind24At: Date | null;
+  lockInHours: number;
+  lockedInAt: Date | null;
+  coreRemind48At: Date | null;
+  coreRemind24At: Date | null;
 };
 
 /** Step 2: an unposted, still scheduled raid inside the post-ahead window. */
@@ -24,14 +26,27 @@ export function dueForPost(raid: TickRaid, now: Date, postAheadDays: number): bo
   return raid.postedAt === null && raid.status === 'SCHEDULED' && raid.startsAt.getTime() > now.getTime() && raid.startsAt.getTime() - now.getTime() <= postAheadDays * 24 * HOUR_MS;
 }
 
-/** Step 3: which reminder, if any, is due for a posted, unlocked raid. */
-export function reminderDue(raid: TickRaid, now: Date): 72 | 24 | null {
-  if (raid.postedAt === null || raid.status !== 'SCHEDULED') return null;
-  const until = raid.startsAt.getTime() - now.getTime();
+/** Roster lock-in (SYNC-SPEC §7): `lockInHours` before the start. */
+export function lockInAt(raid: Pick<TickRaid, 'startsAt' | 'lockInHours'>): Date {
+  return new Date(raid.startsAt.getTime() - raid.lockInHours * HOUR_MS);
+}
+
+/**
+ * Step 3a: which core reminder, if any, is due for a posted, scheduled raid not yet locked in:
+ * 48 and 24 hours before lock-in, never after it. When both are due only the 24 is sent.
+ */
+export function coreReminderDue(raid: TickRaid, now: Date): 48 | 24 | null {
+  if (raid.postedAt === null || raid.status !== 'SCHEDULED' || raid.lockedInAt !== null) return null;
+  const until = lockInAt(raid).getTime() - now.getTime();
   if (until <= 0) return null;
-  if (until <= 24 * HOUR_MS && raid.remind24At === null) return 24;
-  if (until <= 72 * HOUR_MS && raid.remind72At === null) return 72;
+  if (until <= 24 * HOUR_MS && raid.coreRemind24At === null) return 24;
+  if (until <= 48 * HOUR_MS && raid.coreRemind48At === null) return 48;
   return null;
+}
+
+/** Step 3b: once, for a raid not cancelled or finished, from lock-in on (a raid created or moved past it included). */
+export function dueForLockIn(raid: TickRaid, now: Date): boolean {
+  return raid.lockedInAt === null && (raid.status === 'SCHEDULED' || raid.status === 'LOCKED') && now.getTime() >= lockInAt(raid).getTime();
 }
 
 /** Step 4. */

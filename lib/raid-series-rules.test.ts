@@ -56,3 +56,26 @@ describe('template and series input', () => {
     expect(parseSeriesInput({ ...base, titleAddition: 'x'.repeat(41) })).toEqual({ ok: false, error: 'Keep the title addition to 40 characters.' });
   });
 });
+
+describe('series core list and lock-in hours', () => {
+  const base = { templateId: 't1', weekday: 4, startTime: '20:00', durationMin: 180 };
+  it('defaults lock-in to 24 hours and leaves the core list out', () => {
+    const r = parseSeriesInput(base);
+    expect(r.ok && r.value.lockInHours).toBe(24);
+    expect(r.ok && 'core' in r.value).toBe(false);
+  });
+  it('reads a core list without repeats, and an empty one as clearing it', () => {
+    expect(parseSeriesInput({ ...base, lockInHours: 36, core: ['a', 'b', 'a'] })).toMatchObject({ ok: true, value: { lockInHours: 36, core: ['a', 'b'] } });
+    expect(parseSeriesInput({ ...base, core: [] })).toMatchObject({ ok: true, value: { core: [] } });
+  });
+  it('refuses a bad core list or lock-in', () => {
+    expect(parseSeriesInput({ ...base, core: 'a' })).toMatchObject({ ok: false, error: /core members/ });
+    expect(parseSeriesInput({ ...base, core: Array.from({ length: 41 }, (_, i) => `c${i}`) })).toMatchObject({ ok: false, error: /at most 40/ });
+    expect(parseSeriesInput({ ...base, lockInHours: 169 })).toMatchObject({ ok: false, error: /0 to 168/ });
+    expect(parseSeriesInput({ ...base, lockInHours: 1.5 })).toMatchObject({ ok: false });
+  });
+  it('refuses a lock-in later than "Sign-ups close"', () => {
+    expect(parseSeriesInput({ ...base, lockMinutesBefore: 120, lockInHours: 1 })).toMatchObject({ ok: false, error: /Lock-in can't be later than sign-ups close, 2 hours before the start/ });
+    expect(parseSeriesInput({ ...base, lockMinutesBefore: 120, lockInHours: 2 })).toMatchObject({ ok: true });
+  });
+});

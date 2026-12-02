@@ -1,0 +1,57 @@
+{
+  "design_issue": 613,
+  "covers": [
+    620,
+    621
+  ],
+  "revision": 1,
+  "versions": {
+    "approved": "index.html"
+  },
+  "states": [
+    "member-in",
+    "member-standby",
+    "member-tentative",
+    "member-core",
+    "member-core-in",
+    "member-core-tentative",
+    "member-none-left",
+    "member-social",
+    "member-no-core",
+    "member-after-lockin",
+    "member-closed",
+    "member-cancelled",
+    "member-done",
+    "officer",
+    "officer-manage",
+    "officer-sheet",
+    "officer-move-standby",
+    "officer-move-core",
+    "officer-move-nobody",
+    "officer-over",
+    "officer-standby-empty",
+    "officer-no-core",
+    "officer-after-lockin",
+    "officer-max",
+    "warn-tentative",
+    "warn-decline",
+    "warn-role-full",
+    "warn-core-switch",
+    "warn-core-decline",
+    "warn-calendar",
+    "calendar-member",
+    "schedule-new",
+    "schedule-core",
+    "schedule-role",
+    "schedule-core-warnings",
+    "edit-core-notes",
+    "edit-remove-tentative",
+    "edit-lockin-error",
+    "edit-series-scope",
+    "form-refused",
+    "series-form"
+  ],
+  "themes": [
+    "default"
+  ]
+}

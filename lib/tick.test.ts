@@ -1,22 +1,23 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-  raid: { findMany: vi.fn(), updateMany: vi.fn(), create: vi.fn() }, character: { findMany: vi.fn() },
-  signup: { findMany: vi.fn() }, reserve: { findMany: vi.fn() },
+  raid: { findMany: vi.fn(), updateMany: vi.fn(), create: vi.fn(), update: vi.fn() }, character: { findMany: vi.fn() }, outboxJob: { count: vi.fn() },
+  signup: { findMany: vi.fn() }, raidCore: { findMany: vi.fn() }, reserve: { findMany: vi.fn() },
   user: { findMany: vi.fn() }, raidSeries: { findMany: vi.fn() },
   application: { findMany: vi.fn(), updateMany: vi.fn() }, interview: { findMany: vi.fn(), updateMany: vi.fn() }, botRequest: { findUnique: vi.fn(), create: vi.fn() },
-  enqueue: vi.fn(), enabled: vi.fn(), refresh: vi.fn(),
+  enqueue: vi.fn(), enabled: vi.fn(), refresh: vi.fn(), settle: vi.fn(),
 }));
 vi.mock('server-only', () => ({}));
 vi.mock('@/lib/db', () => ({ db: { ...mocks, $transaction: async (fn: (tx: typeof mocks) => unknown) => fn(mocks) } }));
 vi.mock('@/lib/character-level-refresh', () => ({ refreshCharacterLevels: mocks.refresh }));
 vi.mock('@/lib/outbox', () => ({ enqueue: mocks.enqueue }));
+vi.mock('@/lib/signup-fill', () => ({ settleSignups: mocks.settle }));
 vi.mock('@/lib/flags', async () => ({ ...(await vi.importActual<typeof import('@/lib/flags')>('@/lib/flags')), lootEnabled: mocks.enabled }));
 import { runTick } from './tick';
 
 const now = new Date('2026-10-16T17:00:00Z');
 const raid = { id: 'r', status: 'LOCKED', startsAt: new Date('2026-10-16T20:00:00Z'), postedAt: new Date('2026-10-01'), remindReservesAt: null };
-const signup = (id: string, characters = [{ id: 'char' }]) => ({ userId: id, response: 'ACCEPT', standing: 'BENCH', user: { discordId: `discord-${id}`, characters } });
+const signup = (id: string, characters = [{ id: 'char' }]) => ({ userId: id, response: 'ACCEPT', standing: 'ROSTER', user: { discordId: `discord-${id}`, characters } });
 let marked: boolean;
 beforeEach(() => {
   vi.resetAllMocks();
@@ -24,6 +25,7 @@ beforeEach(() => {
   marked = false;
   mocks.enabled.mockReturnValue(true);
   mocks.refresh.mockResolvedValue(0);
+  mocks.settle.mockImplementation((_tx, _ids, change) => change());
   mocks.user.findMany.mockResolvedValue([]);
   mocks.raidSeries.findMany.mockResolvedValue([]);
   mocks.application.findMany.mockResolvedValue([]);
@@ -64,7 +66,7 @@ describe('tick reserve reminders', () => {
     await runTick(now);
     expect(marked).toBe(true);
     expect(mocks.enqueue).not.toHaveBeenCalled();
-    expect(mocks.signup.findMany).toHaveBeenCalledTimes(1);
+    expect(mocks.signup.findMany.mock.calls.filter(([args]) => args.where.raidId)).toHaveLength(1);
   });
   it('does not query reminder candidates when loot is disabled', async () => {
     mocks.enabled.mockReturnValue(false);
@@ -205,7 +207,7 @@ describe('tick generation', () => {
     ['an old-shape', { tank: 2, healer: 8, melee: 11, ranged: 14 }],
     ['a new-shape', { tank: 2, healer: 8, dps: 25 }],
   ])('stores exactly three requirement keys on each raid generated from %s template', async (_shape, requirements) => {
-    mocks.raidSeries.findMany.mockResolvedValue([{ id: 's', templateId: 't', weekday: 3, startTime: '20:00', horizonWeeks: 1, lockMinutesBefore: 120, durationMin: 180, notes: null, skippedDates: [], raids: [], template: { name: 'Onyxia', requirements } }]);
+    mocks.raidSeries.findMany.mockResolvedValue([{ id: 's', templateId: 't', weekday: 3, startTime: '20:00', horizonWeeks: 1, lockMinutesBefore: 120, durationMin: 180, notes: null, lockInHours: 24, core: [], skippedDates: [], raids: [], template: { name: 'Onyxia', requirements } }]);
     mocks.character.findMany.mockResolvedValue([]);
     mocks.raid.create.mockResolvedValue({});
     await runTick(now);
@@ -219,7 +221,7 @@ describe('tick generation', () => {
     // The template was renamed longer after the series was saved: cut to fit, never over 100.
     ['x'.repeat(40), `${'O'.repeat(60)}: ${'x'.repeat(25)} — `, 'x'.repeat(25), 'O'.repeat(60)],
   ])('copies the series title addition %j into every raid it generates', async (addition, prefix, stored, templateName = 'Onyxia') => {
-    mocks.raidSeries.findMany.mockResolvedValue([{ id: 's', templateId: 't', weekday: 3, startTime: '20:00', horizonWeeks: 1, lockMinutesBefore: 120, durationMin: 180, notes: null, titleAddition: addition, skippedDates: [], raids: [], template: { name: templateName, requirements: { tank: 2, healer: 8, dps: 25 } } }]);
+    mocks.raidSeries.findMany.mockResolvedValue([{ id: 's', templateId: 't', weekday: 3, startTime: '20:00', horizonWeeks: 1, lockMinutesBefore: 120, durationMin: 180, notes: null, titleAddition: addition, lockInHours: 24, core: [], skippedDates: [], raids: [], template: { name: templateName, requirements: { tank: 2, healer: 8, dps: 25 } } }]);
     mocks.character.findMany.mockResolvedValue([]);
     mocks.raid.create.mockResolvedValue({});
     await runTick(now);
@@ -229,6 +231,31 @@ describe('tick generation', () => {
       expect(data.name.length).toBeLessThanOrEqual(100);
       expect(data.titleAddition).toBe(stored);
     }
+  });
+});
+
+describe('tick generation with a core list and lock-in hours', () => {
+  const series = (over: object = {}) => ({ id: 's', templateId: 't', weekday: 3, startTime: '20:00', horizonWeeks: 1, lockMinutesBefore: 120, durationMin: 180, notes: null, titleAddition: null, lockInHours: 36, core: [{ characterId: 'c1' }, { characterId: 'c2' }], skippedDates: [], raids: [], template: { name: 'Onyxia', requirements: { tank: 2, healer: 8, dps: 25 } }, ...over });
+  const found = (id: string, userId: string, over: object = {}) => ({ id, name: `Char ${id}`, userId, raidRole: 'HEALER', user: { discordName: userId, role: 'MEMBER', inGuild: true }, ...over });
+
+  it('copies the series lock-in hours and core list onto every raid it makes', async () => {
+    mocks.raidSeries.findMany.mockResolvedValue([series()]);
+    mocks.character.findMany.mockResolvedValue([found('c1', 'u1'), found('c2', 'u2')]);
+    mocks.raid.create.mockResolvedValue({});
+    await runTick(now);
+    expect(mocks.raid.create).toHaveBeenCalled();
+    for (const [{ data }] of mocks.raid.create.mock.calls) {
+      expect(data.lockInHours).toBe(36);
+      expect(data.core).toEqual({ create: [{ characterId: 'c1', userId: 'u1' }, { characterId: 'c2', userId: 'u2' }] });
+    }
+  });
+
+  it('leaves off a core member who can no longer sign up', async () => {
+    mocks.raidSeries.findMany.mockResolvedValue([series()]);
+    mocks.character.findMany.mockResolvedValue([found('c1', 'u1'), found('c2', 'u2', { user: { discordName: 'u2', role: 'SOCIAL', inGuild: true } })]);
+    mocks.raid.create.mockResolvedValue({});
+    await runTick(now);
+    for (const [{ data }] of mocks.raid.create.mock.calls) expect(data.core).toEqual({ create: [{ characterId: 'c1', userId: 'u1' }] });
   });
 });
 
@@ -334,10 +361,10 @@ describe('tick interview digest', () => {
 });
 
 describe('tick lock step', () => {
-  const due = { id: 'r', status: 'SCHEDULED', startsAt: new Date('2026-10-16T18:00:00Z'), durationMin: 180, locksAt: new Date('2026-10-16T16:00:00Z'), postedAt: new Date('2026-10-01'), remind72At: new Date(), remind24At: new Date(), discordThreadId: 'th', series: null };
+  const due = { id: 'r', status: 'SCHEDULED', startsAt: new Date('2026-10-16T18:00:00Z'), durationMin: 180, locksAt: new Date('2026-10-16T16:00:00Z'), postedAt: new Date('2026-10-01'), lockInHours: 24, lockedInAt: new Date(), coreRemind48At: new Date(), coreRemind24At: new Date(), discordThreadId: 'th', series: null };
   beforeEach(() => {
     mocks.enabled.mockReturnValue(false);
-    mocks.raid.findMany.mockImplementation(async (args) => (args.select?.remind72At ? [{ ...due }] : []));
+    mocks.raid.findMany.mockImplementation(async (args) => (args.select?.lockInHours ? [{ ...due }] : []));
   });
   it('locks a due raid with a condition and queues raid.lock', async () => {
     mocks.raid.updateMany.mockResolvedValue({ count: 1 });
@@ -349,5 +376,91 @@ describe('tick lock step', () => {
     mocks.raid.updateMany.mockResolvedValue({ count: 0 });
     expect((await runTick(now)).locked).toBe(0);
     expect(mocks.enqueue).not.toHaveBeenCalled();
+  });
+});
+
+describe('tick step 1b, members who left the guild', () => {
+  // #646: a member found by a slot and an active core hold alike is one user row, so settled once.
+  it('settles each member still holding a slot or an active core hold in a raid not yet started, changing nothing else', async () => {
+    mocks.user.findMany.mockImplementation(async (args) => args.where.inGuild === false ? [{ id: 'gone' }] : []);
+    await runTick(now);
+    const notStarted = { startsAt: { gt: now }, cancelledAt: null, status: { in: ['SCHEDULED', 'LOCKED'] } };
+    expect(mocks.user.findMany).toHaveBeenCalledWith({
+      where: { inGuild: false, OR: [
+        { signups: { some: { standing: 'ROSTER', response: { in: ['ACCEPT', 'TENTATIVE'] }, raid: notStarted } } },
+        { raidCore: { some: { releasedAt: null, raid: notStarted } } },
+      ] },
+      select: { id: true },
+    });
+    expect(mocks.settle).toHaveBeenCalledExactlyOnceWith(mocks, ['gone'], expect.any(Function), { now });
+    expect(await mocks.settle.mock.calls[0][2]()).toBeUndefined();
+  });
+});
+
+describe('tick core reminders (step 3a)', () => {
+  // Lock-in 24 hours before the start, 20 hours after now: both reminders are due.
+  const startsAt = new Date('2026-10-18T13:00:00Z');
+  const due = { id: 'r', status: 'SCHEDULED', startsAt, durationMin: 180, locksAt: new Date('2026-10-18T11:00:00Z'), postedAt: new Date('2026-10-01'), lockInHours: 24, lockedInAt: null, coreRemind48At: null, coreRemind24At: null, discordThreadId: 'th', series: null };
+  const hold = (discordId: string, name: string, response: string | null) => ({ character: { name }, user: { discordId, signups: [{ response }] } });
+  beforeEach(() => {
+    mocks.enabled.mockReturnValue(false);
+    mocks.raid.findMany.mockImplementation(async (args) => (args.select?.lockInHours ? [{ ...due }] : []));
+    mocks.raid.updateMany.mockResolvedValue({ count: 1 });
+    mocks.raidCore.findMany.mockResolvedValue([hold('d1', 'Red Tape', null), hold('d2', 'Ink Well', 'ACCEPT')]);
+  });
+
+  it('sends only the later reminder when both are due, marking both, to unanswered core members with their character', async () => {
+    expect((await runTick(now)).coreReminded).toBe(1);
+    expect(mocks.raid.updateMany).toHaveBeenCalledWith({
+      where: { id: 'r', status: 'SCHEDULED', lockedInAt: null, startsAt, lockInHours: 24, coreRemind24At: null },
+      data: { coreRemind24At: now, coreRemind48At: now },
+    });
+    expect(mocks.raidCore.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { raidId: 'r', releasedAt: null } }));
+    expect(mocks.enqueue).toHaveBeenCalledExactlyOnceWith('raid.core.remind', { raidId: 'r', members: [{ discordId: 'd1', characterName: 'Red Tape' }], hours: 24, lockInAt: '2026-10-17T13:00:00.000Z' }, mocks);
+    expect(mocks.enqueue.mock.calls.some(([type]) => type === 'raid.remind')).toBe(false);
+  });
+
+  it('marks the reminder with no job when no core member is owed one', async () => {
+    mocks.raidCore.findMany.mockResolvedValue([]);
+    expect((await runTick(now)).coreReminded).toBe(0);
+    expect(mocks.raid.updateMany).toHaveBeenCalledTimes(1);
+    expect(mocks.enqueue).not.toHaveBeenCalled();
+  });
+
+  it('queues nothing when the raid changed since it was read', async () => {
+    mocks.raid.updateMany.mockResolvedValue({ count: 0 });
+    expect((await runTick(now)).coreReminded).toBe(0);
+    expect(mocks.raidCore.findMany).not.toHaveBeenCalled();
+    expect(mocks.enqueue).not.toHaveBeenCalled();
+  });
+});
+
+describe('tick close (step 5): the officers\' closing line', () => {
+  // Finished an hour ago: started 4 hours before now, 3 hours long.
+  const done = { id: 'r', status: 'LOCKED', startsAt: new Date('2026-10-16T12:00:00Z'), durationMin: 120, locksAt: new Date('2026-10-16T10:00:00Z'), postedAt: new Date('2026-10-01'), lockInHours: 24, lockedInAt: new Date('2026-10-15T12:00:00Z'), coreRemind48At: null, coreRemind24At: null, discordThreadId: 'th', series: null };
+  const closing = () => mocks.enqueue.mock.calls.filter(([type]) => type === 'raid.officers.post');
+  beforeEach(() => {
+    mocks.enabled.mockReturnValue(false);
+    mocks.outboxJob.count.mockResolvedValue(0);
+  });
+
+  it('queues the closing line, in the close\'s transaction, for a raid with a thread', async () => {
+    mocks.raid.findMany.mockImplementation(async (args) => (args.select?.lockInHours ? [{ ...done, officerThreadId: 'officers-th' }] : []));
+    expect((await runTick(now)).closed).toBe(1);
+    expect(closing()).toEqual([['raid.officers.post', { raidId: 'r', kind: 'closed', mentionOfficers: false, outcome: 'finished' }, mocks]]);
+  });
+
+  it('queues it while an earlier post that opens the thread awaits its ack', async () => {
+    mocks.raid.findMany.mockImplementation(async (args) => (args.select?.lockInHours ? [{ ...done, officerThreadId: null }] : []));
+    mocks.outboxJob.count.mockResolvedValue(1);
+    await runTick(now);
+    expect(mocks.outboxJob.count).toHaveBeenCalledWith({ where: { type: 'raid.officers.post', payload: { path: ['raidId'], equals: 'r' } } });
+    expect(closing()).toHaveLength(1);
+  });
+
+  it('queues none for a raid that never had an officers\' post', async () => {
+    mocks.raid.findMany.mockImplementation(async (args) => (args.select?.lockInHours ? [{ ...done, officerThreadId: null }] : []));
+    expect((await runTick(now)).closed).toBe(1);
+    expect(closing()).toEqual([]);
   });
 });

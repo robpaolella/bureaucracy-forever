@@ -17,12 +17,20 @@ describe('reserve reminder due', () => {
     expect(reserveReminderDue(raid, now, true, false)).toBe(false);
   });
 });
-function signup(userId: string, response: ReminderSignup['response'] = 'ACCEPT', character = true) {
-  return { userId, response, standing: 'BENCH', user: { discordId: `discord-${userId}`, characters: character ? [{ id: `char-${userId}` }] : [] } };
+function signup(userId: string, response: ReminderSignup['response'] = 'ACCEPT', character = true, standing: ReminderSignup['standing'] = 'ROSTER') {
+  return { userId, response, standing, user: { discordId: `discord-${userId}`, characters: character ? [{ id: `char-${userId}` }] : [] } };
 }
 describe('reserve reminder recipients', () => {
-  it('includes accepted/tentative bench members, not absent, unanswered or characterless members', () => {
+  it('includes accepted/tentative roster members, not absent, unanswered or characterless members', () => {
     expect(reserveReminderRecipients([signup('a'), signup('b', 'TENTATIVE'), signup('c', 'ABSENT'), signup('d', null), signup('e', 'ACCEPT', false)], [])).toEqual(['discord-a', 'discord-b']);
+  });
+  // Decision 23 (SYNC-SPEC §6 step 6): only the roster is reminded.
+  it('skips stand-by, whatever the answer', () => {
+    expect(reserveReminderRecipients([signup('a', 'ACCEPT', true, 'BENCH'), signup('b', 'TENTATIVE', true, 'BENCH'), signup('c')], [])).toEqual(['discord-c']);
+  });
+  it('reminds a core Tentative holding a slot, not an unanswered core member', () => {
+    // A core hold's slot is the sign-up row once answered; unanswered, the row has no answer.
+    expect(reserveReminderRecipients([signup('core-t', 'TENTATIVE'), signup('core-unanswered', null)], [])).toEqual(['discord-core-t']);
   });
   it('counts officer picks for their holder and reminds either partial pick', () => {
     const reserves = [{ userId: 'a', kind: 'HR' as const, setById: 'officer' }, { userId: 'a', kind: 'SR' as const, setById: 'officer' }, { userId: 'b', kind: 'HR' as const }, { userId: 'c', kind: 'SR' as const }];

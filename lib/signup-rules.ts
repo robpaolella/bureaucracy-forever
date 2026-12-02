@@ -8,17 +8,15 @@ import type { Composition, RaidResponse } from '@/lib/raids';
 export type Standing = 'ROSTER' | 'BENCH';
 export type RaidState = { status: 'SCHEDULED' | 'LOCKED' | 'DONE' | 'CANCELLED'; locksAt: Date };
 export type Actor = { role: 'social' | 'member' | 'officer' };
-export type Existing = { standing: Standing; response: RaidResponse | null } | null;
 export type Refusal = { ok: false; status: 403 | 409; reason: string };
-export type Outcome = { ok: true; standing: Standing; response: RaidResponse } | Refusal;
+/** Whether the answer goes through; where it puts the row is lib/signup-slots.ts's. */
+export type Outcome = { ok: true; response: RaidResponse } | Refusal;
 
 export const REASONS = {
   social: 'The calendar is view-only for social members.',
   cancelled: 'This raid was cancelled.',
   done: 'This raid has already happened.',
   locked: 'Sign-ups are locked. Officers can still change answers on the web.',
-  notOnRoster: "You're not on this roster.",
-  alreadyRoster: "You're already on the roster.",
 };
 
 /** Why a raid takes no answer right now, or null when it does. Withdrawals go through this too. */
@@ -30,18 +28,15 @@ export function raidClosed(raid: RaidState, now: Date, officerOverride: boolean)
 }
 
 /**
- * Accept / Tentative / Absent. A roster member sets their answer; anyone else who accepts
- * or is tentative lands on the bench with that answer; declining while not on the roster
- * does nothing. `officerOverride` is an officer answering for someone on the web, which
- * the lock does not stop.
+ * Accept / Tentative / Absent. Anyone who can answer may, whatever their row (a Decline with
+ * none stores an Absent row); the slot rules then place it. `officerOverride` is an officer
+ * answering for someone on the web, which the lock does not stop.
  */
-export function decideRespond(actor: Actor, raid: RaidState, existing: Existing, response: RaidResponse, now: Date, officerOverride = false): Outcome {
+export function decideRespond(actor: Actor, raid: RaidState, response: RaidResponse, now: Date, officerOverride = false): Outcome {
   if (actor.role === 'social') return { ok: false, status: 403, reason: REASONS.social };
   const stop = raidClosed(raid, now, officerOverride);
   if (stop) return stop;
-  if (existing?.standing === 'ROSTER') return { ok: true, standing: 'ROSTER', response };
-  if (response === 'absent') return { ok: false, status: 409, reason: REASONS.notOnRoster };
-  return { ok: true, standing: 'BENCH', response };
+  return { ok: true, response };
 }
 
 /**
@@ -60,15 +55,6 @@ export function isFirstAnswer(previous: RaidResponse | null, next: RaidResponse)
 export function characterToBring(previous: RaidResponse | null, next: RaidResponse, chosenId: string | null, defaultId: string | null): string | null {
   if (chosenId) return chosenId;
   return isFirstAnswer(previous, next) ? defaultId : null;
-}
-
-/** "Join bench": bench + accept. Roster members are already in. */
-export function decideBench(actor: Actor, raid: RaidState, existing: Existing, now: Date): Outcome {
-  if (actor.role === 'social') return { ok: false, status: 403, reason: REASONS.social };
-  const stop = raidClosed(raid, now, false);
-  if (stop) return stop;
-  if (existing?.standing === 'ROSTER') return { ok: false, status: 409, reason: REASONS.alreadyRoster };
-  return { ok: true, standing: 'BENCH', response: 'accept' };
 }
 
 /** Composition bars count roster acceptances only (§7). */

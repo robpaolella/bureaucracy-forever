@@ -1,12 +1,16 @@
 import 'server-only';
 
 import { db } from '@/lib/db';
+import { heldSlots, holdState } from '@/lib/core-hold';
 import { characterBrought, MAIN_CHARACTER } from '@/lib/signup-character';
-import type { Role } from '@/lib/design/class-colors';
+import { COMPOSITION_ROLES, type Role } from '@/lib/design/class-colors';
 import { lootEnabled } from '@/lib/flags';
 import { toComposition, viewerReserves, type Composition, type RaidResponse } from '@/lib/raids';
 import { countsForBars } from '@/lib/signup-rules';
+import { placement, type Place } from '@/lib/signup-placement';
+import { freeSlots } from '@/lib/signup-slots';
 import { SITE_URL } from '@/lib/config';
+import { lockInAt } from '@/lib/tick-rules';
 import { levelForBot } from '@/lib/character-level';
 
 type ViewerCharacter = { id: string; name: string; wowClass: string; spec: string; raidRole: string };
@@ -33,11 +37,20 @@ export type RaidView = {
   requirements: Composition;
   /** Roster acceptances per role, for the composition bars. */
   bars: Composition;
-  counts: { accepted: number; tentative: number; declined: number; unanswered: number; bench: number; roster: number; attended: number };
+  /** `standby` is the stand-by count; `bench` stays as a copy of it for older bots (SYNC-SPEC §3). */
+  counts: { accepted: number; tentative: number; declined: number; unanswered: number; standby: number; bench: number; roster: number; attended: number };
+  /** At least one role has a free slot for a member who isn't core. */
+  slotsLeft: boolean;
   discord: { threadId: string | null; messageId: string | null };
+  /** The officers' raid thread in #officer-chat, null until its first post's ack (SYNC-SPEC §8). */
+  officerThreadId: string | null;
+  /** `startsAt − lockInHours` (ISO), and when lock-in ran (ISO), null until it has (SYNC-SPEC §4). */
+  lockInAt: string;
+  lockedInAt: string | null;
   url: string;
   /** Null when the viewer has no sign-up, which also means they cannot reserve. */
-  viewer: ({ standing: 'ROSTER' | 'BENCH'; response: RaidResponse | null; character: BroughtCharacter | null; characters?: (ViewerCharacter & { isMain: boolean })[] } & ReturnType<typeof viewerReserves>) | null;
+  /** `core`: the viewer's character on this raid's core list, `held` while the hold is active (SYNC-SPEC §4). */
+  viewer: ({ standing: 'ROSTER' | 'BENCH'; response: RaidResponse | null; place: Place | null; placement: string | null; core: { characterId: string; characterName: string; held: boolean } | null; character: BroughtCharacter | null; characters?: (ViewerCharacter & { isMain: boolean })[] } & ReturnType<typeof viewerReserves>) | null;
 };
 
 /** GET /api/bot/raids/:id (SYNC-SPEC §4): everything the embed needs, and the viewer's own standing and reserves when asked. */
@@ -45,14 +58,15 @@ export async function loadRaidView(id: string, viewerDiscordId: string | null): 
   const r = await db.raid.findUnique({
     where: { id },
     select: {
-      id: true, templateId: true, reservesAllowed: true, name: true, status: true, startsAt: true, locksAt: true, durationMin: true, notes: true, cancelReason: true, requirements: true, postedAt: true, discordThreadId: true, discordMessageId: true,
+      id: true, templateId: true, reservesAllowed: true, name: true, status: true, startsAt: true, locksAt: true, durationMin: true, notes: true, cancelReason: true, requirements: true, postedAt: true, discordThreadId: true, discordMessageId: true, officerThreadId: true, lockInHours: true, lockedInAt: true,
       template: { select: { name: true, short: true, size: true } },
       series: { select: { postAheadDays: true } },
-      signups: { select: { standing: true, response: true, attended: true, character: BROUGHT, user: { select: { discordId: true, rank: true, reserves: { where: { raidId: id }, select: { kind: true } }, characters: { ...MAIN_CHARACTER, ...BROUGHT } } } } },
+      core: { select: { userId: true, characterId: true, releasedAt: true, character: { select: { name: true, raidRole: true } } } },
+      signups: { select: { userId: true, standing: true, response: true, attended: true, movedOffAt: true, character: BROUGHT, user: { select: { discordId: true, rank: true, reserves: { where: { raidId: id }, select: { kind: true } }, characters: { ...MAIN_CHARACTER, ...BROUGHT } } } } },
     },
   });
   if (!r) return null;
-  const rows = r.signups.map((s) => ({ standing: s.standing, response: (s.response?.toLowerCase() as RaidResponse | undefined) ?? null, role: (characterBrought(s)?.raidRole.toLowerCase() as Role | undefined) ?? null, attended: s.attended, character: characterBrought(s), discordId: s.user.discordId, trial: s.user.rank === 'TRIAL', kinds: s.user.reserves.map((x) => x.kind) }));
+  const rows = r.signups.map((s) => ({ userId: s.userId, characterId: characterBrought(s)?.id ?? null, standing: s.standing, response: (s.response?.toLowerCase() as RaidResponse | undefined) ?? null, role: (characterBrought(s)?.raidRole.toLowerCase() as Role | undefined) ?? null, attended: s.attended, character: characterBrought(s), discordId: s.user.discordId, rank: s.user.rank, movedOffAt: s.movedOffAt, trial: s.user.rank === 'TRIAL', kinds: s.user.reserves.map((x) => x.kind) }));
   const roster = rows.filter((s) => s.standing === 'ROSTER');
   const mine = viewerDiscordId ? rows.find((s) => s.discordId === viewerDiscordId) : undefined;
   const characters = mine ? await db.character.findMany({ where: { user: { discordId: viewerDiscordId! } },
@@ -61,6 +75,13 @@ export async function loadRaidView(id: string, viewerDiscordId: string | null): 
   // and nor is there for anyone while the raid's reserves are off.
   const hasLootTable = !!mine && !mine.trial && r.reservesAllowed && lootEnabled() && r.templateId !== null && (await db.lootTableEntry.count({ where: { boss: { templateId: r.templateId } } })) > 0;
   const postAhead = (r.series?.postAheadDays ?? 14) * 24 * 3_600_000;
+  // Stand-by (SYNC-SPEC §3): bench rows with Accept or Tentative.
+  const standby = rows.filter((s) => s.standing === 'BENCH' && (s.response === 'accept' || s.response === 'tentative')).length;
+  const holds = r.core.map((c) => ({ userId: c.userId, characterId: c.characterId, releasedAt: c.releasedAt, role: c.character.raidRole.toLowerCase() as Role }));
+  const free = freeSlots(toComposition(r.requirements), heldSlots(holds, rows), rows);
+  const myCore = mine ? r.core.find((c) => c.userId === mine.userId) : undefined;
+  const core = myCore ? { characterId: myCore.characterId, characterName: myCore.character.name, held: myCore.releasedAt === null } : null;
+  const corePlace = myCore && mine ? { characterName: myCore.character.name, state: holdState({ ...myCore, role: null }, mine) } : null;
   return {
     id: r.id,
     name: r.name,
@@ -80,13 +101,18 @@ export async function loadRaidView(id: string, viewerDiscordId: string | null): 
       tentative: rows.filter((s) => s.response === 'tentative').length,
       declined: rows.filter((s) => s.response === 'absent').length,
       unanswered: roster.filter((s) => s.response === null).length,
-      bench: rows.filter((s) => s.standing === 'BENCH').length,
+      standby,
+      bench: standby,
       roster: roster.length,
       attended: rows.filter((s) => s.attended === true).length,
     },
+    slotsLeft: COMPOSITION_ROLES.some((role) => free[role] > 0),
     discord: { threadId: r.discordThreadId, messageId: r.discordMessageId },
+    officerThreadId: r.officerThreadId,
+    lockInAt: lockInAt(r).toISOString(),
+    lockedInAt: r.lockedInAt?.toISOString() ?? null,
     url: `${SITE_URL}/members/calendar/${r.id}`,
-    viewer: mine ? { standing: mine.standing, response: mine.response, character: mine.character ? { ...viewerCharacter(mine.character), ...levelForBot(mine.character) } : null,
+    viewer: mine ? { standing: mine.standing, response: mine.response, ...placement(mine, corePlace), core, character: mine.character ? { ...viewerCharacter(mine.character), ...levelForBot(mine.character) } : null,
       ...(characters.length > 1 ? { characters: characters.map((c) => ({ ...viewerCharacter(c), isMain: c.isMain })) } : {}), ...viewerReserves({ id: r.id, startsAt: r.startsAt, hasLootTable }, mine.kinds, new Date(), lootEnabled()) } : null,
   };
 }
