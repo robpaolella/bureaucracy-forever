@@ -1,0 +1,82 @@
+import 'server-only';
+
+/**
+ * The characters an officer can pick as a raid's core members (decision 12; design 613): every
+ * Raider, Trial and Officer character, plus any already core, each with the notes the picker
+ * shows. The notes mirror the warnings a save replies with (lib/core-list.ts), shown before saving.
+ */
+import { coreCandidates, overlapWarnings, removalEffect, type CoreCandidate } from '@/lib/core-list';
+import { holdState, type CoreHold } from '@/lib/core-hold';
+import { slotRows, type SlotRow } from '@/lib/character-switch';
+import { db } from '@/lib/db';
+import type { Role, WowClass } from '@/lib/design/class-colors';
+import { isRaider } from '@/lib/signup-slots';
+
+export type CoreNote = { tone: 'warn' | 'stop' | 'muted'; text: string };
+export type CoreOption = {
+  id: string;
+  name: string;
+  wowClass: WowClass;
+  spec: string;
+  role: Role;
+  /** The owner's Discord name; one character per owner can be core. */
+  member: string;
+  userId: string;
+  rank: 'officer' | 'raider' | 'trial' | 'social';
+  /** Already on this raid's core list. */
+  core: boolean;
+  /** Taking it off moves a Tentative member to stand-by, so the picker asks first. */
+  removalMovesToStandby: boolean;
+  notes: CoreNote[];
+};
+export type CoreOptions = { characters: CoreOption[]; /** The raid's own roster lock-in, when a raid was named. */ lockInHours: number | null };
+
+const ANSWERED = { accept: 'Accepted', tentative: 'Tentative' } as const;
+
+/** What the member's sign-up says about picking `character` for this raid, or null when it says nothing. */
+export function signupNote(character: { id: string; name: string }, row: SlotRow | null, isCore: boolean): CoreNote | null {
+  if (!row || row.response === null) return null;
+  if (row.response === 'absent') return { tone: 'stop', text: 'Declined this raid. Stays declined unless they accept.' };
+  if (row.characterId !== character.id) return { tone: 'warn', text: `Signed up with ${row.characterName ?? 'another character'}. Holds no core slot unless they switch to ${character.name} before lock-in.` };
+  if (row.standing === 'BENCH' && !isCore) return { tone: 'muted', text: `${ANSWERED[row.response]} and on stand-by. Adding them gives them a slot.` };
+  return null;
+}
+
+/** `raidId` reads that raid's core list, lock-in and sign-ups; `when` overrides its time for the overlap check. */
+export async function loadCoreOptions(raidId: string | null, when: { startsAt: Date; durationMin: number } | null): Promise<CoreOptions | null> {
+  const raid = raidId
+    ? await db.raid.findUnique({ where: { id: raidId }, select: { id: true, startsAt: true, durationMin: true, lockInHours: true, core: { select: { characterId: true, releasedAt: true } } } })
+    : null;
+  if (raidId && !raid) return null;
+  const coreIds = raid?.core.map((c) => c.characterId) ?? [];
+  const found = await db.character.findMany({
+    where: { OR: [{ user: { rank: { in: ['RAIDER', 'TRIAL', 'OFFICER'] }, role: { not: 'SOCIAL' }, inGuild: true } }, { id: { in: coreIds } }] },
+    select: { id: true, name: true, userId: true, class: true, spec: true, raidRole: true, user: { select: { discordName: true, rank: true } } },
+    orderBy: { name: 'asc' },
+  });
+  const candidates: CoreCandidate[] = await coreCandidates(db, found.map((c) => c.id));
+  const at = when ?? (raid ? { startsAt: raid.startsAt, durationMin: raid.durationMin } : null);
+  const overlaps = at ? await overlapWarnings(db, { id: raid?.id, ...at }, candidates) : [];
+  const rows = raid ? await slotRows(db, raid.id) : [];
+  const released = new Map((raid?.core ?? []).map((c) => [c.characterId, c.releasedAt]));
+  const characters: CoreOption[] = found.map((c) => {
+    const isCore = released.has(c.id);
+    const row = rows.find((r) => r.userId === c.userId) ?? null;
+    const hold: CoreHold = { userId: c.userId, characterId: c.id, role: c.raidRole.toLowerCase() as Role, releasedAt: released.get(c.id) ?? null };
+    const notes = [signupNote(c, row, isCore), ...overlaps.filter((o) => o.kind === 'overlap' && o.characterId === c.id).map((o) => ({ tone: 'warn' as const, text: o.message }))].filter((n): n is CoreNote => n !== null);
+    return {
+      id: c.id,
+      name: c.name,
+      wowClass: c.class.toLowerCase() as WowClass,
+      spec: c.spec,
+      role: hold.role as Role,
+      member: c.user.discordName,
+      userId: c.userId,
+      rank: isRaider(c.user.rank) ? (c.user.rank.toLowerCase() as 'officer' | 'raider' | 'trial') : 'social',
+      core: isCore,
+      removalMovesToStandby: isCore && row !== null && holdState(hold, row) === 'answered' && removalEffect(hold, row) === 'standby',
+      notes,
+    };
+  });
+  return { characters, lockInHours: raid?.lockInHours ?? null };
+}

@@ -2,16 +2,17 @@ import { beforeEach, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   session: vi.fn(), findUnique: vi.fn(), findFirst: vi.fn(), create: vi.fn(), update: vi.fn(),
-  remove: vi.fn(), count: vi.fn(), user: vi.fn(), transaction: vi.fn(), rank: vi.fn(), refresh: vi.fn(), discordId: vi.fn(), job: vi.fn(), lookup: vi.fn(),
+  remove: vi.fn(), count: vi.fn(), user: vi.fn(), transaction: vi.fn(), rank: vi.fn(), refresh: vi.fn(), discordId: vi.fn(), job: vi.fn(), lookup: vi.fn(), coreOptions: vi.fn(),
 }));
 vi.mock('@/lib/armory-store', () => ({ queueLevelLookup: mocks.lookup }));
 vi.mock('@/lib/session', () => ({ getSession: mocks.session }));
+vi.mock('@/lib/core-options', () => ({ loadCoreOptions: mocks.coreOptions }));
 vi.mock('@/lib/db', () => ({ db: {
   character: { findUnique: mocks.findUnique }, $transaction: mocks.transaction,
 } }));
 vi.mock('@/lib/roles-sync', () => ({ setRankFromWeb: mocks.rank, refreshPostedRaidsForCharacter: mocks.refresh }));
 vi.mock('@/lib/signup-fill', () => ({ settleSignups: (_tx: unknown, _userIds: string[], change: () => unknown) => change() }));
-import { POST } from './route';
+import { GET, POST } from './route';
 import { PATCH, DELETE } from './[characterId]/route';
 import { OFFICER_RANK_ERROR } from '@/content/roster-editor';
 
@@ -201,4 +202,28 @@ it('queues the new main\'s lookup even when the rank step after the save fails (
   mocks.rank.mockRejectedValue(new Error('roles unavailable'));
   await expect(POST(request('POST'))).rejects.toThrow('roles unavailable');
   expect(mocks.lookup).toHaveBeenCalledExactlyOnceWith('character');
+});
+
+const get = (query = '') => GET(new Request(`http://localhost/api/roster${query}`));
+it('GET rejects signed-out and non-officer callers without reading the roster', async () => {
+  for (const [session, status] of [[null, 401], [{ role: 'member' }, 403]] as const) {
+    mocks.session.mockResolvedValue(session);
+    const response = await get();
+    expect(response.status).toBe(status);
+    expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+  }
+  expect(mocks.coreOptions).not.toHaveBeenCalled();
+});
+it('GET gives an officer the core options for a new raid, or for a raid at the time asked', async () => {
+  mocks.coreOptions.mockResolvedValue({ characters: [], lockInHours: null });
+  expect(await (await get()).json()).toEqual({ characters: [], lockInHours: null });
+  expect(mocks.coreOptions).toHaveBeenLastCalledWith(null, null);
+  await get('?raidId=r1&startsAt=2026-12-03T04:00:00.000Z&durationMin=180');
+  expect(mocks.coreOptions).toHaveBeenLastCalledWith('r1', { startsAt: new Date('2026-12-03T04:00:00.000Z'), durationMin: 180 });
+  await get('?startsAt=nonsense&durationMin=180');
+  expect(mocks.coreOptions).toHaveBeenLastCalledWith(null, null);
+});
+it('GET answers 404 for a raid that does not exist', async () => {
+  mocks.coreOptions.mockResolvedValue(null);
+  expect((await get('?raidId=gone')).status).toBe(404);
 });
