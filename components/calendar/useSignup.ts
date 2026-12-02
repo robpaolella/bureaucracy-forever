@@ -23,7 +23,7 @@ class Refused extends Error {
   constructor(readonly reason?: string) { super(reason ?? 'refused'); }
 }
 
-/** Bench acceptances never contribute to the composition bars. */
+/** Stand-by answers never fill a slot until a slot opens for them. */
 function withRole(raid: RaidCard, role: Role | null, mainRole: Role | null): LocalAnswer {
   const counts = raid.onRoster === false ? raid.counts
     : applyResponse(applyResponse(raid.counts, signupRoleFor(raid, mainRole), raid.mine, null), role, null, raid.mine);

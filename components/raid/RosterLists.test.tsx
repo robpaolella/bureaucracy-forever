@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToastHost } from '@/components/ui';
 import type { DetailRow } from '@/lib/raid-detail';
+import { RosterByRole } from './RosterByRole';
 import { RosterLists } from './RosterLists';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
@@ -20,12 +21,12 @@ let root: Root, host: HTMLDivElement;
 function render(over: Partial<React.ComponentProps<typeof RosterLists>> = {}) {
   return act(async () => root.render(
     <ToastHost>
-      <RosterLists raidId="r" noResponse={quiet} absent={away} canAnswerFor={false} officer posted open {...over} />
+      <RosterLists raidId="r" noResponse={quiet} absent={away} canAnswerFor={false} {...over} />
     </ToastHost>,
   ));
 }
 const toggle = (label: string) => [...host.querySelectorAll('button[aria-expanded]')].find((b) => b.textContent?.includes(label)) as HTMLButtonElement;
-const nudge = () => [...host.querySelectorAll('button')].find((b) => b.textContent === 'Nudge in Discord');
+const nudge = () => [...host.querySelectorAll('button')].find((b) => b.textContent === 'Nudge core members');
 
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -65,26 +66,9 @@ describe('RosterLists', () => {
     await render({ noResponse: [], absent: [] });
     expect(host.textContent).toContain('Everyone on the roster has answered.');
     expect(host.textContent).toContain('Nobody has declined.');
-    expect(nudge()).toBeUndefined();
   });
 
-  it('shows Nudge in Discord to officers on an open, posted raid, even while closed', async () => {
-    await render();
-    expect(nudge()?.disabled).toBe(false);
-  });
-
-  it('disables Nudge when the raid is not posted', async () => {
-    await render({ posted: false });
-    expect(nudge()?.disabled).toBe(true);
-  });
-
-  it('hides Nudge from members and on a raid that is not open', async () => {
-    await render({ officer: false });
-    expect(nudge()).toBeUndefined();
-    await render({ open: false });
-    expect(nudge()).toBeUndefined();
-  });
-});
+})
 
 describe('RosterLists level text', () => {
   it('shows a level only when it is known and under 60', async () => {
@@ -95,5 +79,51 @@ describe('RosterLists level text', () => {
     expect(host.textContent).not.toContain('Level 60');
     expect(host.textContent).not.toContain('Level unknown');
     expect(host.textContent).toContain('Full Quill · Mage');
+  });
+});
+
+describe('Nudge core members', () => {
+  const held = row('Held', { response: null, core: true, held: true });
+  function roster(over: Partial<React.ComponentProps<typeof RosterByRole>> = {}) {
+    return act(async () => root.render(
+      <ToastHost>
+        <RosterByRole raidId="r" rows={[held, row('Quiet')]} now="2030-01-02T00:00:00Z" canAnswerFor={false} showAttendance={false} officer posted open
+          requirements={{ tank: 2, healer: 8, dps: 25 }} coreUnanswered={1} lockedIn={false} live {...over} />
+      </ToastHost>,
+    ));
+  }
+
+  it('shows to officers on an open, posted raid before lock-in with core members unanswered, on the roster heading', async () => {
+    await roster();
+    expect(nudge()?.disabled).toBe(false);
+    expect(nudge()?.title).toBe("Sends a Discord DM to each of the 1 core member who haven't answered.");
+    expect(host.querySelector('#roster-heading')?.textContent).toContain('1 core not answered');
+    expect(host.textContent).not.toContain('Nudge in Discord');
+  });
+
+  it('disables when the raid is not posted', async () => {
+    await roster({ posted: false });
+    expect(nudge()?.disabled).toBe(true);
+  });
+
+  it.each([
+    ['a member', { officer: false }],
+    ['a raid that is not open', { open: false }],
+    ['after lock-in', { lockedIn: true }],
+    ['no core member unanswered', { coreUnanswered: 0 }],
+  ])('is hidden for %s', async (_, over) => {
+    await roster(over);
+    expect(nudge()).toBeUndefined();
+  });
+
+  it('leaves "core not answered" out after lock-in', async () => {
+    await roster({ lockedIn: true });
+    expect(host.querySelector('#roster-heading')?.textContent).not.toContain('core not answered');
+  });
+
+  it('does not list a held core slot under No response', async () => {
+    await roster();
+    await act(async () => toggle('No response').click());
+    expect(host.querySelector('#list-noresponse')?.textContent).not.toContain('Held');
   });
 });

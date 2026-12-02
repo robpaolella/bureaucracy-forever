@@ -2,30 +2,38 @@ import { LocalTime } from '@/components/time/LocalTime';
 import { ProgressTrack } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { COMPOSITION_LABELS, COMPOSITION_ROLES } from '@/lib/design/class-colors';
-import { countTone, toComposition, totalCounts, type Composition, type RoleCounts } from '@/lib/raids';
+import { countTone, totalCounts, type Composition } from '@/lib/raids';
 import { SUMMARY } from '@/content/raid';
 
 type Props = {
-  counts: RoleCounts;
+  /** Slots taken per role: Accept and Tentative on the roster, and core slots held (SYNC-SPEC §3). */
+  taken: Composition;
   requirements: Composition;
+  /** How many are on stand-by. */
+  standby: number;
   split: { web: number; discord: number };
   notes: string | null;
   cancelled: boolean;
   status: 'SCHEDULED' | 'LOCKED' | 'DONE' | 'CANCELLED';
   /** ISO instant sign-ups close (SYNC-SPEC §7). */
   locksAt: string;
+  /** The raid has core members: the Roster lock-in block shows, to everyone, and only then. */
+  core: boolean;
+  lockedIn: boolean;
+  /** ISO instant roster lock-in runs. */
+  lockInAt: string;
 };
 
 const TONE_TEXT = { ok: 'text-ok', warn: 'text-warn', stop: 'text-stop' } as const;
 
 /**
- * The summary card (docs/04 § Raid detail): total accepted against the requirement as a
- * large tabular figure, a 6px track per role, the web / Discord split so officers see
- * which surface answers came from, when sign-ups lock, then the officer's notes as prose.
+ * The summary card (docs/04 § Raid detail, design 613): slots filled against the requirement as a
+ * large tabular figure, a 6px track per role, the stand-by count and the web / Discord split so
+ * officers see which surface answers came from, the roster lock-in (raids with core members), when
+ * sign-ups close, then the officer's notes as prose.
  */
-export function RaidSummary({ counts: stored, requirements, split, notes, cancelled, status, locksAt }: Props) {
-  const counts = toComposition(stored);
-  const total = totalCounts(stored);
+export function RaidSummary({ taken: counts, requirements, standby, split, notes, cancelled, status, locksAt, core, lockedIn, lockInAt }: Props) {
+  const total = totalCounts(counts);
   const required = totalCounts(requirements);
   return (
     <aside className="flex flex-col gap-5 rounded-card border border-line bg-ink-850 p-5" aria-labelledby="raid-summary">
@@ -36,7 +44,7 @@ export function RaidSummary({ counts: stored, requirements, split, notes, cancel
         <p className="flex items-baseline gap-2">
           <span className={cn('tabular font-display text-[40px] font-medium leading-none', TONE_TEXT[countTone(total, required)])}>{total}</span>
           <span className="text-sm text-fg-3">
-            {SUMMARY.acceptedOf} <span className="tabular font-semibold text-fg-2">{required}</span> {SUMMARY.needed}
+            {SUMMARY.of} <span className="tabular font-semibold text-fg-2">{required}</span> {SUMMARY.slotsFilled}
           </span>
         </p>
         {cancelled && <p className="text-sm text-stop">{SUMMARY.cancelled}</p>}
@@ -60,8 +68,16 @@ export function RaidSummary({ counts: stored, requirements, split, notes, cancel
       </ul>
 
       <p className="tabular text-small text-fg-3">
-        {split.web} via web · {split.discord} via Discord
+        {SUMMARY.onStandby(standby)} · {split.web} via web · {split.discord} via Discord
       </p>
+
+      {core && (
+        <div className="flex flex-col gap-1 border-t border-line-faint pt-4">
+          <h3 className="text-label font-semibold uppercase tracking-[0.12em] text-fg-3">{SUMMARY.lockIn}</h3>
+          <LocalTime startsAt={lockInAt} durationMin={0} date="short" />
+          <p className="text-small text-fg-3">{lockedIn ? SUMMARY.lockedIn : SUMMARY.lockInPending}</p>
+        </div>
+      )}
 
       {status === 'SCHEDULED' && !cancelled && (
         <div className="flex flex-col gap-1 border-t border-line-faint pt-4">

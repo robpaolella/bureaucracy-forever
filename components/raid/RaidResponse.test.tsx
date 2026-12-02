@@ -109,6 +109,13 @@ describe('RaidResponseControl character choice', () => {
     expect(host.textContent).toContain('Sign-ups are locked.');
   });
 
+  it('reads the closed wording as a lock refusal too', async () => {
+    fetcher.mockResolvedValue(response(409, { error: 'Sign-ups are closed. Ask an officer if something changed.' }));
+    await render(); await choose('alt');
+    expect(host.querySelector('select')).toBeNull();
+    expect(host.textContent).toContain('Sign-ups are closed. Ask an officer if something changed.');
+  });
+
   it('reverts a forbidden switch and shows the server message', async () => {
     fetcher.mockResolvedValue(response(403, { error: 'That character is not yours.' }));
     await render(); await choose('alt');
@@ -316,5 +323,34 @@ describe('RaidResponseControl under level 60', () => {
     await choose('alt');
     expect(openDialog()).toBeUndefined();
     expect(fetcher).toHaveBeenCalledOnce();
+  });
+});
+
+describe('RaidResponseControl place', () => {
+  const place = { tone: 'closed' as const, pill: 'Stand-by', text: "Healers are full. You're on stand-by; we'll message you if a slot opens.", answer: 'accept' as const };
+
+  it('shows the pill and the server\'s sentence under the answer', async () => {
+    await render({ place });
+    expect(host.textContent).toContain('Stand-by');
+    expect(host.querySelector('#my-place')?.textContent).toContain("Healers are full. You're on stand-by; we'll message you if a slot opens.");
+  });
+
+  it('shows the no-slots-left line to a member who has not answered', async () => {
+    await render({ raid: card({ mine: null }), broughtId: null, place: { tone: 'closed', pill: 'No slots left', text: "Accept to join stand-by; we'll message you if a slot opens.", answer: null } });
+    expect(host.querySelector('#my-place')?.textContent).toContain("Accept to join stand-by; we'll message you if a slot opens.");
+  });
+
+  it('hides it once the member changes their answer, until the page refreshes with the new one', async () => {
+    fetcher.mockResolvedValue({ ok: true, status: 200, json: async () => ({ response: 'absent', counts: { tank: 0, healer: 0, melee: 0, ranged: 0 } }) });
+    await render({ place });
+    await act(async () => [...host.querySelectorAll('button')].find((b) => b.textContent === 'Absent')!.click());
+    expect(host.querySelector('#my-place')).toBeNull();
+  });
+
+  it('says nothing without a place, and always offers Absent', async () => {
+    await render({ place: null, raid: card({ onRoster: false }) });
+    expect(host.querySelector('#my-place')).toBeNull();
+    expect([...host.querySelectorAll('button')].map((b) => b.textContent)).toContain('Absent');
+    expect(host.textContent).not.toContain('bench');
   });
 });
