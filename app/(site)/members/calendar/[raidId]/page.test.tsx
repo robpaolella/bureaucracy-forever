@@ -74,6 +74,18 @@ it('shows officers the stand-by order, and Nudge core members only while core me
   expect(html).toContain('Core slots nobody answered for have opened up.');
 });
 
+it.each([
+  ['the lock-in time has passed but the tick has not run yet', { startsAt: new Date(Date.now() + 10 * 3_600_000), locksAt: new Date(Date.now() + 8 * 3_600_000) }],
+  ['sign-ups closed by the clock before the tick flips the status', { startsAt: new Date(Date.now() + 1 * 3_600_000), locksAt: new Date(Date.now() - 3_600_000), lockInHours: 0 }],
+])('hides Nudge core members when %s', async (_, over) => {
+  viewer(9, 'officer');
+  const core = [{ userId: 'u1', characterId: 'c1', releasedAt: null, character: char('c1', 'Healer 1', 'HEALER'), user: { discordId: 'd1', discordName: 'member1' } }];
+  mocks.raid.mockResolvedValue(pageRaid({ discordThreadId: 'thread', core, signups: [signup(2)], ...over }));
+  expect(await render()).not.toContain('Nudge core members');
+  mocks.raid.mockResolvedValue(pageRaid({ discordThreadId: 'thread', core, signups: [signup(2)] }));
+  expect(await render()).toContain('Nudge core members');
+});
+
 it('holds the core slot for a core member and says so', async () => {
   viewer(1);
   mocks.raid.mockResolvedValue(pageRaid({ core: [{ userId: 'u1', characterId: 'c1', releasedAt: null, character: char('c1', 'Red Tape', 'HEALER'), user: { discordId: 'd1', discordName: 'member1' } }], signups: [signup(2)] }));

@@ -179,14 +179,17 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
     titleAddition: raid.titleAddition,
   };
   const past = !isUpcoming(card, now);
-  const open = !past && !card.cancelled && raid.status === 'SCHEDULED';
+  // Taking answers now: not past, cancelled, locked or beyond the sign-ups close, even before the tick flips the status.
+  const open = !signupsClosed(card, past, now);
+  // Roster lock-in has run or is due: the tick may not have processed it yet.
+  const lockedIn = raid.lockedInAt !== null || now.getTime() >= lockInAt(raid).getTime();
   const myHold = raid.core.find((c) => c.user.discordId === session.discordId);
   const myPlace = past || card.cancelled
     ? null
     : viewerPlace(
         mine ? { standing: mine.standing, response: card.mine, role: (characterBrought(mine)?.raidRole.toLowerCase() as Role | undefined) ?? null, rank: mine.user.rank, movedOffAt: mine.movedOffAt } : null,
         myHold ? { characterName: myHold.character.name, state: holdState({ userId: myHold.userId, characterId: myHold.characterId, releasedAt: myHold.releasedAt, role: null }, holdSignups.find((s) => s.userId === myHold.userId) ?? null) } : null,
-        !signupsClosed(card, past, now),
+        open,
         Object.values(freeSlots(requirements, held, rows)).some((n) => n > 0),
       );
   const listed = new Set(rows.map((r) => r.userId));
@@ -268,7 +271,7 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
           <div className="order-2 flex flex-col gap-6 md:order-1">
             {officer && <OfficerActions raid={card} members={memberOptions} past={past} threadUrl={discordThreadUrl(raid.discordThreadId)} fromSeries={raid.seriesId !== null} template={raid.template ? { id: raid.template.id, name: raid.template.name } : null} templates={templates} lootOn={lootEnabled()} openUntilStart={openUntilStart()} />}
             {officer && past && !card.cancelled && <AttendanceForm raidId={raid.id} rows={rows} />}
-            <RosterByRole raidId={raid.id} rows={roster} now={now.toISOString()} canAnswerFor={officer && !past && !card.cancelled} showAttendance={past} officer={officer} posted={raid.discordThreadId !== null} open={open} requirements={requirements} coreUnanswered={coreUnanswered} lockedIn={raid.lockedInAt !== null} live={!past && !card.cancelled} me={mine?.userId ?? myHold?.userId} />
+            <RosterByRole raidId={raid.id} rows={roster} now={now.toISOString()} canAnswerFor={officer && !past && !card.cancelled} showAttendance={past} officer={officer} posted={raid.discordThreadId !== null} open={open} requirements={requirements} coreUnanswered={coreUnanswered} lockedIn={lockedIn} live={!past && !card.cancelled} me={mine?.userId ?? myHold?.userId} />
           </div>
           <div className="order-1 flex flex-col gap-6 md:order-2">
             <RaidSummary taken={taken} requirements={requirements} standby={standby.length} split={sourceSplit(answered)} notes={raid.notes} cancelled={card.cancelled} status={raid.status} locksAt={raid.locksAt.toISOString()} core={raid.core.length > 0} lockedIn={raid.lockedInAt !== null} lockInAt={lockInAt(raid).toISOString()} />
