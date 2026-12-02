@@ -34,6 +34,8 @@ export type DetailRow = {
   updatedAt: string;
   /** The member's rank; stand-by shows "Social" for socials and orders raiders ahead of them. */
   rank?: Rank | null;
+  /** The sign-up row's id, which breaks a tie in stand-by's order exactly as the server does (lib/signup-slots.ts compareStandby). */
+  signupId?: string;
   /** When the row joined stand-by's line (SYNC-SPEC §7); the line's order is its own, never shown to members. */
   queuedAt?: string | null;
   /** The brought character is on the raid's core list and its hold is active: shows the Core tag. */
@@ -106,7 +108,7 @@ export type StandbyGroup = { role: RoleGroupKey; rows: DetailRow[] };
  * waits in are left out.
  */
 export function standbyByRole(standby: DetailRow[], officer: boolean): StandbyGroup[] {
-  const queue = (r: DetailRow) => ({ id: r.userId, standing: r.standing, response: r.response, role: r.role, rank: r.rank ?? null, queuedAt: r.queuedAt ? new Date(r.queuedAt) : null, movedOffAt: null, inGuild: true });
+  const queue = (r: DetailRow) => ({ id: r.signupId ?? r.userId, standing: r.standing, response: r.response, role: r.role, rank: r.rank ?? null, queuedAt: r.queuedAt ? new Date(r.queuedAt) : null, movedOffAt: null, inGuild: true });
   const groups: StandbyGroup[] = [...COMPOSITION_ROLES, 'none' as const].map((role) => ({
     role,
     rows: standby.filter((r) => (r.role ? compositionRole(r.role) : 'none') === role),

@@ -86,6 +86,7 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
         template: { select: { id: true, short: true, name: true } },
         signups: {
           select: {
+            id: true,
             userId: true,
             response: true,
             standing: true,
@@ -122,6 +123,7 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
     const main = held ? hold.character : characterBrought(s);
     return {
       userId: s.userId,
+      signupId: s.id,
       name: s.user.discordName,
       character: main?.name ?? null,
       wowClass: (main?.class.toLowerCase() as WowClass | undefined) ?? null,

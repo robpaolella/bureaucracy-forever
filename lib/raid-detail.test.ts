@@ -142,6 +142,15 @@ describe('standbyByRole', () => {
     expect(standbyByRole(rows, false)[0].rows.map((r) => r.name)).toEqual(['Amy', 'Bob', 'Zoe']);
   });
 
+  it('breaks a tied place by the sign-up id, as the server does, not the member id', () => {
+    const at = '2026-11-19T00:00:00.000Z';
+    const tied = [
+      wait('First by member', { userId: 'a', signupId: 'sz', role: 'tank', rank: 'RAIDER', queuedAt: at }),
+      wait('Second by member', { userId: 'z', signupId: 'sa', role: 'tank', rank: 'RAIDER', queuedAt: at }),
+    ];
+    expect(standbyByRole(tied, true)[0].rows.map((r) => r.name)).toEqual(['Second by member', 'First by member']);
+  });
+
   it('is empty with nobody waiting', () => {
     expect(standbyByRole([], true)).toEqual([]);
   });
