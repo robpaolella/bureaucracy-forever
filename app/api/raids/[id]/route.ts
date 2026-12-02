@@ -1,9 +1,10 @@
 import { after, NextResponse } from 'next/server';
+import { coreCandidates, coreListError, editCoreList, overlapWarnings, overWarnings, type CoreCandidate, type CoreWarning } from '@/lib/core-list';
 import { setReservesAllowed } from '@/lib/loot-blocks';
 import { enqueue } from '@/lib/outbox';
 import { db } from '@/lib/db';
 import { editRoleNumbers } from '@/lib/raid-edit';
-import { lockMinutesFor, lockOffsetMinutes, locksAtFor, neededError, parseRaidInput, PICK_TEMPLATE } from '@/lib/raids';
+import { lockInError, lockMinutesFor, lockOffsetMinutes, locksAtFor, neededError, parseRaidInput, PICK_TEMPLATE, toComposition } from '@/lib/raids';
 import { instanceName, raidNameError, skippedDatesFor } from '@/lib/series';
 import { getSession } from '@/lib/session';
 
@@ -13,7 +14,9 @@ const LOOT_RECORDED = 'This raid has loot recorded. Cancel it instead.';
 /**
  * PATCH /api/raids/[id] — edit or cancel a raid (officers; docs/04 § Raid detail officer
  * actions). Body is either `{ cancelled: boolean }` or the schedule form's fields. A raid
- * that has finished is history and cannot change.
+ * that has finished is history and cannot change. The form's `core` and `lockInHours` are as
+ * for POST /api/raids; left out, the stored ones stay. A change to the core list follows
+ * lib/core-list.ts editCoreList, and the reply's `warnings` never stop the save.
  */
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const session = await getSession();
@@ -21,7 +24,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   if (session.role !== 'officer') return NextResponse.json({ error: 'Officers manage raids.' }, { status: 403, headers: NO_STORE });
 
   const { id } = await params;
-  const raid = await db.raid.findUnique({ where: { id }, select: { id: true, startsAt: true, durationMin: true, cancelledAt: true, discordThreadId: true, locksAt: true, templateId: true, titleAddition: true, template: { select: { name: true, size: true } } } });
+  const raid = await db.raid.findUnique({ where: { id }, select: { id: true, startsAt: true, durationMin: true, cancelledAt: true, discordThreadId: true, locksAt: true, templateId: true, titleAddition: true, notes: true, requirements: true, lockInHours: true, reservesAllowed: true, template: { select: { name: true, size: true } } } });
   if (!raid) return NextResponse.json({ error: 'No such raid.' }, { status: 404, headers: NO_STORE });
   if (raid.startsAt.getTime() + raid.durationMin * 60_000 < Date.now()) {
     return NextResponse.json({ error: 'This raid has already happened.' }, { status: 409, headers: NO_STORE });
@@ -75,12 +78,33 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   if (tooLong) return NextResponse.json({ error: tooLong }, { status: 400, headers: NO_STORE });
   // The name is recomputed from the template's current name, the title addition and the date. Moving the start moves the lock with it; an edited instance leaves its series' edits (SYNC-SPEC §3 detached).
   const locksAt = locksAtFor(parsed.startsAt, lockMinutesFor(value.closeBeforeStart, lockOffsetMinutes(raid.startsAt, raid.locksAt)));
-  // A raised role number fills its new slots in the same transaction; a lowered one moves nobody (SYNC-SPEC §7).
-  const updated = await db.$transaction((tx) => editRoleNumbers(tx, raid.id, value.requirements, () => tx.raid.update({
-    where: { id: raid.id },
-    data: { name: instanceName(templateName!, parsed.startsAt, addition), titleAddition: addition, templateId: value.templateId, startsAt: parsed.startsAt, locksAt, durationMin: value.durationMin, requirements: value.requirements, notes: value.notes || null, detached: true },
-    select: { id: true, name: true, startsAt: true, discordThreadId: true },
-  })), { isolationLevel: 'ReadCommitted' });
+  const lockInHours = value.lockInHours ?? raid.lockInHours;
+  const lateLockIn = lockInError(parsed.startsAt, locksAt, lockInHours);
+  if (lateLockIn) return NextResponse.json({ error: lateLockIn }, { status: 400, headers: NO_STORE });
+  let core: CoreCandidate[] | null = null;
+  if (value.core) {
+    core = await coreCandidates(db, value.core);
+    const refused = coreListError(value.core, core);
+    if (refused) return NextResponse.json({ error: refused }, { status: 400, headers: NO_STORE });
+  }
+  const fields = { name: instanceName(templateName!, parsed.startsAt, addition), titleAddition: addition, templateId: value.templateId, startsAt: parsed.startsAt, locksAt, durationMin: value.durationMin, requirements: value.requirements, notes: value.notes || null, lockInHours };
+  // Any change but the core list leaves the series' edits (SYNC-SPEC §3 detached; decision 12): a core-list-only edit stays attached.
+  const detach = fields.titleAddition !== raid.titleAddition || fields.templateId !== raid.templateId
+    || fields.startsAt.getTime() !== raid.startsAt.getTime() || locksAt.getTime() !== raid.locksAt.getTime() || fields.durationMin !== raid.durationMin
+    || JSON.stringify(fields.requirements) !== JSON.stringify(toComposition(raid.requirements)) || fields.notes !== raid.notes || lockInHours !== raid.lockInHours
+    || (value.reservesAllowed !== undefined && value.reservesAllowed !== raid.reservesAllowed);
+  // A raised role number fills its new slots in the same transaction; a lowered one moves nobody (SYNC-SPEC §7). The core list
+  // changes first, so that fill sees the slots it holds, and its messages commit with the edit (finding 9).
+  let edited: CoreWarning[] = [];
+  const updated = await db.$transaction((tx) => editRoleNumbers(tx, raid.id, value.requirements, async () => {
+    const saved = await tx.raid.update({
+      where: { id: raid.id },
+      data: { ...fields, ...(detach ? { detached: true } : {}) },
+      select: { id: true, name: true, startsAt: true, discordThreadId: true },
+    });
+    if (core) edited = await editCoreList(tx, raid.id, core);
+    return saved;
+  }), { isolationLevel: 'ReadCommitted' });
   // The status follows the new lock time: a locked raid whose lock is ahead reopens, whether it was locked before this edit or by a tick that ran during it. A scheduled raid whose lock has passed is left for tick.
   if (locksAt.getTime() > Date.now()) await db.raid.updateMany({ where: { id: raid.id, status: 'LOCKED' }, data: { status: 'SCHEDULED', lockedAt: null } });
   // Through the setter, which takes the reserve lock so a save in flight commits first or is refused. Left out, the stored value stays.
@@ -88,7 +112,10 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     return NextResponse.json({ error: 'No such raid.' }, { status: 404, headers: NO_STORE });
   }
   if (updated.discordThreadId) after(() => enqueue('raid.update', { raidId: raid.id }));
-  return NextResponse.json({ id: updated.id, name: updated.name, startsAt: updated.startsAt.toISOString() }, { headers: NO_STORE });
+  // Left out, the stored list is still warned about against the new time and numbers.
+  const listed = core ?? await coreCandidates(db, (await db.raidCore.findMany({ where: { raidId: raid.id }, select: { characterId: true } })).map((c) => c.characterId));
+  const warnings = [...await overlapWarnings(db, { id: raid.id, startsAt: parsed.startsAt, durationMin: value.durationMin }, listed), ...overWarnings(value.requirements, listed), ...edited];
+  return NextResponse.json({ id: updated.id, name: updated.name, startsAt: updated.startsAt.toISOString(), warnings }, { headers: NO_STORE });
 }
 
 /**
