@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   setReservesAllowed: vi.fn(),
   editRoleNumbers: vi.fn(),
   editCoreList: vi.fn(),
+  editSeriesCore: vi.fn(),
   characters: vi.fn(),
   coreElsewhere: vi.fn(),
 }));
@@ -19,7 +20,7 @@ vi.mock('@/lib/outbox', () => ({ enqueue: vi.fn() }));
 vi.mock('next/server', async (orig) => ({ ...(await orig<typeof import('next/server')>()), after: vi.fn() }));
 vi.mock('@/lib/raid-edit', () => ({ editRoleNumbers: mocks.editRoleNumbers }));
 // The edit rules themselves are lib/core-list.test.ts's and the integration test's; the checks and warnings run for real.
-vi.mock('@/lib/core-list', async (orig) => ({ ...(await orig<typeof import('@/lib/core-list')>()), editCoreList: mocks.editCoreList }));
+vi.mock('@/lib/core-list', async (orig) => ({ ...(await orig<typeof import('@/lib/core-list')>()), editCoreList: mocks.editCoreList, editSeriesCore: mocks.editSeriesCore }));
 vi.mock('@/lib/db', () => {
   const db = { raid: { findUnique: mocks.findUnique, update: mocks.update, updateMany: mocks.updateMany }, raidTemplate: { findFirst: mocks.findTemplate }, character: { findMany: mocks.characters }, raidCore: { findMany: mocks.coreElsewhere } };
   return { db: { ...db, $transaction: (fn: (tx: typeof db) => unknown) => fn(db) } };
@@ -53,6 +54,7 @@ describe('PATCH /api/raids/[id] (edit)', () => {
     mocks.updateMany.mockReset().mockResolvedValue({ count: 0 });
     mocks.update.mockReset().mockImplementation(async ({ data }) => ({ id: 'r1', name: data.name, startsAt: data.startsAt, discordThreadId: null }));
     mocks.editCoreList.mockReset().mockResolvedValue([]);
+    mocks.editSeriesCore.mockReset().mockResolvedValue([]);
     mocks.characters.mockReset().mockResolvedValue([]);
     mocks.coreElsewhere.mockReset().mockResolvedValue([]);
   });
@@ -375,9 +377,52 @@ describe('PATCH /api/raids/[id] (edit)', () => {
     it('keeps a series raid attached when only the core list changes', async () => {
       mocks.findUnique.mockResolvedValue(stored());
       mocks.characters.mockResolvedValue([character('c1', 'u1')]);
-      expect((await patch({ core: ['c1'], lockInHours: 24, reservesAllowed: true })).status).toBe(200);
+      expect((await patch({ core: ['c1'], coreScope: 'this', lockInHours: 24, reservesAllowed: true })).status).toBe(200);
       expect(mocks.update.mock.calls[0][0].data).not.toHaveProperty('detached');
       expect(mocks.editCoreList).toHaveBeenCalledTimes(1);
+    });
+
+    describe('core scope on a series raid', () => {
+      beforeEach(() => {
+        mocks.findUnique.mockResolvedValue(stored());
+        mocks.characters.mockResolvedValue([character('c1', 'u1')]);
+      });
+
+      it.each([[{}], [{ coreScope: 'all' }], [{ coreScope: null }]])('refuses a list change without a scope %j, changing nothing', async (over) => {
+        const res = await patch({ core: ['c1'], ...over });
+        expect(res.status).toBe(400);
+        expect((await res.json()).error).toBe('Choose whether the new core list applies to this raid only or to this and future raids.');
+        expect(mocks.update).not.toHaveBeenCalled();
+        expect(mocks.editCoreList).not.toHaveBeenCalled();
+      });
+
+      it('"this" changes only this raid', async () => {
+        expect((await patch({ core: ['c1'], coreScope: 'this' })).status).toBe(200);
+        expect(mocks.editCoreList).toHaveBeenCalledTimes(1);
+        expect(mocks.editSeriesCore).not.toHaveBeenCalled();
+      });
+
+      it('"future" also changes the series and its later raids, from this raid, in the same transaction', async () => {
+        mocks.editSeriesCore.mockResolvedValue([{ kind: 'declined', characterId: 'c1', message: 'later' }]);
+        const res = await patch({ core: ['c1'], coreScope: 'future' });
+        expect(res.status).toBe(200);
+        expect(mocks.editSeriesCore).toHaveBeenCalledWith(expect.anything(), 's1', new Date('2099-11-05T03:00:00.000Z'), [expect.objectContaining({ id: 'c1' })]);
+        expect((await res.json()).warnings).toContainEqual({ kind: 'declined', characterId: 'c1', message: 'later' });
+      });
+
+      it('needs no scope when the list is unchanged, and ignores one', async () => {
+        mocks.coreElsewhere.mockResolvedValue([{ characterId: 'c1' }]);
+        expect((await patch({ core: ['c1'] })).status).toBe(200);
+        expect((await patch({ core: ['c1'], coreScope: 'future' })).status).toBe(200);
+        expect(mocks.editSeriesCore).not.toHaveBeenCalled();
+      });
+
+      it('ignores a scope on a raid that is not from a series', async () => {
+        mocks.findUnique.mockResolvedValue(stored({ seriesId: null }));
+        expect((await patch({ core: ['c1'], coreScope: 'future' })).status).toBe(200);
+        expect(mocks.editSeriesCore).not.toHaveBeenCalled();
+        expect(mocks.editCoreList).toHaveBeenCalledTimes(1);
+      });
     });
 
     it.each([
@@ -389,7 +434,7 @@ describe('PATCH /api/raids/[id] (edit)', () => {
     ])('detaches a series raid when %s change', async (_name, over) => {
       mocks.findUnique.mockResolvedValue(stored());
       mocks.characters.mockResolvedValue([character('c1', 'u1')]);
-      expect((await patch({ core: ['c1'], ...over })).status).toBe(200);
+      expect((await patch({ core: ['c1'], coreScope: 'this', ...over })).status).toBe(200);
       expect(mocks.update.mock.calls[0][0].data.detached).toBe(true);
     });
 

@@ -1,5 +1,5 @@
 import { after, NextResponse } from 'next/server';
-import { coreCandidates, coreListError, editCoreList, overlapWarnings, overWarnings, type CoreCandidate, type CoreWarning } from '@/lib/core-list';
+import { coreCandidates, coreListError, editCoreList, editSeriesCore, overlapWarnings, overWarnings, sameCoreList, type CoreCandidate, type CoreWarning } from '@/lib/core-list';
 import { setReservesAllowed } from '@/lib/loot-blocks';
 import { enqueue } from '@/lib/outbox';
 import { db } from '@/lib/db';
@@ -16,7 +16,9 @@ const LOOT_RECORDED = 'This raid has loot recorded. Cancel it instead.';
  * actions). Body is either `{ cancelled: boolean }` or the schedule form's fields. A raid
  * that has finished is history and cannot change. The form's `core` and `lockInHours` are as
  * for POST /api/raids; left out, the stored ones stay. A change to the core list follows
- * lib/core-list.ts editCoreList, and the reply's `warnings` never stop the save.
+ * lib/core-list.ts editCoreList, and the reply's `warnings` never stop the save. On a raid
+ * of a series, a change to the core list needs `coreScope`: "this" (this raid only) or "future"
+ * (this raid, every later one and the series' own list); other edits ignore it.
  */
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const session = await getSession();
@@ -24,7 +26,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   if (session.role !== 'officer') return NextResponse.json({ error: 'Officers manage raids.' }, { status: 403, headers: NO_STORE });
 
   const { id } = await params;
-  const raid = await db.raid.findUnique({ where: { id }, select: { id: true, startsAt: true, durationMin: true, cancelledAt: true, discordThreadId: true, locksAt: true, templateId: true, titleAddition: true, notes: true, requirements: true, lockInHours: true, reservesAllowed: true, template: { select: { name: true, size: true } } } });
+  const raid = await db.raid.findUnique({ where: { id }, select: { id: true, seriesId: true, startsAt: true, durationMin: true, cancelledAt: true, discordThreadId: true, locksAt: true, templateId: true, titleAddition: true, notes: true, requirements: true, lockInHours: true, reservesAllowed: true, template: { select: { name: true, size: true } } } });
   if (!raid) return NextResponse.json({ error: 'No such raid.' }, { status: 404, headers: NO_STORE });
   if (raid.startsAt.getTime() + raid.durationMin * 60_000 < Date.now()) {
     return NextResponse.json({ error: 'This raid has already happened.' }, { status: 409, headers: NO_STORE });
@@ -87,6 +89,17 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     const refused = coreListError(value.core, core);
     if (refused) return NextResponse.json({ error: refused }, { status: 400, headers: NO_STORE });
   }
+  // Whether the list changes, and for which raids (decision 12). A series raid needs a scope to change its list; an unchanged list ignores one.
+  let scope: 'this' | 'future' = 'this';
+  if (core && raid.seriesId) {
+    const stored = await db.raidCore.findMany({ where: { raidId: raid.id }, select: { characterId: true } });
+    if (!sameCoreList(value.core ?? [], stored.map((c) => c.characterId))) {
+      if (b.coreScope !== 'this' && b.coreScope !== 'future') {
+        return NextResponse.json({ error: 'Choose whether the new core list applies to this raid only or to this and future raids.' }, { status: 400, headers: NO_STORE });
+      }
+      scope = b.coreScope;
+    }
+  }
   const fields = { name: instanceName(templateName!, parsed.startsAt, addition), titleAddition: addition, templateId: value.templateId, startsAt: parsed.startsAt, locksAt, durationMin: value.durationMin, requirements: value.requirements, notes: value.notes || null, lockInHours };
   // Any change but the core list leaves the series' edits (SYNC-SPEC §3 detached; decision 12): a core-list-only edit stays attached.
   const detach = fields.titleAddition !== raid.titleAddition || fields.templateId !== raid.templateId
@@ -103,6 +116,8 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       select: { id: true, name: true, startsAt: true, discordThreadId: true },
     });
     if (core) edited = await editCoreList(tx, raid.id, core);
+    // Later raids (a detached one too) and the series' list follow, each raid on its own, all in this transaction.
+    if (core && scope === 'future' && raid.seriesId) edited = [...edited, ...await editSeriesCore(tx, raid.seriesId, raid.startsAt, core)];
     return saved;
   }), { isolationLevel: 'ReadCommitted' });
   // The status follows the new lock time: a locked raid whose lock is ahead reopens, whether it was locked before this edit or by a tick that ran during it. A scheduled raid whose lock has passed is left for tick.
