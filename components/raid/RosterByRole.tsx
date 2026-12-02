@@ -1,12 +1,14 @@
-import { ClassAvatar, SourceBadge } from '@/components/ui';
+import { ClassAvatar, SourceBadge, StatusPill } from '@/components/ui';
 import { cn } from '@/lib/cn';
-import { CLASS_COLORS, COMPOSITION_LABELS } from '@/lib/design/class-colors';
-import { groupByRole, splitStanding, type DetailRow } from '@/lib/raid-detail';
+import { CLASS_COLORS, COMPOSITION_LABELS, type CompositionRole } from '@/lib/design/class-colors';
+import { groupByRole, replacementChoices, splitStanding, type DetailRow } from '@/lib/raid-detail';
 import type { Composition } from '@/lib/raids';
 import { relativeDate } from '@/lib/time';
-import { ANSWER_LABEL, ROSTER, SET_BY, UNKNOWN_MAIN } from '@/content/raid';
+import { ANSWER_LABEL, OVER, ROSTER, SET_BY, UNKNOWN_MAIN } from '@/content/raid';
+import { CORE_PICKER } from '@/content/calendar';
 import { AnswerFor } from './AnswerFor';
 import { ManageGate } from './ManageSignups';
+import { MoveToStandbyButton } from './MoveToStandbyModal';
 import { Nudge, RosterLists } from './RosterLists';
 import { raidRowMeta } from '@/lib/roster-level';
 
@@ -32,6 +34,12 @@ type Props = {
   live: boolean;
   /** The viewer's own row is tinted and marked "(you)". */
   me?: string;
+  /** Stand-by, for "Move to stand-by": who can take the slot it frees. */
+  standby?: DetailRow[];
+  /** Officers get "Move to stand-by" on answered slot rows while the raid is ahead, once Manage sign-ups is on. */
+  canMove?: boolean;
+  /** Officers only: each role's "over by N" (null for members, who never see it). */
+  over?: Composition | null;
 };
 
 const ANSWER_TONE: Record<string, string> = { accept: 'text-ok', tentative: 'text-warn', absent: 'text-stop' };
@@ -42,7 +50,7 @@ const ANSWER_TONE: Record<string, string> = { accept: 'text-ok', tentative: 'tex
  * and core characters holding a slot with no answer yet ("Not answered"). An answered member without a main
  * lands in "No main set". Everyone else is in the No response and Absent lists below.
  */
-export function RosterByRole({ raidId, rows, now, canAnswerFor, showAttendance, officer, posted, open, requirements, coreUnanswered, lockedIn, live, me }: Props) {
+export function RosterByRole({ raidId, rows, now, canAnswerFor, showAttendance, officer, posted, open, requirements, coreUnanswered, lockedIn, live, me, standby = [], canMove = false, over = null }: Props) {
   const at = new Date(now);
   const groups = groupByRole(rows);
   const { noResponse, absent } = splitStanding(rows);
@@ -67,6 +75,9 @@ export function RosterByRole({ raidId, rows, now, canAnswerFor, showAttendance, 
         <>
           {groups.map((group) => {
             const slots = group.role === 'none' ? 0 : requirements[group.role];
+            const overBy = group.role === 'none' || !over ? 0 : over[group.role];
+            const label = group.role === 'none' ? '' : COMPOSITION_LABELS[group.role];
+            const plural = group.role === 'none' ? '' : CORE_PICKER.roles[group.role].plural;
             return (
               <div key={group.role} className="flex flex-col gap-2">
                 <h3 className="flex flex-wrap items-baseline gap-x-2 px-1 text-small font-semibold text-fg-2">
@@ -79,9 +90,11 @@ export function RosterByRole({ raidId, rows, now, canAnswerFor, showAttendance, 
                         <span className="font-semibold text-fg-2">{group.rows.length}</span>{` of ${slots} ${slots === 1 ? 'slot' : 'slots'}`}
                       </span>
                       {live && slots > group.rows.length && <span className="tabular font-normal text-fg-3">{ROSTER.open(slots - group.rows.length)}</span>}
+                      {overBy > 0 && <StatusPill tone="warn" className="self-center">{OVER.pill(overBy)}</StatusPill>}
                     </>
                   )}
                 </h3>
+                {overBy > 0 && live && <p className="rounded-card border border-warn-line bg-warn-wash px-4 py-3 text-sm text-fg">{OVER.note(group.rows.length, slots, label, plural, overBy)}</p>}
                 {group.rows.length === 0 ? (
                   <p className="rounded-card border border-line bg-ink-850 px-4 py-3 text-sm text-fg-3">{ROSTER.emptyRole[group.role as 'tank' | 'healer' | 'dps']}</p>
                 ) : (
@@ -94,7 +107,7 @@ export function RosterByRole({ raidId, rows, now, canAnswerFor, showAttendance, 
                       <span className="w-20 text-right">{ROSTER.updated}</span>
                     </li>
                     {group.rows.map((row) => (
-                      <Row key={row.userId} raidId={raidId} row={row} at={at} canAnswerFor={canAnswerFor} showAttendance={showAttendance} mine={row.userId === me} />
+                      <Row key={row.userId} raidId={raidId} row={row} at={at} canAnswerFor={canAnswerFor} showAttendance={showAttendance} mine={row.userId === me} move={canMove && group.role !== 'none' && (row.response === 'accept' || row.response === 'tentative') ? { role: group.role, ...replacementChoices(standby, group.role) } : null} />
                     ))}
                   </ul>
                 )}
@@ -108,7 +121,7 @@ export function RosterByRole({ raidId, rows, now, canAnswerFor, showAttendance, 
   );
 }
 
-function Row({ raidId, row, at, canAnswerFor, showAttendance, mine }: { raidId: string; row: DetailRow; at: Date; canAnswerFor: boolean; showAttendance: boolean; mine: boolean }) {
+function Row({ raidId, row, at, canAnswerFor, showAttendance, mine, move }: { raidId: string; row: DetailRow; at: Date; canAnswerFor: boolean; showAttendance: boolean; mine: boolean; move: { role: CompositionRole; rows: DetailRow[]; next: string | null } | null }) {
   const color = row.wowClass ? CLASS_COLORS[row.wowClass].onInk : undefined;
   const meta = row.wowClass ? raidRowMeta([row.character, CLASS_COLORS[row.wowClass].label, row.spec], row.level) : UNKNOWN_MAIN;
   const answer = <span className={cn('text-sm font-semibold', row.response ? ANSWER_TONE[row.response] : 'text-fg-3')}>{row.response ? ANSWER_LABEL[row.response] : row.held ? ROSTER.notAnswered : ROSTER.noAnswer}</span>;
@@ -148,6 +161,7 @@ function Row({ raidId, row, at, canAnswerFor, showAttendance, mine }: { raidId: 
         <time dateTime={row.updatedAt} className="text-small text-fg-3 empty:hidden md:w-20 md:text-right md:empty:block">
           {row.response === null ? '' : relativeDate(new Date(row.updatedAt), at)}
         </time>
+        {move && <ManageGate managing={<div className="basis-full md:basis-auto"><MoveToStandbyButton raidId={raidId} row={row} role={move.role} choices={move.rows} next={move.next} /></div>} viewing={null} />}
       </div>
     </li>
   );

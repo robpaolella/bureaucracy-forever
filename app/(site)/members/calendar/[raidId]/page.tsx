@@ -25,7 +25,7 @@ import { loadActiveReserves, loadAwards, loadLootLogContext, loadLootTable, load
 import { reservesLockAt, reservesLocked } from '@/lib/loot-rules';
 import { loadActiveTemplates } from '@/lib/raid-cards';
 import { heldSlots, holdState } from '@/lib/core-hold';
-import { signupsClosed, splitStanding, takenSlots, viewerPlace, type DetailRow } from '@/lib/raid-detail';
+import { overByRole, signupsClosed, splitStanding, takenSlots, viewerPlace, type DetailRow } from '@/lib/raid-detail';
 import { countAccepted, isUpcoming, linkOpensReserves, parseRequirements, RESERVES_PARAM, sourceSplit, type RaidCard, type RaidResponse } from '@/lib/raids';
 import { freeSlots } from '@/lib/signup-slots';
 import { lockInAt } from '@/lib/tick-rules';
@@ -52,7 +52,7 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
  * Raid detail (docs/04 § Raid detail, SYNC-SPEC §9.5): the viewer's own response in the
  * head, the roster grouped by role (signed-up members only) with Answer and Via columns, the
  * No response and Absent lists, the stand-by, and the composition card. Officers get the actions row, "Answer for them" on
- * every row, "Nudge core members" (on the roster heading), "Move to roster" and, after the night, attendance.
+ * every row, "Nudge core members" (on the roster heading), "Move to stand-by" and "Move to roster", "Over by N" and, after the night, attendance.
  * Guild Members and officers only: a social gets the 404 before anything is read.
  */
 export default async function RaidDetailPage({ params, searchParams }: Props) {
@@ -139,6 +139,7 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
       updatedAt: s.updatedAt.toISOString(),
       rank: s.user.rank,
       queuedAt: s.queuedAt?.toISOString() ?? null,
+      movedOff: s.movedOffAt !== null,
       core: !!hold && hold.releasedAt === null && (held || main?.id === hold.characterId),
       held,
     };
@@ -160,6 +161,8 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
   const holds = raid.core.map((c) => ({ userId: c.userId, characterId: c.characterId, releasedAt: c.releasedAt, role: c.character.raidRole.toLowerCase() as Role }));
   const held = heldSlots(holds, holdSignups);
   const taken = takenSlots(held, rows);
+  // "Over by N" is for officers only (SYNC-SPEC §9.5).
+  const over = officer ? overByRole(requirements, held, rows) : null;
   const coreUnanswered = rows.filter((r) => r.held).length;
   const card: RaidCard = {
     id: raid.id,
@@ -273,10 +276,10 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
           <div className="order-2 flex flex-col gap-6 md:order-1">
             {officer && <OfficerActions raid={card} members={memberOptions} past={past} threadUrl={discordThreadUrl(raid.discordThreadId)} fromSeries={raid.seriesId !== null} template={raid.template ? { id: raid.template.id, name: raid.template.name } : null} templates={templates} lootOn={lootEnabled()} openUntilStart={openUntilStart()} />}
             {officer && past && !card.cancelled && <AttendanceForm raidId={raid.id} rows={rows} />}
-            <RosterByRole raidId={raid.id} rows={roster} now={now.toISOString()} canAnswerFor={officer && !past && !card.cancelled} showAttendance={past} officer={officer} posted={raid.discordThreadId !== null} open={open} requirements={requirements} coreUnanswered={coreUnanswered} lockedIn={lockedIn} live={!past && !card.cancelled} me={mine?.userId ?? myHold?.userId} />
+            <RosterByRole raidId={raid.id} rows={roster} now={now.toISOString()} canAnswerFor={officer && !past && !card.cancelled} showAttendance={past} officer={officer} posted={raid.discordThreadId !== null} open={open} requirements={requirements} coreUnanswered={coreUnanswered} lockedIn={lockedIn} live={!past && !card.cancelled} me={mine?.userId ?? myHold?.userId} standby={standby} canMove={officer && !past && !card.cancelled} over={over} />
           </div>
           <div className="order-1 flex flex-col gap-6 md:order-2">
-            <RaidSummary taken={taken} requirements={requirements} standby={standby.length} split={sourceSplit(answered)} notes={raid.notes} cancelled={card.cancelled} status={raid.status} locksAt={raid.locksAt.toISOString()} core={raid.core.length > 0} lockedIn={raid.lockedInAt !== null} lockInAt={lockInAt(raid).toISOString()} />
+            <RaidSummary taken={taken} requirements={requirements} standby={standby.length} split={sourceSplit(answered)} notes={raid.notes} cancelled={card.cancelled} status={raid.status} locksAt={raid.locksAt.toISOString()} core={raid.core.length > 0} lockedIn={raid.lockedInAt !== null} lockInAt={lockInAt(raid).toISOString()} over={over} />
             <StandbyCard raidId={raid.id} rows={standby} showOrder={officer} officer={officer && !past && !card.cancelled} me={mine?.userId} />
           </div>
         </div>

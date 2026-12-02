@@ -1,9 +1,9 @@
 import { LocalTime } from '@/components/time/LocalTime';
-import { ProgressTrack } from '@/components/ui';
+import { ProgressTrack, StatusPill } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { COMPOSITION_LABELS, COMPOSITION_ROLES } from '@/lib/design/class-colors';
 import { countTone, totalCounts, type Composition } from '@/lib/raids';
-import { SUMMARY } from '@/content/raid';
+import { OVER, SUMMARY } from '@/content/raid';
 
 type Props = {
   /** Slots taken per role: Accept and Tentative on the roster, and core slots held (SYNC-SPEC §3). */
@@ -22,6 +22,8 @@ type Props = {
   lockedIn: boolean;
   /** ISO instant roster lock-in runs. */
   lockInAt: string;
+  /** Officers only: each role's "over by N"; members never get it. */
+  over?: Composition | null;
 };
 
 const TONE_TEXT = { ok: 'text-ok', warn: 'text-warn', stop: 'text-stop' } as const;
@@ -32,7 +34,7 @@ const TONE_TEXT = { ok: 'text-ok', warn: 'text-warn', stop: 'text-stop' } as con
  * officers see which surface answers came from, the roster lock-in (raids with core members), when
  * sign-ups close, then the officer's notes as prose.
  */
-export function RaidSummary({ taken: counts, requirements, standby, split, notes, cancelled, status, locksAt, core, lockedIn, lockInAt }: Props) {
+export function RaidSummary({ taken: counts, requirements, standby, split, notes, cancelled, status, locksAt, core, lockedIn, lockInAt, over = null }: Props) {
   const total = totalCounts(counts);
   const required = totalCounts(requirements);
   return (
@@ -58,11 +60,12 @@ export function RaidSummary({ taken: counts, requirements, standby, split, notes
             <div className="flex items-baseline justify-between text-sm">
               <span className="text-fg-2">{COMPOSITION_LABELS[r]}</span>
               <span className="tabular">
-                <span className={cn('font-semibold', TONE_TEXT[countTone(counts[r], requirements[r])])}>{counts[r]}</span>
+                {over && over[r] > 0 && <StatusPill tone="warn" className="mr-2">{OVER.pill(over[r])}</StatusPill>}
+                <span className={cn('font-semibold', over && over[r] > 0 ? 'text-warn' : TONE_TEXT[countTone(counts[r], requirements[r])])}>{counts[r]}</span>
                 <span className="text-fg-3"> / {requirements[r]}</span>
               </span>
             </div>
-            <ProgressTrack value={counts[r]} max={requirements[r]} label={COMPOSITION_LABELS[r]} />
+            <ProgressTrack value={counts[r]} max={requirements[r]} label={COMPOSITION_LABELS[r]} tone={over && over[r] > 0 ? 'warn' : undefined} />
           </li>
         ))}
       </ul>
