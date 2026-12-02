@@ -396,6 +396,15 @@ describe('PATCH /api/raids/[id] (edit)', () => {
         expect(mocks.editCoreList).not.toHaveBeenCalled();
       });
 
+      it('refuses a list change on a series raid that has started, changing nothing', async () => {
+        mocks.findUnique.mockResolvedValue(stored({ startsAt: new Date(Date.now() - 3600_000), locksAt: new Date(Date.now() - 3 * 3600_000) }));
+        const res = await patch({ core: ['c1'], coreScope: 'this', closeBeforeStart: false, time: '19:00' });
+        expect(res.status).toBe(409);
+        expect((await res.json()).error).toBe("This raid has already started, so its core list can't change.");
+        expect(mocks.update).not.toHaveBeenCalled();
+        expect(mocks.editCoreList).not.toHaveBeenCalled();
+      });
+
       it('"this" changes only this raid', async () => {
         expect((await patch({ core: ['c1'], coreScope: 'this' })).status).toBe(200);
         expect(mocks.editCoreList).toHaveBeenCalledTimes(1);

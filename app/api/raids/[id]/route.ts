@@ -94,6 +94,8 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   if (core && raid.seriesId) {
     const stored = await db.raidCore.findMany({ where: { raidId: raid.id }, select: { characterId: true } });
     if (!sameCoreList(value.core ?? [], stored.map((c) => c.characterId))) {
+      // A series raid that has started never has its list changed, as the series' other raids never do.
+      if (raid.startsAt.getTime() <= Date.now()) return NextResponse.json({ error: "This raid has already started, so its core list can't change." }, { status: 409, headers: NO_STORE });
       if (b.coreScope !== 'this' && b.coreScope !== 'future') {
         return NextResponse.json({ error: 'Choose whether the new core list applies to this raid only or to this and future raids.' }, { status: 400, headers: NO_STORE });
       }
