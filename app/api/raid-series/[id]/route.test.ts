@@ -8,7 +8,7 @@ const mocks = vi.hoisted(() => {
     seriesFind: vi.fn(), seriesUpdate: vi.fn(), templateFind: vi.fn(),
     raidFindMany: vi.fn(), raidUpdate: vi.fn(), raidDeleteMany: vi.fn(),
     characters: vi.fn(), storedCore: vi.fn(), editSeriesCore: vi.fn(), seriesTx: { raidSeries: { update: vi.fn() } },
-    transaction: vi.fn(), lock: vi.fn(), enqueue: vi.fn(), generate: vi.fn(), editRoleNumbers: vi.fn(),
+    transaction: vi.fn(), lock: vi.fn(), slotLock: vi.fn(), enqueue: vi.fn(), generate: vi.fn(), editRoleNumbers: vi.fn(),
   };
 });
 
@@ -22,6 +22,7 @@ vi.mock('@/lib/db', () => ({ db: {
 } }));
 vi.mock('@/lib/core-list', async (orig) => ({ ...(await orig<typeof import('@/lib/core-list')>()), editSeriesCore: mocks.editSeriesCore, seriesOverlapWarnings: async () => [] }));
 vi.mock('@/lib/loot-blocks', () => ({ lockReserveTier: mocks.lock }));
+vi.mock('@/lib/character-switch', () => ({ lockRaidSlots: mocks.slotLock }));
 vi.mock('@/lib/outbox', () => ({ enqueue: mocks.enqueue }));
 vi.mock('@/lib/raid-edit', () => ({ editRoleNumbers: mocks.editRoleNumbers }));
 vi.mock('@/lib/tick', () => ({ generateInstances: mocks.generate, rosterUserIds: async () => [] }));
@@ -41,7 +42,7 @@ const p2002 = () => new Prisma.PrismaClientKnownRequestError('Unique constraint 
 
 describe('PATCH /api/raid-series/:id moving future raids', () => {
   beforeEach(() => {
-    for (const fn of [mocks.tx.raid.findMany, mocks.tx.raid.update, mocks.tx.$executeRaw, mocks.raidFindMany, mocks.raidUpdate, mocks.lock, mocks.enqueue]) fn.mockReset();
+    for (const fn of [mocks.tx.raid.findMany, mocks.tx.raid.update, mocks.tx.$executeRaw, mocks.raidFindMany, mocks.raidUpdate, mocks.lock, mocks.slotLock, mocks.enqueue]) fn.mockReset();
     mocks.seriesFind.mockReset().mockResolvedValue(SERIES);
     mocks.seriesUpdate.mockReset();
     mocks.templateFind.mockReset().mockResolvedValue({ id: 'tier-b', name: 'Tier B', requirements: { tank: 4, healer: 10, melee: 12, ranged: 14 }, active: true });
@@ -147,6 +148,10 @@ describe('PATCH /api/raid-series/:id moving future raids', () => {
       mocks.tx.raid.findMany.mockResolvedValue(raids);
       expect(await (await patch()).json()).toMatchObject({ moved: 5 });
       expect(mocks.lock.mock.calls.map((call) => call[1])).toEqual(['tier-a', 'tier-b', 'tier-z']);
+      // Every raid's slot lock, read in id order, before any raid row changes (#657).
+      expect(mocks.tx.raid.findMany.mock.calls[0][0].orderBy).toEqual({ id: 'asc' });
+      expect(mocks.slotLock.mock.calls.map((call) => call[1])).toEqual(['r1', 'r2', 'r3', 'r4', 'r5']);
+      expect(Math.max(...mocks.slotLock.mock.invocationCallOrder)).toBeLessThan(Math.min(...mocks.editRoleNumbers.mock.invocationCallOrder));
       expect(mocks.tx.raid.update).toHaveBeenCalledTimes(5);
       expect(mocks.raidUpdate).not.toHaveBeenCalled();
     });

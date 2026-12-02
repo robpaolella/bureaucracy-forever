@@ -94,7 +94,7 @@ describe.skipIf(process.env.RAID_LOCK_INTEGRATION !== '1')('raid lock order on P
    * do: each raid's slot lock in turn, then (`row`) an update of the first raid's row, holding
    * each a while so a core edit started meanwhile runs into it. Rejects if PostgreSQL aborts it.
    */
-  const holdLocks = async (raidIds: string[], options: { row: boolean }, started: () => Promise<unknown>) => {
+  const holdLocks = async <T,>(raidIds: string[], options: { row: boolean }, started: () => Promise<T>): Promise<T> => {
     const other: PoolClient = await pool.connect();
     try {
       await other.query('BEGIN');
