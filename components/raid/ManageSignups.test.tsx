@@ -5,10 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToastHost } from '@/components/ui';
 import type { DetailRow } from '@/lib/raid-detail';
 import type { RaidCard } from '@/lib/raids';
-import { BenchCard } from './BenchCard';
 import { ManageSignupsProvider } from './ManageSignups';
 import { OfficerActions } from './OfficerActions';
 import { RosterByRole } from './RosterByRole';
+import { StandbyCard } from './StandbyCard';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn(), replace: vi.fn() }) }));
 vi.mock('./AnswerFor', () => ({ AnswerFor: ({ name }: { name: string }) => <select aria-label={`Answer for ${name}`} /> }));
@@ -27,8 +27,8 @@ function Page({ officer = true, past = false, cancelled = false }: { officer?: b
     <ToastHost>
       <ManageSignupsProvider>
         {officer && <OfficerActions raid={{ ...raid, cancelled }} members={[{ id: 'm', label: 'Mum' }]} past={past} threadUrl={null} fromSeries={false} template={null} templates={[]} lootOn={false} />}
-        <RosterByRole raidId="r" rows={[row('Rostered'), row('Quiet', { response: null }), row('Away', { response: 'absent' })]} now="2030-01-02T00:00:00Z" canAnswerFor={live} showAttendance={past} officer={officer} posted open />
-        <BenchCard raidId="r" rows={[row('Benched', { standing: 'BENCH' })]} officer={live} />
+        <RosterByRole raidId="r" rows={[row('Rostered'), row('Quiet', { response: null }), row('Away', { response: 'absent' }), row('Held', { response: null, core: true, held: true })]} now="2030-01-02T00:00:00Z" canAnswerFor={live} showAttendance={past} officer={officer} posted open requirements={{ tank: 2, healer: 8, dps: 25 }} coreUnanswered={1} lockedIn={false} live={!past && !cancelled} />
+        <StandbyCard raidId="r" rows={[row('Benched', { standing: 'BENCH' })]} showOrder={officer} officer={live} />
       </ManageSignupsProvider>
     </ToastHost>
   );
@@ -53,26 +53,26 @@ afterEach(async () => {
 });
 
 describe('Manage sign-ups', () => {
-  it('starts off: officers see the member view and Nudge in Discord, with no answer controls', async () => {
+  it('starts off: officers see the member view and Nudge core members, with no answer controls', async () => {
     await render();
     await openLists();
     expect(switches()[0].getAttribute('aria-checked')).toBe('false');
     expect(answers()).toHaveLength(0);
     expect(host.querySelector('form[aria-label="Answer for someone not listed"]')).toBeNull();
     expect(button('Move to roster')).toBeUndefined();
-    expect(button('Nudge in Discord')).toBeDefined();
+    expect(button('Nudge core members')).toBeDefined();
     expect(host.textContent).toContain('Accept');
   });
 
-  it('on: the roster, both lists, the bench and Answer for someone appear', async () => {
+  it('on: the roster, both lists, stand-by and Answer for someone appear', async () => {
     await render();
     await openLists();
     await flip();
     expect(switches().every((s) => s.getAttribute('aria-checked') === 'true')).toBe(true);
-    expect([...answers()].map((a) => a.getAttribute('aria-label'))).toEqual(['Answer for Rostered', 'Answer for Quiet', 'Answer for Away', 'Answer for Benched']);
+    expect([...answers()].map((a) => a.getAttribute('aria-label'))).toEqual(['Answer for Rostered', 'Answer for Held', 'Answer for Quiet', 'Answer for Away', 'Answer for Benched']);
     expect(host.querySelector('form[aria-label="Answer for someone not listed"]')).not.toBeNull();
     expect(button('Move to roster')).toBeDefined();
-    expect(button('Nudge in Discord')).toBeDefined();
+    expect(button('Nudge core members')).toBeDefined();
   });
 
   it('turning it off again hides the controls; a fresh mount starts off', async () => {

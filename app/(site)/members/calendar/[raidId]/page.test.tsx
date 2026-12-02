@@ -1,10 +1,12 @@
+import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ session: null as null | { discordId: string; role: string }, raid: vi.fn(), user: vi.fn() }));
 class NotFound extends Error {}
-vi.mock('next/navigation', () => ({ notFound: () => { throw new NotFound(); } }));
+vi.mock('next/navigation', () => ({ notFound: () => { throw new NotFound(); }, useRouter: () => ({ refresh: vi.fn(), replace: vi.fn() }) }));
+vi.mock('@/components/time/useViewerTimeZone', () => ({ useViewerTimeZone: () => null }));
 vi.mock('@/lib/session', () => ({ getSession: async () => mocks.session }));
-vi.mock('@/lib/db', () => ({ db: { raid: { findUnique: mocks.raid }, user: { findUnique: mocks.user, findMany: mocks.user } } }));
+vi.mock('@/lib/db', () => ({ db: { raid: { findUnique: mocks.raid }, user: { findUnique: mocks.user, findMany: async () => [] } } }));
 vi.mock('@/lib/raid-cards', () => ({ loadActiveTemplates: async () => [] }));
 import RaidDetailPage, { generateMetadata } from './page';
 
@@ -27,4 +29,74 @@ it.each(['member', 'officer'])('reads the raid for a %s', async (role) => {
   mocks.raid.mockResolvedValue(null);
   await expect(RaidDetailPage({ params: params(), searchParams: Promise.resolve({}) })).rejects.toBeInstanceOf(NotFound);
   expect(mocks.raid).toHaveBeenCalledTimes(2);
+});
+
+const char = (id: string, name: string, raidRole: string) => ({ id, name, class: 'PRIEST', spec: 'Holy', raidRole, level: 60, levelCheckedAt: new Date() });
+const signup = (n: number, over: Record<string, unknown> = {}, raidRole = 'HEALER') => ({
+  userId: `u${n}`, response: 'ACCEPT', standing: 'ROSTER', attended: null, queuedAt: new Date(`2030-01-01T0${n}:00:00Z`), movedOffAt: null, source: 'WEB', reason: null, updatedAt: new Date('2030-01-01T00:00:00Z'),
+  character: char(`c${n}`, `Healer ${n}`, raidRole), user: { discordId: `d${n}`, discordName: `member${n}`, rank: 'RAIDER', characters: [] }, setBy: null, ...over,
+});
+const pageRaid = (over: Record<string, unknown> = {}) => ({
+  id: 'raid-1', name: 'Onyxia', startsAt: new Date('2099-01-02T02:00:00Z'), durationMin: 180, notes: null, cancelledAt: null, cancelReason: null, requirements: { tank: 0, healer: 2, dps: 0 },
+  status: 'SCHEDULED', locksAt: new Date('2099-01-02T00:00:00Z'), discordThreadId: null, seriesId: null, templateId: null, reservesAllowed: true, titleAddition: null, lockInHours: 24, lockedInAt: null,
+  template: null, core: [], signups: [], ...over,
+});
+const render = async () => renderToStaticMarkup(await RaidDetailPage({ params: params(), searchParams: Promise.resolve({}) }));
+const viewer = (n: number, role = 'member') => { mocks.session = { discordId: `d${n}`, role }; };
+
+it('shows a member on stand-by their place, the stand-by card without its order, and no Bench', async () => {
+  viewer(3);
+  mocks.raid.mockResolvedValue(pageRaid({ signups: [signup(1), signup(2), signup(3, { standing: 'BENCH' }), signup(4, { standing: 'BENCH', queuedAt: new Date('2030-01-01T01:00:00Z') })] }));
+  const html = await render();
+  expect(html).toContain('Healers are full. You&#x27;re on stand-by; we&#x27;ll message you if a slot opens.');
+  expect(html).toContain('2 of 2 slots');
+  expect(html).toContain('2 of 2 slots filled');
+  expect(html).toContain('2 on stand-by');
+  expect(html).not.toContain('Place 1');
+  expect(html).not.toMatch(/bench/i);
+  expect(html).not.toContain('Roster lock-in');
+});
+
+it('shows officers the stand-by order, and Nudge core members only while core members have not answered', async () => {
+  viewer(9, 'officer');
+  const base = { discordThreadId: 'thread', core: [{ userId: 'u1', characterId: 'c1', releasedAt: null, character: char('c1', 'Healer 1', 'HEALER'), user: { discordId: 'd1', discordName: 'member1' } }], signups: [signup(2), signup(3, { standing: 'BENCH' })] };
+  mocks.raid.mockResolvedValue(pageRaid(base));
+  let html = await render();
+  expect(html).toContain('Place 1');
+  expect(html).toContain('Nudge core members');
+  expect(html).toContain('1 core not answered');
+  expect(html).toContain('Not answered');
+  expect(html).toContain('Roster lock-in');
+  expect(html).toContain('2 of 2 slots filled');
+  mocks.raid.mockResolvedValue(pageRaid({ ...base, lockedInAt: new Date() }));
+  html = await render();
+  expect(html).not.toContain('Nudge core members');
+  expect(html).toContain('Core slots nobody answered for have opened up.');
+});
+
+it('holds the core slot for a core member and says so', async () => {
+  viewer(1);
+  mocks.raid.mockResolvedValue(pageRaid({ core: [{ userId: 'u1', characterId: 'c1', releasedAt: null, character: char('c1', 'Red Tape', 'HEALER'), user: { discordId: 'd1', discordName: 'member1' } }], signups: [signup(2)] }));
+  const html = await render();
+  expect(html).toContain('Your core slot with Red Tape is held for you until roster lock-in. Accept to keep it.');
+  expect(html).toContain('2 of 2 slots filled');
+  expect(html).toContain('Core');
+});
+
+it('invites a member who has not answered to stand-by when every slot is taken', async () => {
+  viewer(9);
+  mocks.raid.mockResolvedValue(pageRaid({ signups: [signup(1), signup(2)] }));
+  expect(await render()).toContain('Accept to join stand-by; we&#x27;ll message you if a slot opens.');
+  mocks.raid.mockResolvedValue(pageRaid({ signups: [signup(1)] }));
+  expect(await render()).not.toContain('Accept to join stand-by');
+});
+
+it('says nothing of place on a cancelled raid, and closed sign-ups read closed', async () => {
+  viewer(3);
+  mocks.raid.mockResolvedValue(pageRaid({ cancelledAt: new Date(), status: 'CANCELLED', signups: [signup(1), signup(2), signup(3, { standing: 'BENCH' })] }));
+  expect(await render()).not.toContain('Healers are full');
+  mocks.raid.mockResolvedValue(pageRaid({ status: 'LOCKED', signups: [signup(1), signup(2), signup(3, { standing: 'BENCH' })] }));
+  const html = await render();
+  expect(html).toContain('Sign-ups are closed');
+  expect(html).toContain('Healers are full');
 });

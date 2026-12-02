@@ -13,12 +13,12 @@ type Props = {
   userId: string;
   name: string;
   current: RaidResponse | null;
-  /** Bench rows cannot be marked absent (SYNC-SPEC §7: a decline off the roster means nothing). */
+  /** Off for a caller that must not offer Absent. */
   allowAbsent?: boolean;
 };
 
 /**
- * "Answer for them" on a roster or bench row (SYNC-SPEC §9.5): one compact select that
+ * "Answer for them" on a roster or stand-by row (SYNC-SPEC §9.5): one compact select that
  * writes through the same route as the member's own answer, recorded as set by the
  * officer. Officers are the one writer the lock does not stop.
  */

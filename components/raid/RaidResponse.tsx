@@ -8,11 +8,12 @@ import { useViewerTimeZone } from '@/components/time/useViewerTimeZone';
 import { CONTROL, FIELD_LABEL, SegmentedControl, Toast, type ToastData } from '@/components/ui';
 import { CLASS_COLORS, type Role } from '@/lib/design/class-colors';
 import { responseToast, type RaidCard, type RaidResponse } from '@/lib/raids';
-import { signupsClosed } from '@/lib/raid-detail';
+import { signupsClosed, type ViewerPlace } from '@/lib/raid-detail';
 import { SAVE_FAILED } from '@/content/calendar';
 import { RESPONSE_NOTES, UNDER_60 } from '@/content/raid';
 import { isUnderRaidLevel } from '@/lib/roster-level';
 import { RESERVES } from '@/content/reserves';
+import { PlacePill } from './PlacePill';
 import { UnderLevelWindow, useCharacterQuestion, type QuestionCharacter } from './CharacterQuestion';
 
 const RESPONSE_OPTIONS = [
@@ -32,6 +33,8 @@ type Props = {
   past: boolean;
   /** ISO instant the page rendered at, for the lock check. */
   now: string;
+  /** Where the viewer stands, with the answer it was worked out for; null says nothing (declined, or a cancelled or finished raid). */
+  place?: (ViewerPlace & { answer: RaidResponse | null }) | null;
 };
 
 /**
@@ -39,10 +42,9 @@ type Props = {
  * the same control as the list row, written optimistically through `useSignup`, with the
  * toast and Undo. After the server confirms, the page refreshes so the summary card and
  * the sign-up sections pick the answer up. Locked, finished and cancelled raids show the
- * answer as text (SYNC-SPEC §7); a member off the roster sees that accepting benches them
- * and cannot decline, since a decline off the roster means nothing.
+ * answer as text (SYNC-SPEC §7). Beneath it sits the viewer's place: a pill and the placement sentence (SYNC-SPEC §8).
  */
-export function RaidResponseControl({ raid: initial, viewer, characters, defaultCharacterId, broughtId, past, now }: Props) {
+export function RaidResponseControl({ raid: initial, viewer, characters, defaultCharacterId, broughtId, past, now, place }: Props) {
   const router = useRouter();
   const zone = useViewerTimeZone();
   const [toast, setToast] = useState<ToastData | null>(null);
@@ -81,8 +83,8 @@ export function RaidResponseControl({ raid: initial, viewer, characters, default
 
   if (viewer.role === 'social') return null;
   const closed = lockedBySwitch || signupsClosed(raid, past, new Date(now));
-  const offRoster = raid.onRoster === false;
-  const options = offRoster ? RESPONSE_OPTIONS.filter((o) => o.value !== 'absent') : RESPONSE_OPTIONS;
+  // The place was worked out for the answer the page loaded with; a newer local answer hides it until the refresh brings the new one.
+  const shownPlace = place && place.answer === raid.mine ? place : null;
   const canChooseCharacter = characters.length > 1 && (raid.mine === 'accept' || raid.mine === 'tentative');
   const brought = characters.find((character) => character.id === selectedId) ?? characters.find((character) => character.id === broughtId);
 
@@ -114,7 +116,7 @@ export function RaidResponseControl({ raid: initial, viewer, characters, default
       return;
     }
     setSelectedId(previousId);
-    if (result.status === 409 && /^Sign-ups are locked\./.test(result.error)) setLockedBySwitch(true);
+    if (result.status === 409 && /^Sign-ups are (closed|locked)\./.test(result.error)) setLockedBySwitch(true);
     setToast({ tone: 'stop', title: result.error });
   }
 
@@ -133,7 +135,7 @@ export function RaidResponseControl({ raid: initial, viewer, characters, default
         </div>
       ) : (
         <>
-          <SegmentedControl label={`Your response to ${raid.name}`} value={raid.mine} onChange={(r) => answer(raid, r)} options={options} fill className="md:w-auto md:[&>button]:flex-none" />
+          <SegmentedControl label={`Your response to ${raid.name}`} value={raid.mine} onChange={(r) => answer(raid, r)} options={RESPONSE_OPTIONS} fill className="md:w-auto md:[&>button]:flex-none" />
           {canChooseCharacter && brought && (
             <div className="flex w-full flex-col gap-2 md:w-[220px]">
               <label htmlFor={`bringing-${raid.id}`} className={FIELD_LABEL}>{RESPONSE_NOTES.bringing}</label>
@@ -148,9 +150,9 @@ export function RaidResponseControl({ raid: initial, viewer, characters, default
               </select>
             </div>
           )}
-          {offRoster && <p className="text-small text-fg-3">{RESPONSE_NOTES.offRoster}</p>}
         </>
       )}
+      {shownPlace && <PlacePill place={shownPlace} />}
       {question}
       <UnderLevelWindow
         ask={bringAsk && bringAsk.level !== null && brought

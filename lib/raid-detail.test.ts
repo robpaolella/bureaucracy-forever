@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { attendanceCandidates, groupByRole, overByRole, signupsClosed, splitStanding, type DetailRow } from './raid-detail';
+import { attendanceCandidates, groupByRole, overByRole, signupsClosed, splitStanding, standbyByRole, takenSlots, viewerPlace, type DetailRow } from './raid-detail';
 
 const row = (over: Partial<DetailRow>): DetailRow => ({
   userId: over.name ?? 'u',
@@ -105,5 +105,90 @@ describe('signupsClosed', () => {
     expect(signupsClosed({ status: 'LOCKED', cancelled: false }, false, now)).toBe(true);
     expect(signupsClosed({ status: 'SCHEDULED', cancelled: true }, false, now)).toBe(true);
     expect(signupsClosed({ cancelled: false }, true, now)).toBe(true);
+  });
+});
+
+describe('held core slots', () => {
+  const held = (name: string, over: Partial<DetailRow> = {}) => row({ name, response: null, core: true, held: true, ...over });
+
+  it('sit in their role among the slots, after the answered, with core ahead of the rest of a tie', () => {
+    const [tank] = groupByRole([held('Held'), row({ name: 'Zed', core: true }), row({ name: 'Al' }), row({ name: 'Maybe', response: 'tentative' })]);
+    expect(tank.rows.map((r) => r.name)).toEqual(['Zed', 'Al', 'Maybe', 'Held']);
+  });
+
+  it('are not on the No response list, but a member with no answer and no hold still is', () => {
+    const { noResponse } = splitStanding([held('Held'), row({ name: 'Quiet', response: null })]);
+    expect(noResponse.map((r) => r.name)).toEqual(['Quiet']);
+  });
+});
+
+describe('standbyByRole', () => {
+  const wait = (name: string, over: Partial<DetailRow>) => row({ name, standing: 'BENCH', ...over });
+  const rows = [
+    wait('Zoe', { role: 'healer', rank: 'RAIDER', queuedAt: '2026-11-19T01:00:00.000Z' }),
+    wait('Amy', { role: 'healer', rank: 'RAIDER', response: 'tentative', queuedAt: '2026-11-19T00:00:00.000Z' }),
+    wait('Bob', { role: 'healer', rank: 'RAIDER', queuedAt: '2026-11-19T02:00:00.000Z' }),
+    wait('Cy', { role: 'melee', rank: 'SOCIAL', queuedAt: '2026-11-19T00:30:00.000Z' }),
+    wait('Nomain', { role: null, wowClass: null, rank: 'RAIDER', queuedAt: '2026-11-19T00:30:00.000Z' }),
+  ];
+
+  it('gives officers each role in line order: raiders accepts, then tentatives, then socials', () => {
+    const groups = standbyByRole(rows, true);
+    expect(groups.map((g) => g.role)).toEqual(['healer', 'dps', 'none']);
+    expect(groups[0].rows.map((r) => r.name)).toEqual(['Zoe', 'Bob', 'Amy']);
+  });
+
+  it('gives members the same people by name, so the order is never shown', () => {
+    expect(standbyByRole(rows, false)[0].rows.map((r) => r.name)).toEqual(['Amy', 'Bob', 'Zoe']);
+  });
+
+  it('is empty with nobody waiting', () => {
+    expect(standbyByRole([], true)).toEqual([]);
+  });
+});
+
+describe('takenSlots', () => {
+  it('counts slot rows by role (melee and ranged as DPS) and adds the held slots; stand-by and no-character rows take none', () => {
+    const rows = [row({ role: 'tank' }), row({ role: 'ranged', response: 'tentative' }), row({ role: 'melee' }), row({ role: 'tank', standing: 'BENCH' }), row({ role: null }), row({ role: 'tank', response: 'absent' })];
+    expect(takenSlots({ tank: 0, healer: 2, dps: 1 }, rows)).toEqual({ tank: 1, healer: 2, dps: 3 });
+  });
+});
+
+describe('viewerPlace', () => {
+  const placed = (over: Partial<Parameters<typeof viewerPlace>[0] & object> = {}) => ({ standing: 'ROSTER' as const, response: 'accept' as const, role: 'healer' as const, rank: 'RAIDER' as const, movedOffAt: null, ...over });
+
+  it('says on the roster with the server sentence', () => {
+    expect(viewerPlace(placed(), null, true, true)).toEqual({ tone: 'ok', pill: 'On the roster', text: "You're on the roster as a Healer." });
+  });
+
+  it('says stand-by with the role-full sentence, and the Tentative one', () => {
+    expect(viewerPlace(placed({ standing: 'BENCH' }), null, true, false)).toEqual({ tone: 'closed', pill: 'Stand-by', text: "Healers are full. You're on stand-by; we'll message you if a slot opens." });
+    expect(viewerPlace(placed({ standing: 'BENCH', response: 'tentative' }), null, true, true)?.text).toMatch(/^You're Tentative, so you're on stand-by/);
+  });
+
+  it('says a social is on stand-by until an officer gives them a slot', () => {
+    expect(viewerPlace(placed({ standing: 'BENCH', rank: 'SOCIAL' }), null, true, true)?.text).toBe("You're on stand-by; we'll message you if an officer gives you a slot.");
+  });
+
+  it('names the core character: held, answered, tentative', () => {
+    const none = placed({ response: null });
+    expect(viewerPlace(none, { characterName: 'Red Tape', state: 'unanswered' }, true, true)).toEqual({ tone: 'warn', pill: 'Core slot held', text: 'Your core slot with Red Tape is held for you until roster lock-in. Accept to keep it.' });
+    expect(viewerPlace(placed(), { characterName: 'Red Tape', state: 'answered' }, true, true)).toEqual({ tone: 'ok', pill: 'Core slot', text: "You're on the roster in your core slot with Red Tape." });
+    expect(viewerPlace(placed({ response: 'tentative' }), { characterName: 'Red Tape', state: 'answered' }, true, true)).toMatchObject({ tone: 'warn', pill: 'Core · Tentative' });
+  });
+
+  it('holds a core slot even with no sign-up row', () => {
+    expect(viewerPlace(null, { characterName: 'Red Tape', state: 'unanswered' }, true, true)?.pill).toBe('Core slot held');
+  });
+
+  it('invites an unanswered member to stand-by only when the raid is open and every slot is taken', () => {
+    expect(viewerPlace(placed({ response: null }), null, true, false)).toEqual({ tone: 'closed', pill: 'No slots left', text: "Accept to join stand-by; we'll message you if a slot opens." });
+    expect(viewerPlace(null, null, true, false)?.pill).toBe('No slots left');
+    expect(viewerPlace(null, null, true, true)).toBeNull();
+    expect(viewerPlace(null, null, false, false)).toBeNull();
+  });
+
+  it('says nothing after a decline, even with no slots left', () => {
+    expect(viewerPlace(placed({ response: 'absent' }), null, true, false)).toBeNull();
   });
 });

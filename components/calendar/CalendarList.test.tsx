@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RaidCard } from '@/lib/raids';
 import { CalendarList } from './CalendarList';
 
-vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn(), replace: vi.fn() }) }));
+const { refresh } = vi.hoisted(() => ({ refresh: vi.fn() }));
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh, replace: vi.fn() }) }));
 vi.mock('@/components/time/useViewerTimeZone', () => ({ useViewerTimeZone: () => null }));
 vi.mock('@/components/loot/ReserveWindow', () => ({ useReservePrompt: () => ({ afterAnswer: async () => false, window: null }) }));
 
@@ -26,7 +27,7 @@ const button = (label: string, within: ParentNode = host) => [...within.querySel
 const click = (el: Element) => act(async () => { el.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
 
 beforeEach(() => {
-  fetcher.mockReset();
+  fetcher.mockReset(); refresh.mockReset();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); vi.stubGlobal('fetch', fetcher);
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);
 });
@@ -57,5 +58,30 @@ describe('CalendarList character question', () => {
     expect(host.querySelector('dialog')!.open).toBe(false);
     expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({ response: 'accept', confirm: true });
     expect(host.textContent).toContain('Sign-ups are locked.');
+  });
+});
+
+describe('CalendarList place', () => {
+  const place = { tone: 'closed' as const, pill: 'Stand-by', text: 'x', answer: 'accept' as const };
+  const pills = () => [...host.querySelectorAll('ol li')].map((li) => li.querySelector('h2 + div')?.textContent ?? null);
+
+  it('shows a pill beside the raid name and counts slots filled', async () => {
+    await render({ raids: [{ ...raid, mine: 'accept', place }, { ...raid, id: 'other', place: null }] });
+    expect(pills()).toEqual([null, 'Stand-by']); // the unanswered raid is listed first
+    expect(host.querySelector('dl')?.getAttribute('aria-label')).toBe('Slots filled by role');
+  });
+
+  it('hides the pill from a social, and once a newer answer is waiting on the refresh', async () => {
+    await render({ raids: [{ ...raid, mine: 'accept', place }], viewer: { role: 'social', raidRole: null, availabilitySubmitted: true } });
+    expect(pills()).toEqual([null]);
+    await render({ raids: [{ ...raid, mine: 'tentative', place }] });
+    expect(pills()).toEqual([null]);
+  });
+
+  it('refreshes the page after an answer, for the slots and the place', async () => {
+    fetcher.mockResolvedValue({ ok: true, status: 200, json: async () => ({ response: 'accept', counts: raid.counts }) });
+    await render({ defaultCharacterId: 'main' });
+    await click(button('Accept'));
+    expect(refresh).toHaveBeenCalledOnce();
   });
 });
