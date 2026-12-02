@@ -1,13 +1,15 @@
 import { LocalTime } from '@/components/time/LocalTime';
 import { ProgressTrack, StatusPill } from '@/components/ui';
 import { cn } from '@/lib/cn';
-import { COMPOSITION_LABELS, COMPOSITION_ROLES } from '@/lib/design/class-colors';
+import { CLASS_COLORS, CLASSES, COMPOSITION_LABELS, COMPOSITION_ROLES, type WowClass } from '@/lib/design/class-colors';
 import { countTone, totalCounts, type Composition } from '@/lib/raids';
 import { OVER, SUMMARY } from '@/content/raid';
 
 type Props = {
   /** Slots taken per role: Accept and Tentative on the roster, and core slots held (SYNC-SPEC §3). */
   taken: Composition;
+  /** Roster people per class, the same people `taken` counts. */
+  classes: Record<WowClass, number>;
   requirements: Composition;
   /** How many are on stand-by. */
   standby: number;
@@ -34,7 +36,7 @@ const TONE_TEXT = { ok: 'text-ok', warn: 'text-warn', stop: 'text-stop' } as con
  * officers see which surface answers came from, the roster lock-in (raids with core members), when
  * sign-ups close, then the officer's notes as prose.
  */
-export function RaidSummary({ taken: counts, requirements, standby, split, notes, cancelled, status, locksAt, core, lockedIn, lockInAt, over = null }: Props) {
+export function RaidSummary({ taken: counts, classes, requirements, standby, split, notes, cancelled, status, locksAt, core, lockedIn, lockInAt, over = null }: Props) {
   const total = totalCounts(counts);
   const required = totalCounts(requirements);
   return (
@@ -69,6 +71,18 @@ export function RaidSummary({ taken: counts, requirements, standby, split, notes
           </li>
         ))}
       </ul>
+
+      <div className="flex flex-col gap-2 border-t border-line-faint pt-4">
+        <h3 id="raid-classes" className="text-label font-semibold uppercase tracking-[0.12em] text-fg-3">{SUMMARY.classes}</h3>
+        <ul aria-labelledby="raid-classes" className="grid grid-cols-3 gap-x-6 gap-y-1.5">
+          {CLASSES.map((c) => (
+            <li key={c} className="flex items-baseline justify-between gap-2 text-sm" style={{ color: CLASS_COLORS[c].onInk }}>
+              <span>{CLASS_COLORS[c].label}</span>
+              <span className={cn('tabular', classes[c] === 0 ? 'text-fg-2' : 'font-semibold')}>{classes[c]}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
 
       <p className="tabular text-small text-fg-3">
         {SUMMARY.onStandby(standby)} · {split.web} via web · {split.discord} via Discord
