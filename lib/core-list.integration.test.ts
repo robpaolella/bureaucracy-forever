@@ -135,6 +135,15 @@ describe.skipIf(process.env.CORE_LIST_INTEGRATION !== '1')('core-list edits on P
     expect(await given()).toEqual([{ raidId, discordId: id(2), characterName: 'Sample Nc', role: 'healer', byOfficer: false }]);
   });
 
+  it('a raised role number and a new core character in one edit fill against the new core list', async () => {
+    await answer(2, { response: 'ACCEPT', standing: 'ROSTER', characterId: 'c2', queuedAt: new Date() });
+    await answer(9, { response: 'ACCEPT', standing: 'BENCH', characterId: 'c9', queuedAt: new Date() });
+    // The second Healer slot goes to the unanswered core character, not to 9 waiting on stand-by.
+    expect((await edit({ requirements: { tank: 0, healer: 2, dps: 0 }, core: ['c1'] })).status).toBe(200);
+    expect(await row(9)).toMatchObject({ standing: 'BENCH' });
+    expect(await given()).toEqual([]);
+  });
+
   it('replacing a character with another of the same member is a removal plus an addition', async () => {
     await edit({ core: ['c1'] });
     await answer(2, { response: 'ACCEPT', standing: 'BENCH', characterId: 'c2', queuedAt: new Date() });

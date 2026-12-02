@@ -336,10 +336,16 @@ describe('PATCH /api/raids/[id] (edit)', () => {
       expect((await res.json()).warnings).toEqual([declined]);
     });
 
-    it('leaves the core list alone when the body leaves it out', async () => {
+    it('leaves the core list alone when the body leaves it out, and still warns about the stored one', async () => {
       const res = await patch();
       expect(mocks.editCoreList).not.toHaveBeenCalled();
       expect((await res.json()).warnings).toEqual([]);
+      mocks.coreElsewhere.mockResolvedValueOnce([{ characterId: 'c1' }, { characterId: 'c2' }]);
+      mocks.characters.mockResolvedValue([character('c1', 'u1'), character('c2', 'u2')]);
+      const lowered = await patch({ requirements: { tank: 2, healer: 1, dps: 27 } });
+      expect(mocks.editCoreList).not.toHaveBeenCalled();
+      expect(mocks.characters.mock.calls[0][0].where).toEqual({ id: { in: ['c1', 'c2'] } });
+      expect((await lowered.json()).warnings).toEqual([{ kind: 'over', role: 'healer', message: '2 core Healers for 1 slot. Core members always get in, so Healers will be over by 1.' }]);
     });
 
     it('refuses a second character for the same member, an owner who can’t sign up, and a lock-in later than sign-ups close, changing nothing', async () => {

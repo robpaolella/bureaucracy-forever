@@ -93,16 +93,18 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     || fields.startsAt.getTime() !== raid.startsAt.getTime() || locksAt.getTime() !== raid.locksAt.getTime() || fields.durationMin !== raid.durationMin
     || JSON.stringify(fields.requirements) !== JSON.stringify(toComposition(raid.requirements)) || fields.notes !== raid.notes || lockInHours !== raid.lockInHours
     || (value.reservesAllowed !== undefined && value.reservesAllowed !== raid.reservesAllowed);
-  // A raised role number fills its new slots in the same transaction; a lowered one moves nobody (SYNC-SPEC §7). Core-list changes and their messages commit with it (finding 9).
-  const { updated, edited } = await db.$transaction(async (tx) => {
-    const updated = await editRoleNumbers(tx, raid.id, value.requirements, () => tx.raid.update({
+  // A raised role number fills its new slots in the same transaction; a lowered one moves nobody (SYNC-SPEC §7). The core list
+  // changes first, so that fill sees the slots it holds, and its messages commit with the edit (finding 9).
+  let edited: CoreWarning[] = [];
+  const updated = await db.$transaction((tx) => editRoleNumbers(tx, raid.id, value.requirements, async () => {
+    const saved = await tx.raid.update({
       where: { id: raid.id },
       data: { ...fields, ...(detach ? { detached: true } : {}) },
       select: { id: true, name: true, startsAt: true, discordThreadId: true },
-    }));
-    const edited: CoreWarning[] = core ? await editCoreList(tx, raid.id, core) : [];
-    return { updated, edited };
-  }, { isolationLevel: 'ReadCommitted' });
+    });
+    if (core) edited = await editCoreList(tx, raid.id, core);
+    return saved;
+  }), { isolationLevel: 'ReadCommitted' });
   // The status follows the new lock time: a locked raid whose lock is ahead reopens, whether it was locked before this edit or by a tick that ran during it. A scheduled raid whose lock has passed is left for tick.
   if (locksAt.getTime() > Date.now()) await db.raid.updateMany({ where: { id: raid.id, status: 'LOCKED' }, data: { status: 'SCHEDULED', lockedAt: null } });
   // Through the setter, which takes the reserve lock so a save in flight commits first or is refused. Left out, the stored value stays.
@@ -110,7 +112,9 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     return NextResponse.json({ error: 'No such raid.' }, { status: 404, headers: NO_STORE });
   }
   if (updated.discordThreadId) after(() => enqueue('raid.update', { raidId: raid.id }));
-  const warnings = core ? [...await overlapWarnings(db, { id: raid.id, startsAt: parsed.startsAt, durationMin: value.durationMin }, core), ...overWarnings(value.requirements, core), ...edited] : [];
+  // Left out, the stored list is still warned about against the new time and numbers.
+  const listed = core ?? await coreCandidates(db, (await db.raidCore.findMany({ where: { raidId: raid.id }, select: { characterId: true } })).map((c) => c.characterId));
+  const warnings = [...await overlapWarnings(db, { id: raid.id, startsAt: parsed.startsAt, durationMin: value.durationMin }, listed), ...overWarnings(value.requirements, listed), ...edited];
   return NextResponse.json({ id: updated.id, name: updated.name, startsAt: updated.startsAt.toISOString(), warnings }, { headers: NO_STORE });
 }
 
