@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   raid: { findMany: vi.fn(), updateMany: vi.fn(), create: vi.fn() }, character: { findMany: vi.fn() },
-  signup: { findMany: vi.fn() }, reserve: { findMany: vi.fn() },
+  signup: { findMany: vi.fn() }, raidCore: { findMany: vi.fn() }, reserve: { findMany: vi.fn() },
   user: { findMany: vi.fn() }, raidSeries: { findMany: vi.fn() },
   application: { findMany: vi.fn(), updateMany: vi.fn() }, interview: { findMany: vi.fn(), updateMany: vi.fn() }, botRequest: { findUnique: vi.fn(), create: vi.fn() },
   enqueue: vi.fn(), enabled: vi.fn(), refresh: vi.fn(), settle: vi.fn(),
@@ -336,10 +336,10 @@ describe('tick interview digest', () => {
 });
 
 describe('tick lock step', () => {
-  const due = { id: 'r', status: 'SCHEDULED', startsAt: new Date('2026-10-16T18:00:00Z'), durationMin: 180, locksAt: new Date('2026-10-16T16:00:00Z'), postedAt: new Date('2026-10-01'), remind72At: new Date(), remind24At: new Date(), discordThreadId: 'th', series: null };
+  const due = { id: 'r', status: 'SCHEDULED', startsAt: new Date('2026-10-16T18:00:00Z'), durationMin: 180, locksAt: new Date('2026-10-16T16:00:00Z'), postedAt: new Date('2026-10-01'), lockInHours: 24, lockedInAt: new Date(), coreRemind48At: new Date(), coreRemind24At: new Date(), discordThreadId: 'th', series: null };
   beforeEach(() => {
     mocks.enabled.mockReturnValue(false);
-    mocks.raid.findMany.mockImplementation(async (args) => (args.select?.remind72At ? [{ ...due }] : []));
+    mocks.raid.findMany.mockImplementation(async (args) => (args.select?.lockInHours ? [{ ...due }] : []));
   });
   it('locks a due raid with a condition and queues raid.lock', async () => {
     mocks.raid.updateMany.mockResolvedValue({ count: 1 });
@@ -364,5 +364,43 @@ describe('tick step 1b, members who left the guild', () => {
     });
     expect(mocks.settle).toHaveBeenCalledExactlyOnceWith(mocks, ['gone'], expect.any(Function), { now });
     expect(await mocks.settle.mock.calls[0][2]()).toBeUndefined();
+  });
+});
+
+describe('tick core reminders (step 3a)', () => {
+  // Lock-in 24 hours before the start, 20 hours after now: both reminders are due.
+  const startsAt = new Date('2026-10-18T13:00:00Z');
+  const due = { id: 'r', status: 'SCHEDULED', startsAt, durationMin: 180, locksAt: new Date('2026-10-18T11:00:00Z'), postedAt: new Date('2026-10-01'), lockInHours: 24, lockedInAt: null, coreRemind48At: null, coreRemind24At: null, discordThreadId: 'th', series: null };
+  const hold = (discordId: string, name: string, response: string | null) => ({ character: { name }, user: { discordId, signups: [{ response }] } });
+  beforeEach(() => {
+    mocks.enabled.mockReturnValue(false);
+    mocks.raid.findMany.mockImplementation(async (args) => (args.select?.lockInHours ? [{ ...due }] : []));
+    mocks.raid.updateMany.mockResolvedValue({ count: 1 });
+    mocks.raidCore.findMany.mockResolvedValue([hold('d1', 'Red Tape', null), hold('d2', 'Ink Well', 'ACCEPT')]);
+  });
+
+  it('sends only the later reminder when both are due, marking both, to unanswered core members with their character', async () => {
+    expect((await runTick(now)).coreReminded).toBe(1);
+    expect(mocks.raid.updateMany).toHaveBeenCalledWith({
+      where: { id: 'r', status: 'SCHEDULED', lockedInAt: null, startsAt, lockInHours: 24, coreRemind24At: null },
+      data: { coreRemind24At: now, coreRemind48At: now },
+    });
+    expect(mocks.raidCore.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { raidId: 'r', releasedAt: null } }));
+    expect(mocks.enqueue).toHaveBeenCalledExactlyOnceWith('raid.core.remind', { raidId: 'r', members: [{ discordId: 'd1', characterName: 'Red Tape' }], hours: 24, lockInAt: '2026-10-17T13:00:00.000Z' }, mocks);
+    expect(mocks.enqueue.mock.calls.some(([type]) => type === 'raid.remind')).toBe(false);
+  });
+
+  it('marks the reminder with no job when no core member is owed one', async () => {
+    mocks.raidCore.findMany.mockResolvedValue([]);
+    expect((await runTick(now)).coreReminded).toBe(0);
+    expect(mocks.raid.updateMany).toHaveBeenCalledTimes(1);
+    expect(mocks.enqueue).not.toHaveBeenCalled();
+  });
+
+  it('queues nothing when the raid changed since it was read', async () => {
+    mocks.raid.updateMany.mockResolvedValue({ count: 0 });
+    expect((await runTick(now)).coreReminded).toBe(0);
+    expect(mocks.raidCore.findMany).not.toHaveBeenCalled();
+    expect(mocks.enqueue).not.toHaveBeenCalled();
   });
 });
