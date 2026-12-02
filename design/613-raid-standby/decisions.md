@@ -97,6 +97,17 @@ renderer, then regenerated:
    contradicting #609 decision 19; lock-in now fills each freed slot from the first raider
    Accept of that role.
 
+## Revision 2026-12-02: answer dropdown stays on stand-by rows
+Robert chose to keep the answer dropdown and correct this record (BF43, option 1):
+https://github.com/robpaolella/bureaucracy-forever/issues/609#issuecomment-7351104999
+
+With **Manage sign-ups** on, each stand-by row shows **Move to roster** (secondary button)
+and, on its own line below, the answer dropdown: a select labelled "Answer for them: <name>"
+with the options No answer yet, Accept, Tentative and Absent, as built in
+`components/raid/StandbyCard.tsx` (`AnswerFor`). This matches the phone hint "Shows answer
+controls and moves on each row and on stand-by." Where the pictures in `index.html` and
+`screenshots/` show only Move to roster, this decision wins. The pictures are not redrawn.
+
 ## Experiment
 None.
 
