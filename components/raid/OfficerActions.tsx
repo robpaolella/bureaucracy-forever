@@ -208,7 +208,7 @@ export function OfficerActions({ raid, members, past, threadUrl, fromSeries, tem
       </div>
 
       <Modal open={editing} onClose={() => setEditing(false)} title={OFFICER_ACTIONS.editTitle}>
-        {editing && <RaidForm initial={raidToInput({ ...raid, templateId: template?.id })} templates={template ? [{ ...template, durationMin: raid.durationMin, requirements: raid.requirements }] : templates} templateLocked={template !== null} lootOn={lootOn} openUntilStart={openUntilStart} lockMinutes={raid.locksAt ? lockOffsetMinutes(new Date(raid.startsAt), new Date(raid.locksAt)) : undefined} submitLabel={OFFICER_ACTIONS.save} onSubmit={saveEdit} onCancel={() => setEditing(false)} />}
+        {editing && <RaidForm raidId={raid.id} initial={raidToInput({ ...raid, templateId: template?.id })} templates={template ? [{ ...template, durationMin: raid.durationMin, requirements: raid.requirements }] : templates} templateLocked={template !== null} lootOn={lootOn} openUntilStart={openUntilStart} lockMinutes={raid.locksAt ? lockOffsetMinutes(new Date(raid.startsAt), new Date(raid.locksAt)) : undefined} submitLabel={OFFICER_ACTIONS.save} onSubmit={saveEdit} onCancel={() => setEditing(false)} />}
       </Modal>
 
       <Modal

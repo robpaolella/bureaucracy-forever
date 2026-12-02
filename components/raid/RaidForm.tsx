@@ -1,15 +1,17 @@
 'use client';
 
-import { useId, useState, type FormEvent } from 'react';
+import { useEffect, useId, useState, type FormEvent } from 'react';
 import { useViewerTimeZone } from '@/components/time/useViewerTimeZone';
 import { Button, CONTROL, Field, FIELD_LABEL, Input, Select, Textarea, TextLink, Toggle } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { GUILD_TIMEZONE } from '@/lib/config';
 import { COMPOSITION_LABELS, COMPOSITION_ROLES } from '@/lib/design/class-colors';
-import { durationLabel, durationOptions, lockMinutesFor, parseRaidInput, RAID_NOTES_MAX, type RaidInput, type RaidTemplateOption } from '@/lib/raids';
+import { DEFAULT_LOCK_IN_HOURS, durationLabel, durationOptions, lockInError, lockMinutesFor, MAX_LOCK_IN_HOURS, parseRaidInput, RAID_NOTES_MAX, type RaidInput, type RaidTemplateOption } from '@/lib/raids';
 import { instanceName, parseTitleAddition, raidNameError, TITLE_ADDITION_MAX, titleBase } from '@/lib/series';
 import { formatClock, formatRange, WEEKDAY_NAMES, zoneAbbreviation, zonedParts } from '@/lib/time';
 import { SCHEDULE_FORM } from '@/content/calendar';
+import type { CoreOption, CoreOptions } from '@/lib/core-options';
+import { CorePicker } from './CorePicker';
 
 type Props = {
   initial: RaidInput;
@@ -23,6 +25,8 @@ type Props = {
   openUntilStart?: boolean;
   /** How many minutes before the start this raid's sign-ups close now (0: at the start); left out for a new raid. */
   lockMinutes?: number;
+  /** The raid being edited: its core list and lock-in load with the picker. Left out for a new raid. */
+  raidId?: string;
   submitLabel: string;
   /** Resolve with an error message to show, or null when saved. */
   onSubmit: (input: RaidInput) => Promise<string | null>;
@@ -35,18 +39,60 @@ type Props = {
  * the officer's own zone beneath, so nothing is ever a bare time. Validation is the same
  * `parseRaidInput` the route runs, so the form never shows an error the server would not.
  */
-export function RaidForm({ initial, templates, templateLocked = false, lootOn = false, openUntilStart = false, lockMinutes, submitLabel, onSubmit, onCancel }: Props) {
+export function RaidForm({ initial, templates, templateLocked = false, lootOn = false, openUntilStart = false, lockMinutes, raidId, submitLabel, onSubmit, onCancel }: Props) {
   const [input, setInput] = useState(initial);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const viewer = useViewerTimeZone();
   const reqId = useId();
+  // The core list is empty for a new raid; an edit waits for the raid's own list, and sends none until it has it.
+  const [core, setCore] = useState<string[] | null>(raidId ? null : []);
+  const [coreOptions, setCoreOptions] = useState<CoreOption[] | null>(null);
+  const [coreFailed, setCoreFailed] = useState(false);
+  // Null until the officer types; then the raid's own lock-in (once loaded), else the default.
+  const [lockIn, setLockIn] = useState<string | null>(null);
+  const [loadedLockIn, setLoadedLockIn] = useState<number | null>(null);
+  const lockShown = lockIn ?? String(loadedLockIn ?? DEFAULT_LOCK_IN_HOURS);
+  // An edit that never loaded the raid's lock-in leaves it alone rather than overwrite it with the default.
+  const sendLockIn = !raidId || lockIn !== null || loadedLockIn !== null;
+  const lockHours = lockShown.trim() === '' ? Number.NaN : Number(lockShown);
 
-  const parsed = parseRaidInput(input);
+  const parsed = parseRaidInput({ ...input, ...(core ? { core } : {}), ...(sendLockIn ? { lockInHours: lockHours } : {}) });
   const template = templates.find((t) => t.id === input.templateId);
   // The preview only needs the date and time; a blank template or a bad title addition must not hide it.
   const previewParse = parsed.ok ? parsed : parseRaidInput({ ...input, templateId: input.templateId || 'preview', titleAddition: '' });
   const preview = previewParse.ok ? previewParse.startsAt : null;
+  const previewKey = preview ? `${preview.toISOString()}|${input.durationMin}` : '';
+
+  // The characters to pick from, with their notes for this raid's time; read again when the time changes.
+  useEffect(() => {
+    const query = new URLSearchParams();
+    if (raidId) query.set('raidId', raidId);
+    if (previewKey) {
+      const [startsAt, durationMin] = previewKey.split('|');
+      query.set('startsAt', startsAt);
+      query.set('durationMin', durationMin);
+    }
+    let stale = false;
+    fetch(`/api/roster?${query}`, { credentials: 'same-origin' })
+      .then(async (res) => {
+        if (!res.ok) throw new Error(String(res.status));
+        return (await res.json()) as CoreOptions;
+      })
+      .then((data) => {
+        if (stale) return;
+        setCoreOptions(data.characters);
+        setCoreFailed(false);
+        setCore((now) => now ?? data.characters.filter((c) => c.core).map((c) => c.id));
+        if (raidId && data.lockInHours !== null) setLoadedLockIn(data.lockInHours);
+      })
+      .catch(() => {
+        if (!stale) setCoreFailed(true);
+      });
+    return () => {
+      stale = true;
+    };
+  }, [raidId, previewKey]);
   const noTemplates = templates.length === 0;
   const additionCheck = parseTitleAddition(input.titleAddition);
   const addition = additionCheck.ok ? additionCheck.value : null;
@@ -63,9 +109,25 @@ export function RaidForm({ initial, templates, templateLocked = false, lootOn = 
       ? SCHEDULE_FORM.closeSignupsOn(formatClock(closeAt, GUILD_TIMEZONE), viewer && viewer.zone !== GUILD_TIMEZONE ? `${formatClock(closeAt, viewer.zone)} ${zoneAbbreviation(closeAt, viewer.zone)}` : null, durationLabel(closeMinutes))
       : null;
 
+  // Lock-in can't be later than "Sign-ups close"; the route checks it too (`lockInError`).
+  const lockInIssue =
+    !sendLockIn || !preview
+      ? null
+      : !Number.isInteger(lockHours) || lockHours < 0 || lockHours > MAX_LOCK_IN_HOURS
+        ? `Roster lock-in is a whole number of hours, up to ${MAX_LOCK_IN_HOURS}.`
+        : lockInError(preview, closeOn && closeAt ? closeAt : preview, lockHours);
+  const lockAt = preview && Number.isInteger(lockHours) && lockHours >= 0 ? new Date(preview.getTime() - lockHours * 3_600_000) : null;
+  const lockInHint = lockAt
+    ? SCHEDULE_FORM.lockInHint(
+        `${formatClock(lockAt, GUILD_TIMEZONE)} guild time on ${new Intl.DateTimeFormat('en-US', { timeZone: GUILD_TIMEZONE, weekday: 'short', month: 'short', day: 'numeric' }).format(lockAt)}${viewer ? ` (${formatClock(lockAt, viewer.zone)} yours)` : ''}`,
+        durationLabel(lockHours * 60),
+      )
+    : SCHEDULE_FORM.lockInHintBare;
+
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (saving || noTemplates) return;
+    if (lockInIssue) return;
     if (!parsed.ok || tooLong) {
       setError(parsed.ok ? tooLong : parsed.error);
       return;
@@ -149,6 +211,8 @@ export function RaidForm({ initial, templates, templateLocked = false, lootOn = 
         </div>
       </fieldset>
 
+      <CorePicker options={coreOptions} failed={coreFailed} picked={core ?? []} onChange={(ids) => { setCore(ids); setError(null); }} requirements={input.requirements} />
+
       <Field label={SCHEDULE_FORM.notes} hint={SCHEDULE_FORM.notesHint}>
         <Textarea rows={3} maxLength={RAID_NOTES_MAX} value={input.notes} onChange={(e) => set('notes', e.target.value)} />
       </Field>
@@ -159,6 +223,10 @@ export function RaidForm({ initial, templates, templateLocked = false, lootOn = 
         <Toggle label={SCHEDULE_FORM.closeSignups} checked={input.closeBeforeStart ?? true} onChange={(on) => set('closeBeforeStart', on)} />
         {closeHint && <span className="text-xs text-fg-3" aria-live="polite">{closeHint}</span>}
       </div>
+
+      <Field label={SCHEDULE_FORM.lockIn} hint={lockInHint} error={lockInIssue}>
+        <Input type="number" inputMode="numeric" min={0} max={MAX_LOCK_IN_HOURS} value={lockShown} onChange={(e) => { setLockIn(e.target.value); setError(null); }} className="tabular" />
+      </Field>
 
       <p className="tabular text-sm text-fg-2" aria-live="polite">
         <span className="text-fg-3">{SCHEDULE_FORM.preview} </span>
