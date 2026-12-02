@@ -183,7 +183,7 @@ describe('fixture raids', () => {
   it('gives the bench guests Forever-style character names and long Discord names, with unique ids', () => {
     const guests = buildBenchGuests();
     for (const g of guests) expect(g.character).toMatch(/^[A-Za-z]{2,12} [A-Za-z]{2,12}$/);
-    expect(guests.every((g) => g.name.length >= 25)).toBe(true);
+    expect(guests.every((g) => g.name.length === 32)).toBe(true);
     const ids = new Set([...guests.map((g) => g.discordId), ...buildRoster().map((m) => m.discordId)]);
     expect(ids.size).toBe(guests.length + 41);
     expect(guests.every((g) => /^1000000000\d{8}$/.test(g.discordId))).toBe(true);

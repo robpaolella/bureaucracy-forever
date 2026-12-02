@@ -243,7 +243,7 @@ export function buildFixtureRaids(from = new Date()): SeedFixtureRaid[] {
   ];
 }
 
-/** Nine extra sample raiders for the bench fixture (eleven on its stand-by with the two Tentatives): the longest two-part character names the site allows and long Discord names, to show wrapping. */
+/** Nine extra sample raiders for the bench fixture (eleven on its stand-by with the two Tentatives): the longest two-part character names the site allows and 32-character Discord names (Discord's limit), to show wrapping. */
 export function buildBenchGuests(): Array<{ name: string; character: string; discordId: string; wowClass: WowClassKey; spec: string; raidRole: RaidRoleKey }> {
   const rows: Array<[string, string, WowClassKey, string, RaidRoleKey]> = [
     ['Bartholomeus', 'Ironwhistle', 'warrior', 'Protection', 'tank'],
@@ -257,7 +257,7 @@ export function buildBenchGuests(): Array<{ name: string; character: string; dis
     ['Christophers', 'Winterborne', 'shaman', 'Enhancement', 'melee'],
   ];
   return rows.map(([first, last, wowClass, spec, raidRole], i) => ({
-    name: `benchwarmer_with_a_long_name_${i + 1}`,
+    name: `benchwarmer_with_a_longer_name_${i + 1}`,
     character: `${first} ${last}`,
     discordId: `10000000009000000${i + 1}`,
     wowClass, spec, raidRole,
