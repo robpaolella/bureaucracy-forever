@@ -173,9 +173,9 @@ describe.skipIf(process.env.RAID_LOCK_INTEGRATION !== '1')('raid lock order on P
 
   describe('raid.update for every changed posted raid', () => {
     beforeEach(async () => {
-      // A locked raid, one already on the new list, one never posted and one cancelled.
+      // A locked raid, one already on the new list (detached, so a series edit doesn't move it either), one never posted and one cancelled.
       await makeRaid('raid-locked', 4, { status: 'LOCKED', lockedAt: new Date() });
-      await makeRaid('raid-same', 5);
+      await makeRaid('raid-same', 5, { detached: true });
       await db.raidCore.updateMany({ where: { raidId: 'raid-same' }, data: { characterId: 'c2', userId: 'u2' } });
       await makeRaid('raid-unposted', 6, { postedAt: null, discordThreadId: null });
       await makeRaid('raid-cancelled', 7, { cancelledAt: new Date(), status: 'CANCELLED' });
@@ -184,8 +184,8 @@ describe.skipIf(process.env.RAID_LOCK_INTEGRATION !== '1')('raid lock order on P
 
     it('This and future raids refreshes the later raids it changed, detached and locked ones too, in the edit', async () => {
       expect((await editRaid('raid-c', DATES[1], { core: ['c2'], coreScope: 'future' })).status).toBe(200);
-      // raid-c's own post is refreshed once the edit has landed (after the reply).
-      expect(await refreshed()).toEqual(['raid-a', 'raid-b', 'raid-locked']);
+      // raid-c's own refresh is in the edit too (the route's after() refresh doesn't run here).
+      expect(await refreshed()).toEqual(['raid-a', 'raid-b', 'raid-c', 'raid-locked']);
       expect(await coreOf('raid-unposted')).toEqual(['c2']);
       expect(await coreOf('raid-cancelled')).toEqual(['c1']);
     });
@@ -197,11 +197,16 @@ describe.skipIf(process.env.RAID_LOCK_INTEGRATION !== '1')('raid lock order on P
       const count = (raidId: string) => jobs.filter((j) => j === raidId).length;
       expect([count('raid-b'), count('raid-locked')]).toEqual([1, 1]);
       for (const raidId of ['raid-a', 'raid-c', 'raid-d']) expect(count(raidId)).toBe(2);
-      expect([count('raid-unposted'), count('raid-cancelled')]).toEqual([0, 0]);
+      expect([count('raid-same'), count('raid-unposted'), count('raid-cancelled')]).toEqual([0, 0, 0]);
     });
 
-    it('This raid only queues no refresh for other raids', async () => {
+    it('This raid only refreshes that raid in the edit, and no other', async () => {
       expect((await editRaid('raid-c', DATES[1], { core: ['c2'], coreScope: 'this' })).status).toBe(200);
+      expect(await refreshed()).toEqual(['raid-c']);
+    });
+
+    it('an edit that leaves the list as it is queues no refresh in the edit', async () => {
+      expect((await editRaid('raid-same', '2099-12-09', { core: ['c2'], notes: 'kept' })).status).toBe(200);
       expect(await refreshed()).toEqual([]);
     });
 

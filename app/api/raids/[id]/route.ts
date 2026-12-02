@@ -137,8 +137,8 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
         data: { ...fields, ...(detach ? { detached: true } : {}) },
         select: { id: true, name: true, startsAt: true, discordThreadId: true },
       });
-      // This raid's post is refreshed below, once the whole edit has landed.
-      if (core) edited = await editCoreList(tx, raid.id, core, undefined, { refresh: false });
+      // A list change refreshes this raid's post with the change; the refresh below follows the rest of the edit.
+      if (core) edited = await editCoreList(tx, raid.id, core);
       // Later raids (a detached one too) and the series' list follow, each raid on its own, all in this transaction.
       if (core && open && scope === 'future' && raid.seriesId) edited = [...edited, ...await applySeriesCore(tx, raid.seriesId, open, core)];
       return saved;

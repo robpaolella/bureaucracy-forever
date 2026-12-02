@@ -136,10 +136,9 @@ export function additionEffect(character: { id: string; userId: string }, signup
  * character off and adding it again brings its hold back. Replacing one member's character is a
  * removal, then an addition. "You're in" for a member moved onto the roster is queued in `tx`
  * (finding 9), and the slots that freed fill. A posted raid whose list changed gets its
- * `raid.update` in `tx` too, unless the caller queues it (`refresh: false`). Returns the warnings
- * for the reply.
+ * `raid.update` in `tx` too (#657). Returns the warnings for the reply.
  */
-export async function editCoreList(tx: Tx, raidId: string, next: CoreCandidate[], now = new Date(), options: { refresh?: boolean } = {}): Promise<CoreWarning[]> {
+export async function editCoreList(tx: Tx, raidId: string, next: CoreCandidate[], now = new Date()): Promise<CoreWarning[]> {
   await lockRaidSlots(tx, raidId);
   const { lockedInAt, discordThreadId } = await tx.raid.findUniqueOrThrow({ where: { id: raidId }, select: { lockedInAt: true, discordThreadId: true } });
   const current = await tx.raidCore.findMany({
@@ -184,7 +183,7 @@ export async function editCoreList(tx: Tx, raidId: string, next: CoreCandidate[]
   if (freed.length > 0 || ended.length > 0) await fillSlots(tx, await slotRaid(tx, raidId), rows, freed, now, { ended, given });
   // A posted raid whose list changed shows new held slots or a new roster (#657).
   const changed = current.some((c) => !listed.has(c.characterId)) || next.some((n) => !had.has(n.id));
-  if (changed && discordThreadId && options.refresh !== false) await enqueue('raid.update', { raidId }, tx);
+  if (changed && discordThreadId) await enqueue('raid.update', { raidId }, tx);
   return warnings;
 }
 

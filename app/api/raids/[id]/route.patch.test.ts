@@ -338,8 +338,7 @@ describe('PATCH /api/raids/[id] (edit)', () => {
       mocks.editCoreList.mockResolvedValue([declined]);
       const res = await patch({ core: ['c1'] });
       expect(res.status).toBe(200);
-      // This raid's post is refreshed once the whole edit lands, not by the core edit.
-      expect(mocks.editCoreList).toHaveBeenCalledWith(expect.objectContaining({ raid: expect.anything() }), 'r1', [expect.objectContaining({ id: 'c1', userId: 'u1' })], undefined, { refresh: false });
+      expect(mocks.editCoreList).toHaveBeenCalledWith(expect.objectContaining({ raid: expect.anything() }), 'r1', [expect.objectContaining({ id: 'c1', userId: 'u1' })]);
       expect((await res.json()).warnings).toEqual([declined]);
     });
 
