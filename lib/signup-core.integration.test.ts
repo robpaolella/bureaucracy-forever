@@ -364,6 +364,12 @@ describe.skipIf(process.env.SIGNUP_CORE_INTEGRATION !== '1')('core characters in
         expect(await updates()).toEqual([{ raidId: 'raid' }]);
       });
 
+      it('refreshes once for an answered hold too: the member accepted with the core alt', async () => {
+        await seed(1, { characterId: 'alt1' });
+        expect((await edit(toTank)).status).toBe(200);
+        expect(await updates()).toEqual([{ raidId: 'raid' }]);
+      });
+
       it('queues nothing when the role stays in the same slot (ranged to melee)', async () => {
         await db.character.update({ where: { id: 'alt1' }, data: { class: 'MAGE', spec: 'Frost', raidRole: 'RANGED' } });
         expect((await edit({ name: 'Sample Paper', wowClass: 'warrior', spec: 'Arms', role: 'melee' })).status).toBe(200);
