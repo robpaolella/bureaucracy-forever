@@ -131,6 +131,7 @@ export const MOVE_OFF = {
   social: 'Social',
   place: (n: number) => `Place ${n}`,
   after: (name: string) => `${name} gets a Discord message and stays on stand-by until an officer moves them back.`,
+  afterUnanswered: (name: string) => `${name} hasn't answered, so they get no message and stay unanswered. An officer can still answer for them.`,
   coreEnds: (name: string, character: string) => `${name}'s core slot with ${character} ends.`,
   nobody: (plural: string, role: string) => `Nobody is on stand-by for ${plural}, so the ${role} slot opens. The next ${role} who accepts takes it.`,
   cancel: 'Cancel',

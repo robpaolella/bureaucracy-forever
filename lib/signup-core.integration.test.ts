@@ -275,6 +275,52 @@ describe.skipIf(process.env.SIGNUP_CORE_INTEGRATION !== '1')('core characters in
       expect(await given()).toEqual([tankGiven]);
     });
 
+    const moveOff = (userId: string, body: Record<string, unknown> = { standing: 'BENCH' }) => {
+      as(9);
+      return MOVE(new Request('http://localhost', { method: 'PATCH', body: JSON.stringify(body) }), { params: Promise.resolve({ id: 'raid', userId }) });
+    };
+    const types = () => db.outboxJob.findMany({ select: { type: true } }).then((jobs) => jobs.map((j) => j.type));
+
+    it("an officer's move of an unanswered core holder with no row ends the hold, keeps the answer empty and fills the slot", async () => {
+      expect(await row(1)).toBeNull();
+      expect((await moveOff('u1')).status).toBe(200);
+      expect(await hold()).toMatchObject({ releaseReason: 'OFFICER' });
+      expect(await row(1)).toMatchObject({ response: null, standing: 'ROSTER', movedOffAt: expect.any(Date) });
+      expect(await row(2)).toMatchObject({ standing: 'ROSTER' });
+      expect(await given()).toEqual([{ ...tankGiven, byOfficer: false }]);
+      // No answer means no stand-by, so no "moved to stand-by" message.
+      expect(await types()).not.toContain('raid.standby.moved');
+      expect(await viewer(1)).toMatchObject({ response: null, place: null, core: { held: false } });
+      // Moving them again is refused: the hold is gone and nothing holds a slot.
+      expect((await moveOff('u1')).status).toBe(409);
+    });
+
+    it('with an empty row it keeps the row, gives the slot to the officer-chosen replacement and never moves them back', async () => {
+      await seed(1, { characterId: null, response: null, standing: 'ROSTER' });
+      await seed(3, { characterId: 'c3', standing: 'BENCH', queuedAt: at(80) });
+      expect((await moveOff('u1', { standing: 'BENCH', replacementUserId: 'u3' })).status).toBe(409);
+      expect(await hold()).toEqual({ releasedAt: null, releaseReason: null });
+      expect((await moveOff('u1', { standing: 'BENCH', replacementUserId: 'u2' })).status).toBe(200);
+      expect(await row(1)).toMatchObject({ response: null, movedOffAt: expect.any(Date) });
+      expect(await row(2)).toMatchObject({ standing: 'ROSTER' });
+      expect(await given()).toEqual([{ ...tankGiven, byOfficer: true }]);
+      // A later Accept goes on stand-by, as for anyone an officer moved off.
+      await web(1, { response: 'accept', characterId: 'c1' });
+      expect(await row(1)).toMatchObject({ standing: 'BENCH' });
+    });
+
+    it('still refuses a non-core unanswered member, a released hold and a member with no row', async () => {
+      await seed(3, { characterId: null, response: null, standing: 'ROSTER' });
+      const refused = await moveOff('u3');
+      expect(refused.status).toBe(409);
+      expect(await refused.json()).toEqual({ error: 'Only someone who accepted or is tentative can go on stand-by.' });
+      expect((await moveOff('u9')).status).toBe(404);
+      await db.raidCore.update({ where: { raidId_userId: { raidId: 'raid', userId: 'u1' } }, data: { releasedAt: new Date(), releaseReason: 'NO_ANSWER' } });
+      expect((await moveOff('u1')).status).toBe(404);
+      expect(await row(3)).toMatchObject({ movedOffAt: null });
+      expect(await row(2)).toMatchObject({ standing: 'BENCH' });
+    });
+
     it('deleting the core character takes its hold, and the held slot fills', async () => {
       // The core character is the Healer alt; raider 1 hasn't answered and has no row.
       await db.raidCore.deleteMany();

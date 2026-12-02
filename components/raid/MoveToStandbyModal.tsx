@@ -109,7 +109,7 @@ export function MoveToStandbyButton({ raidId, row, role, choices, next }: Props)
               ))}
             </fieldset>
           )}
-          <p className="text-fg-3">{MOVE_OFF.after(row.name)}</p>
+          <p className="text-fg-3">{row.held ? MOVE_OFF.afterUnanswered(row.name) : MOVE_OFF.after(row.name)}</p>
         </div>
       </Modal>
     </>
