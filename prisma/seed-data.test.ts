@@ -156,13 +156,13 @@ describe('fixture raids', () => {
   const fixtures = buildFixtureRaids(from);
   const answerers = buildRoster().filter((m) => m.role !== 'SOCIAL').length;
 
-  it('adds a finished raid, a cancelled one and a full 40-person raid with six on the bench', () => {
+  it('adds a finished raid, a cancelled one and a full 40-person raid with eleven on stand-by', () => {
     expect(fixtures.map((f) => f.fixture)).toEqual(['past', 'cancelled', 'bench']);
     expect(fixtures[0].startsAt.getTime()).toBeLessThan(from.getTime());
     expect(fixtures[1].startsAt.getTime()).toBeGreaterThan(from.getTime());
     expect(fixtures[1].cancelReason).toBeTruthy();
     const bench = fixtures[2];
-    expect(bench.bench).toBe(6);
+    expect(bench.bench + bench.tentative).toBe(11);
     expect(bench.rosterSize).toBe(40);
     expect(Object.values(bench.requirements).reduce((a, b) => a + b, 0)).toBe(40);
   });
@@ -186,5 +186,6 @@ describe('fixture raids', () => {
     expect(guests.every((g) => g.name.length >= 25)).toBe(true);
     const ids = new Set([...guests.map((g) => g.discordId), ...buildRoster().map((m) => m.discordId)]);
     expect(ids.size).toBe(guests.length + 41);
+    expect(guests.every((g) => /^1000000000\d{8}$/.test(g.discordId))).toBe(true);
   });
 });

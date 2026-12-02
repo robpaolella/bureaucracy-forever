@@ -239,11 +239,11 @@ export function buildFixtureRaids(from = new Date()): SeedFixtureRaid[] {
   return [
     { ...base, fixture: 'past', status: 'DONE', startsAt: new Date(from.getTime() - 2 * day), accept: 30, tentative: 2, absent: 1, none: 7, bench: 0 },
     { ...base, fixture: 'cancelled', status: 'CANCELLED', startsAt: new Date(from.getTime() + 10 * day), cancelReason: 'Raid leader is away.', accept: 30, tentative: 2, absent: 1, none: 7, bench: 0 },
-    { ...base, fixture: 'bench', status: 'SCHEDULED', startsAt: new Date(from.getTime() + 12 * day), accept: 34, tentative: 2, absent: 1, none: 3, bench: 6 },
+    { ...base, fixture: 'bench', status: 'SCHEDULED', startsAt: new Date(from.getTime() + 12 * day), accept: 34, tentative: 2, absent: 1, none: 3, bench: 9 },
   ];
 }
 
-/** Six extra sample raiders for the bench fixture: the longest two-part character names the site allows and long Discord names, to show wrapping. */
+/** Nine extra sample raiders for the bench fixture (eleven on its stand-by with the two Tentatives): the longest two-part character names the site allows and long Discord names, to show wrapping. */
 export function buildBenchGuests(): Array<{ name: string; character: string; discordId: string; wowClass: WowClassKey; spec: string; raidRole: RaidRoleKey }> {
   const rows: Array<[string, string, WowClassKey, string, RaidRoleKey]> = [
     ['Bartholomeus', 'Ironwhistle', 'warrior', 'Protection', 'tank'],
@@ -252,11 +252,14 @@ export function buildBenchGuests(): Array<{ name: string; character: string; dis
     ['Constantinos', 'Stormbringer', 'paladin', 'Holy', 'healer'],
     ['Maximilianne', 'Ravenshadows', 'warlock', 'Destruction', 'ranged'],
     ['Evangelinaes', 'Goldenhearth', 'rogue', 'Combat', 'melee'],
+    ['Marguerite', 'Fairweather', 'druid', 'Restoration', 'healer'],
+    ['Octaviannas', 'Nightingale', 'hunter', 'Marksmanship', 'ranged'],
+    ['Christophers', 'Winterborne', 'shaman', 'Enhancement', 'melee'],
   ];
   return rows.map(([first, last, wowClass, spec, raidRole], i) => ({
     name: `benchwarmer_with_a_long_name_${i + 1}`,
     character: `${first} ${last}`,
-    discordId: `100000000009000000${i + 1}`,
+    discordId: `10000000009000000${i + 1}`,
     wowClass, spec, raidRole,
   }));
 }
