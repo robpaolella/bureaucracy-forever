@@ -18,18 +18,31 @@ export function When({ at }: { at: string }) {
   return <>{date}</>;
 }
 
+/** The approved design's last-use day (#272): "today", "Oct 9", or "Oct 9, 2025" outside this year, in the viewer's zone. */
+function LastUsedDay({ at }: { at: string }) {
+  const zone = useViewerTimeZone()?.zone ?? GUILD_TIMEZONE;
+  const parts = (d: Date) => new Intl.DateTimeFormat('en-US', { timeZone: zone, month: 'short', day: 'numeric', year: 'numeric' }).formatToParts(d);
+  const pick = (p: Intl.DateTimeFormatPart[], type: string) => p.find((x) => x.type === type)?.value;
+  const used = parts(new Date(at));
+  const now = parts(new Date());
+  const sameYear = pick(used, 'year') === pick(now, 'year');
+  if (sameYear && pick(used, 'month') === pick(now, 'month') && pick(used, 'day') === pick(now, 'day')) return <>{COPY.today}</>;
+  const day = `${pick(used, 'month')} ${pick(used, 'day')}`;
+  return <>{sameYear ? day : `${day}, ${pick(used, 'year')}`}</>;
+}
+
 function LastUsed({ at }: { at: string | null }) {
   if (!at) return <>{COPY.neverUsed}</>;
   return (
     <>
-      {COPY.lastUsed} <When at={at} />, <LocalTime startsAt={at} durationMin={0} weekday="guild" className="text-[13px] font-normal text-fg-2" />
+      {COPY.lastUsed} <LastUsedDay at={at} />, <LocalTime startsAt={at} durationMin={0} weekday="guild" className="text-[13px] font-normal text-fg-2" />
     </>
   );
 }
 
 /** Helper keys: create (shown once), the officer's own list, revoke with a confirmation. */
-/** `nameMax` comes from the page: lib/helper-keys is server-only. */
-export function HelperKeys({ keys, nameMax }: { keys: KeyView[]; nameMax: number }) {
+/** A name over the limit is refused by the server with the field's error, never cut off while typing. */
+export function HelperKeys({ keys }: { keys: KeyView[] }) {
   const toast = useToast();
   const [name, setName] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -80,7 +93,7 @@ export function HelperKeys({ keys, nameMax }: { keys: KeyView[]; nameMax: number
       <form onSubmit={create} noValidate className="flex max-w-[720px] flex-col gap-3 rounded-card border border-line bg-ink-900 p-4 md:p-[17px]">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
           <Field label={COPY.nameLabel} hint={COPY.nameHint} error={error ? <span role="alert">{error}</span> : undefined} className="min-w-0 flex-1">
-            <Input value={name} maxLength={nameMax} autoComplete="off" onChange={(event) => { setName(event.target.value); setError(null); }} />
+            <Input value={name} autoComplete="off" onChange={(event) => { setName(event.target.value); setError(null); }} />
           </Field>
           <Button type="submit" loading={busy} className="max-sm:w-full sm:mt-[26px]">{COPY.create}</Button>
         </div>

@@ -10,8 +10,8 @@ export const ADDON_REPO = 'robpaolella/bureaucracy-forever-addon';
 export const ADDON_RELEASES_URL = `https://github.com/${ADDON_REPO}/releases`;
 export const HELPER_REPO = 'robpaolella/bureaucracy-forever-helper';
 export const HELPER_RELEASES_URL = `https://github.com/${HELPER_REPO}/releases`;
-/** The install guide (addon#25) doesn't exist yet; swap this when it does. */
-export const ADDON_GUIDE_URL = `https://github.com/${ADDON_REPO}`;
+/** The add-on's install and update guide (addon#25). */
+export const ADDON_GUIDE_URL = `https://github.com/${ADDON_REPO}/blob/main/docs/install.md`;
 
 const FRESH_MS = 10 * 60_000;
 /** A failed lookup is retried sooner than a good one, but not on every page view. */

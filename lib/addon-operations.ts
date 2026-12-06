@@ -89,9 +89,26 @@ export function keyOf(op: Operation): string {
   return op.type === 'award' ? op.id : op.key;
 }
 
-/** "The same payload" (section 4.2): every field except the times, which the site only stores. */
+/**
+ * "The same payload" (section 4.2): every field except the times, which the site only stores.
+ * A chat line never carries an award's `user` or `note` (section 9.2), so the same award by chat
+ * line and by upload (9.5) still matches: either side lacking one leaves that field out.
+ */
 export function samePayload(a: Operation, b: Operation): boolean {
-  return canonical(a) === canonical(b);
+  return canonical(lenient(a, b)) === canonical(lenient(b, a));
+}
+
+function lenient(op: Operation, other: Operation): Operation {
+  if (op.type === 'replace' && other.type === 'replace') return { ...op, award: lenientAward(op.award, other.award) };
+  return op.type === 'award' && other.type === 'award' ? lenientAward(op, other) : op;
+}
+
+function lenientAward(award: AwardOperation, other: AwardOperation): AwardOperation {
+  return {
+    ...award,
+    user: award.user === null || other.user === null ? null : award.user,
+    note: award.note === null || other.note === null ? null : award.note,
+  };
 }
 
 function canonical(value: unknown): string {
@@ -185,7 +202,8 @@ function record(state: LootState, award: AwardOperation, receipt: Receipt, chang
   changes.push({ kind: 'award', award, recordedById: receipt.deliveredById });
   const pending = [...state.receipts.values()]
     .filter((r) => r.status === 'PENDING' && r.op.raid === award.raid && keyOf(r.op) === award.id)
-    .sort((a, b) => a.receivedAt.getTime() - b.receivedAt.getTime() || (a.op.id < b.op.id ? -1 : 1));
+    // Stable: one batch shares a time, so its records keep the order they arrived in (state.receipts' order).
+    .sort((a, b) => a.receivedAt.getTime() - b.receivedAt.getTime());
   for (const r of pending) {
     r.status = 'APPLIED';
     changes.push({ kind: 'applied', opId: r.op.id });

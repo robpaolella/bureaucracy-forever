@@ -56,6 +56,16 @@ async function foundAndWinner() {
   await choose(select('Winner'), 'c1');
 }
 
+describe('LootLog anchor', () => {
+  it('keeps the loot-log-heading id the helper links to (ADDON-SPEC 7.7)', async () => {
+    await render();
+    const heading = host.querySelector('#loot-log-heading')!;
+    expect(heading.tagName).toBe('H2');
+    expect(heading.textContent).toBe(LOOT_LOG.heading);
+    expect(host.querySelector('section')!.getAttribute('aria-labelledby')).toBe('loot-log-heading');
+  });
+});
+
 describe('LootLog unlisted drop', () => {
   it('ends the Item list with a Not on the list? group and moves focus to the link box', async () => {
     await render();

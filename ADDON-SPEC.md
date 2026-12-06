@@ -366,6 +366,9 @@ applies, `practice`.
 
 - **An award's `id` is its key.** The key is how every later operation names the award,
   and it is stored as the award's `requestKey`, so a retry can't record it twice.
+  An award recorded by hand on the site has the key the site made for it (`site-` and its
+  id, section 3.1); a `void`, `replace`, `confirm` or `not-confirmed` naming that key
+  applies to it, on its own raid only. A new award can't take such a key (`key-conflict`).
 - `method` is a `LootMethod`: `HR`, `SR`, `MAIN_SPEC`, `OFF_SPEC`, `OPEN_ROLL`,
   `DISENCHANT_BANK` (which has no `char`). `boss` is the snapshot's boss `id`; `item` is a
   WoW Forever game item id. An item in the raid's loot table is taken as it is. An item on
@@ -429,8 +432,12 @@ inside a `replace`, may instead be `rejected` by section 5's checks (such as
 | `replace` | nothing | Kept pending like a void (`pending`); the new award is recorded when the original arrives. |
 
 "The same payload" compares the operation's fields except `at`-style times that the
-site only stores. Pending records are kept per raid; a pending record that never finds
-its award shows in the raid's problems list (section 7.4) rather than disappearing.
+site only stores, and an award's `user` and `note` when either copy lacks them (a chat
+line never carries them, 9.2, so the same award by chat line and by upload matches, 9.5).
+A replacement held pending keeps the winner's account checked on arrival, so a later
+rename can't move the award. Records held for one award apply in the order they arrived.
+Pending records are kept per raid; a pending record that never finds its award shows in
+the raid's problems list (section 7.4) rather than disappearing.
 
 ### 4.3 Worked examples
 
@@ -707,8 +714,9 @@ loads no inbox raids.
 ### 7.4 Problems
 
 `GET .../problems` lists, for the raid, what the site rejected or is holding. The helper
-shows it; the site's officer log shows the same. Reporting is the whole response: nothing is
-auto-resolved. The answer is JSON, not cached (section 7):
+shows it. The site's loot log doesn't list these yet (bureaucracy-forever#710): officers see
+a refusal there only in the Import awards results, when they import. Reporting is the whole
+response: nothing is auto-resolved. The answer is JSON, not cached (section 7):
 
 ```
 { formatVersion, raid, generated, rejected: [ ... ], pending: [ ... ] }
@@ -759,6 +767,19 @@ helper backs off. After 10 failed authentications in a minute, every request fro
 address gets `429` until the minute is up, valid keys included, so a guess can't be
 confirmed. `rateLimited` is per server instance and best effort: the real guard
 against double recording is that every operation is idempotent (4.2).
+
+### 7.7 Links to the site
+
+The helper may link an officer to a raid's Loot log as
+`/members/calendar/<raid id>#loot-log-heading`, where `<raid id>` is the raid's `id`
+from the raids list (7.5). The site keeps the id `loot-log-heading` on the Loot log's
+heading (`components/loot/LootLog.tsx`) and a test pins it; the id never changes without
+this section changing in the same PR.
+
+## Contract follow-ups
+
+- Helper (`bureaucracy-forever-helper`): helper#131 builds the link from 7.7.
+- Add-on (`bureaucracy-forever-addon`): none; it doesn't link to the site.
 
 ## 8. Parsing
 

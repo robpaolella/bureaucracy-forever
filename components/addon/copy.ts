@@ -19,6 +19,7 @@ export const HELPER_KEYS = {
   empty: 'No helper keys yet. Create one for each computer you raid on.',
   created: 'Created',
   lastUsed: 'Last used',
+  today: 'today',
   neverUsed: 'Never used',
   revoke: 'Revoke',
   revokeTitle: (name: string) => `Revoke ${name}?`,

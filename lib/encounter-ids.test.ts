@@ -46,6 +46,16 @@ describe('checkBossNames', () => {
     const rows = [{ name: 'grubbis', isTrash: false }, { name: 'Mekgineer Thermaplugg', isTrash: false }, { name: 'Made Up', isTrash: false }];
     expect(checkBossNames(90, rows)).toMatchObject({ kind: 'checked', flagged: ['Made Up'] });
   });
+  it('lists a name the map has twice when no row uses it, once, and a case or spacing variant counts as used', () => {
+    const rows = [{ name: 'Mechanical Menagerie', isTrash: false }, { name: 'grubbis', isTrash: false }, { name: 'Mekgineer  Thermaplugg', isTrash: false }];
+    const check = checkBossNames(90, rows);
+    expect(check).toMatchObject({ kind: 'checked', flagged: [] });
+    const unmatched = check.kind === 'checked' ? check.unmatched : [];
+    expect(unmatched).toEqual(expect.arrayContaining(['Viscous Fallout', 'Electrocutioner 6000', 'Crowd Pummeler 9-60']));
+    expect(unmatched).not.toContain('Grubbis');
+    expect(unmatched).not.toContain('Mekgineer Thermaplugg');
+    expect(unmatched.filter((name) => name === 'Viscous Fallout')).toHaveLength(1);
+  });
   it('checks nothing without an instance number or for one the list does not cover', () => {
     expect(checkBossNames(null, hall)).toEqual({ kind: 'unchecked', reason: 'no-instance' });
     expect(checkBossNames(undefined, hall)).toEqual({ kind: 'unchecked', reason: 'no-instance' });

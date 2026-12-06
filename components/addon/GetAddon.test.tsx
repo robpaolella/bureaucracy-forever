@@ -24,7 +24,7 @@ async function show(found: AddonRelease) {
   await act(async () => root.render(<GetAddon found={found} />));
   return host.textContent ?? '';
 }
-const guide = () => host.querySelector<HTMLAnchorElement>('a[href="https://github.com/robpaolella/bureaucracy-forever-addon"]');
+const guide = () => host.querySelector<HTMLAnchorElement>('a[href="https://github.com/robpaolella/bureaucracy-forever-addon/blob/main/docs/install.md"]');
 
 describe('GetAddon', () => {
   it('shows the version, date, download and guide', async () => {

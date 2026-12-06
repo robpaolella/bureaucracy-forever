@@ -47,6 +47,8 @@ const MISSING = 'Without an instance number';
 const SHARED = 'Another active template uses this instance number';
 
 beforeEach(() => {
+  // The series form's own lookups never leave the test: they wait, unanswered.
+  vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})));
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -54,6 +56,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  vi.unstubAllGlobals();
 });
 
 describe('RaidPlanner template notes', () => {
