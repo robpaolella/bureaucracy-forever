@@ -101,6 +101,23 @@ describe.skipIf(process.env.CHARACTER_SWITCH_INTEGRATION !== '1')('character swi
     expect({ signup: await signup(), reserves: await reserves() }).toEqual(before);
     expect(await db.outboxJob.count()).toBe(0);
   });
+  it('an officer\'s reserve save that switches someone else\'s character sends them one DM listing removed reserves (#718)', async () => {
+    await award();
+    state.session = { discordId: 'stranger', role: 'officer' };
+    expect((await save({ characterId: 'alt', hr: null, sr: 2, forUserId: 'member', confirm: undefined })).status).toBe(200);
+    expect((await db.outboxJob.findMany({ where: { type: 'raid.signup.changed' } })).map((j) => j.payload)).toEqual([{
+      raidId: 'raid', discordId: 'member', characterId: 'alt', characterName: 'alt', role: 'healer', place: 'roster', slotGiven: false,
+      removedReserves: [{ kind: 'HR', itemName: 'Item 1', reason: 'This character already won that item.' }],
+    }]);
+  });
+  it('an officer\'s refused reserve save rolls back the switch and its DM (#718)', async () => {
+    await award();
+    state.session = { discordId: 'stranger', role: 'officer' };
+    const before = { signup: await signup(), reserves: await reserves() };
+    expect((await save({ characterId: 'alt', hr: 1, sr: 2, forUserId: 'member' })).status).toBe(409);
+    expect({ signup: await signup(), reserves: await reserves() }).toEqual(before);
+    expect(await db.outboxJob.count()).toBe(0);
+  });
   it('first reserves default to the signed-up alt and keep that character on save', async () => {
     await db.reserve.deleteMany();
     await db.signup.update({ where: { id: 'signup' }, data: { characterId: 'alt' } });
@@ -220,6 +237,12 @@ describe.skipIf(process.env.CHARACTER_SWITCH_INTEGRATION !== '1')('character swi
     const data = kind === 'cancelled-at' ? { cancelledAt: new Date() } : kind === 'past' ? { startsAt: new Date(0) } : { status: kind };
     await db.raid.update({ where: { id: 'raid' }, data });
     expect(await switchCharacter({ ...input, actor: { role: 'officer' }, officerOverride: true })).toMatchObject({ ok: false, status: 409 });
+  });
+  it('refuses an officer\'s change for someone else once the raid has started, before it is over (#718)', async () => {
+    await db.raid.update({ where: { id: 'raid' }, data: { startsAt: new Date(Date.now() - 60_000), locksAt: new Date(0) } });
+    expect(await switchCharacter({ ...input, actor: { role: 'officer' }, officerOverride: true })).toEqual({ ok: false, status: 409, reason: REASONS.started });
+    expect((await signup()).characterId).toBe('main');
+    expect(await db.outboxJob.count()).toBe(0);
   });
   it.each(['ABSENT', null, 'missing'] as const)('refuses ineligible answer %s', async (response) => {
     if (response === 'missing') await db.signup.deleteMany();

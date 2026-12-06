@@ -27,6 +27,7 @@ export type JobType =
   | 'raid.delete'
   | 'raid.slot.given'
   | 'raid.standby.moved'
+  | 'raid.signup.changed'
   | 'raid.core.released'
   | 'raid.core.remind'
   | 'raid.officers.post'

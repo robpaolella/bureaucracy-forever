@@ -407,12 +407,12 @@ describe.skipIf(process.env.STANDBY_ANSWERS_INTEGRATION !== '1')('stand-by answe
       await seed(7, { standing: 'ROSTER', response: 'ACCEPT', queuedAt: at(80) });
       expect((await bot(RESPOND, 7, { response: 'ABSENT' })).status).toBe(200);
       expect(await row(7)).toMatchObject({ response: 'ABSENT' });
-      // An officer moving a member into a full role needs none either.
+      // An officer moving a member into a full role needs none either, and keeps their slot past the number (#718).
       await fillTanks();
       await db.signup.update({ where: { raidId_userId: { raidId: 'raid', userId: 'u2' } }, data: { response: 'ACCEPT', standing: 'ROSTER' } });
       await db.character.create({ data: { id: 'tank2', userId: 'u2', name: 'Tanktwo', class: 'WARRIOR', spec: 'Protection', raidRole: 'TANK', isMain: false } });
       expect((await webCharacter(2, { characterId: 'tank2', forUserId: 'u2' }, 9)).status).toBe(200);
-      expect(await row(2)).toMatchObject({ standing: 'BENCH', characterId: 'tank2' });
+      expect(await row(2)).toMatchObject({ standing: 'ROSTER', characterId: 'tank2' });
     });
 
     it("warns an officer changing their own answer like a member", async () => {
