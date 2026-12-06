@@ -710,8 +710,9 @@ loads no inbox raids.
 ### 7.4 Problems
 
 `GET .../problems` lists, for the raid, what the site rejected or is holding. The helper
-shows it; the site's officer log shows the same. Reporting is the whole response: nothing is
-auto-resolved. The answer is JSON, not cached (section 7):
+shows it. The site's loot log doesn't list these yet (bureaucracy-forever#710): officers see
+a refusal there only in the Import awards results, when they import. Reporting is the whole
+response: nothing is auto-resolved. The answer is JSON, not cached (section 7):
 
 ```
 { formatVersion, raid, generated, rejected: [ ... ], pending: [ ... ] }
