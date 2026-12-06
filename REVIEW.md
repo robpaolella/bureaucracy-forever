@@ -10,8 +10,12 @@ Flag each violation with file:line and the concrete failure.
   Guild Member) gets a 404 on every `/members/**` page and a 403 from the routes behind them.
   Each page and route checks the role itself before reading data, since a percent-encoded
   path can slip past the proxy's path test.
-- `/api/bot/*` accepts only the bot's shared secret (SYNC-SPEC §2). No other route should
-  accept a Bearer token.
+- `/api/bot/*` accepts only the bot's shared secret (SYNC-SPEC §2).
+- `/api/helper/*` accepts only an officer's live helper key (`bfh_…`, ADDON-SPEC 7.1), checked
+  by `guardHelperRequest` in `lib/helper-api.ts` on every route; the key's owner must still be
+  an officer. It never accepts the bot's secret or a session cookie.
+- No other route should accept a Bearer token: `rejectsBearer` in `lib/auth/gate.ts` refuses
+  one everywhere else. Flag any widening of that exception.
 
 ## Time handling
 - Availability is stored in member-local time: one row per member, `slots` keyed `day:slot`
