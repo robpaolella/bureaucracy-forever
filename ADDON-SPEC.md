@@ -227,7 +227,8 @@ earlier raids) leaves the holder in the list with a reason code. Version 1 defin
 the code.
 
 **Baseline awards.** `{ key, boss, item, char, user, method, roll, voided }`, the same
-names as operations (section 4). `key` is the award's key. `voided` is true for a void
+names as operations (section 4). `key` is the award's key. An award's `item` may be on no
+boss's `items` (an unlisted drop, section 4). `voided` is true for a void
 that already happened. Awards the site holds from before the add-on existed have a key
 made by the site. The catch-up (3.4) carries the same fields, fresher.
 
@@ -367,9 +368,17 @@ applies, `practice`.
   and it is stored as the award's `requestKey`, so a retry can't record it twice.
 - `method` is a `LootMethod`: `HR`, `SR`, `MAIN_SPEC`, `OFF_SPEC`, `OPEN_ROLL`,
   `DISENCHANT_BANK` (which has no `char`). `boss` is the snapshot's boss `id`; `item` is a
-  game item id that must be in the raid's loot table, otherwise `item-not-in-table`: an
-  officer adds unlisted drops on the site's loot log, as today. `char` is looked up by
-  name; `user` is optional and checked against it if given.
+  WoW Forever game item id. An item in the raid's loot table is taken as it is. An item on
+  no table ("unlisted", section 11) is recorded against `boss` too, without being added to
+  the table, once the site knows it is a Forever item: from its item cache, or else by
+  asking Wowhead's Forever database and caching the answer with the award. Otherwise it is
+  refused `item-not-forever` (Wowhead Forever has no such item, or the site holds that id
+  as a Classic item) or `item-lookup-failed` (Wowhead couldn't be asked; send it again
+  later). The site asks Wowhead before it stores the batch, only about items not cached
+  whose operation it hasn't received before, and at most 10 a batch: an award past that,
+  or after Wowhead failed to answer, is refused `item-lookup-failed`. A refused operation
+  leaves no receipt, so sending it again records it. `char` is looked up by name; `user`
+  is optional and checked against it if given.
 - `sender` is the officer character the add-on says made the hand-out. See section 7.2.
 - A **replacement is a new award with a new key**, carried inside `replace`. The site
   treats `replace` as "void `key` and record `award`" in one step. A `replace` has its own
@@ -543,13 +552,14 @@ A rejected operation changes nothing and is kept for the problems list (7.4). Be
 | `practice-refused` | A practice record sent to production (section 2). |
 | `key-conflict` | The id or key is already used with another payload, or on another raid (4.2). |
 | `raid-cancelled` | An award for a cancelled raid. |
-| `item-not-in-table` | The award's `item` is not in the raid's loot table (section 4). |
+| `item-not-forever` | The award's `item` is on no table and is not a WoW Forever item (section 4). |
+| `item-lookup-failed` | The award's `item` is on no table and the site couldn't ask Wowhead about it; send it again later (section 4). |
 | `unknown-boss` | The award's `boss` is not a boss of the raid's loot table. |
 | `unknown-character` | No character has the award's `char` name. |
 | `user-mismatch` | The award's `user` is given but doesn't own `char`. |
 | `unknown-sender` | The award's `sender` is not the exact name of a character whose account has officer access now (7.2). |
 
-The last six check an award, including the new award inside a `replace`, in the order
+The last seven check an award, including the new award inside a `replace`, in the order
 listed, so an award failing two of them gets the earlier code. A `replace` is
 checked when it arrives, even if it would otherwise be kept `pending`, and is rejected
 whole with its new award's code, so a held replacement never fails later. A pending void
@@ -1142,7 +1152,7 @@ applies to that award only.
 | Item on **exactly one** boss's table | That boss, wherever it drops and whether or not it has been killed. |
 | Item on **several** tables; one of them was killed, and the corpse was first opened after that kill and before the next pull | The most recently killed of those bosses. |
 | Item on several tables; the corpse was first opened after the next pull began, or none of those bosses has been killed | None: the officer picks. The pop-up has no default boss. |
-| Item on **no** table ("unlisted") | Trash (the raid's Trash row). The pop-up warns that the item is not in the loot table: the site answers `item-not-in-table` (section 4) until an officer adds it on the loot log. With no Trash row, the officer picks. |
+| Item on **no** table ("unlisted") | Trash (the raid's Trash row). The site records the award like any other if the item is a WoW Forever item, without adding it to the loot table (section 4). With no Trash row, the officer picks. |
 | A corpse **reopened** | Its first-opened time stands, so an item on it gets the attribution it would have had the first time, even after a new kill or pull. |
 | A **failed attempt** (`ENCOUNTER_END` without success) | No kill is recorded, so nothing is attributed to that boss. The attempt still counts as a pull: a several-table item on a corpse first opened after it is not given to an earlier kill; the officer picks. |
 
