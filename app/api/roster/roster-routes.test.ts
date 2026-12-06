@@ -18,7 +18,7 @@ import { OFFICER_RANK_ERROR } from '@/content/roster-editor';
 
 const body = { userId: 'member', name: 'Sample Name', wowClass: 'paladin', spec: 'Protection', role: 'tank', rank: 'raider' };
 const character = { id: 'character', userId: 'member', name: 'Sample Name', class: 'PALADIN', isMain: false, raidRole: 'TANK', rank: 'RAIDER' };
-const tx = { user: { findUnique: mocks.user, findUniqueOrThrow: mocks.discordId }, outboxJob: { create: mocks.job }, character: {
+const tx = { user: { findUnique: mocks.user, findUniqueOrThrow: mocks.discordId }, signup: { updateMany: vi.fn(), count: vi.fn() }, outboxJob: { create: mocks.job }, character: {
   findFirst: mocks.findFirst, create: mocks.create, update: mocks.update, delete: mocks.remove, count: mocks.count,
 } };
 /** The member.classes.sync payloads queued, in order. */
