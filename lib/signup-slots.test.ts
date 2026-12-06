@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { freeSlots, isRaider, nextInLine, nextQueuedAt, overBy, placeAnswer, raisedRoles, settleRow, signupRole, slotsFor, standbyLine, type Answering, type QueueRow } from './signup-slots';
+import { characterSlotRole, classCanPlay, freeSlots, isRaider, nextInLine, nextQueuedAt, overBy, placeAnswer, raisedRoles, settleRow, signupCountRole, signupRole, slotsFor, standbyLine, type Answering, type QueueRow } from './signup-slots';
 
 const none = { tank: 0, healer: 0, dps: 0 };
 const answer = (over: Partial<Answering>): Answering => ({ response: 'accept', rank: 'RAIDER', role: 'tank', current: null, free: 1, ...over });
@@ -8,6 +8,56 @@ const t = (minute: number) => new Date(Date.UTC(2026, 11, 1, 20, minute));
 // A melee and a ranged character's sign-up on the default role: both count as DPS (signupRole).
 const melee = signupRole(null, { class: 'ROGUE', raidRole: 'MELEE' });
 const ranged = signupRole(null, { class: 'MAGE', raidRole: 'RANGED' });
+
+describe('the role a sign-up counts in (#716)', () => {
+  const druidHealer = { class: 'DRUID', raidRole: 'HEALER' };
+
+  it('is the brought character\'s own role on the default, melee and ranged as DPS, and none without a character', () => {
+    expect(signupRole(null, druidHealer)).toBe('healer');
+    expect(signupRole(null, { class: 'WARRIOR', raidRole: 'TANK' })).toBe('tank');
+    expect(melee).toBe('dps');
+    expect(ranged).toBe('dps');
+    expect(signupRole(null, null)).toBeNull();
+    expect(signupRole('TANK', null)).toBeNull();
+  });
+
+  it('is the chosen role when one is stored, as a Druid healer counted as a Tank', () => {
+    expect(signupRole('TANK', druidHealer)).toBe('tank');
+    expect(signupRole('DPS', druidHealer)).toBe('dps');
+    expect(signupRole('HEALER', { class: 'PALADIN', raidRole: 'TANK' })).toBe('healer');
+    expect(signupRole('DPS', { class: 'MAGE', raidRole: 'RANGED' })).toBe('dps');
+  });
+
+  it("ignores a stored choice the character's class can't play (left by older code), counting its own role", () => {
+    expect(signupRole('TANK', { class: 'MAGE', raidRole: 'RANGED' })).toBe('dps');
+    expect(signupRole('HEALER', { class: 'WARRIOR', raidRole: 'TANK' })).toBe('tank');
+  });
+
+  it('knows the roles each class can play (SYNC-SPEC §7, Chosen role)', () => {
+    const plays = (c: Parameters<typeof classCanPlay>[0]) => (['tank', 'healer', 'dps'] as const).filter((r) => classCanPlay(c, r));
+    expect(plays('warrior')).toEqual(['tank', 'dps']);
+    expect(plays('paladin')).toEqual(['tank', 'healer', 'dps']);
+    expect(plays('druid')).toEqual(['tank', 'healer', 'dps']);
+    expect(plays('priest')).toEqual(['healer', 'dps']);
+    expect(plays('shaman')).toEqual(['healer', 'dps']);
+    for (const c of ['hunter', 'mage', 'rogue', 'warlock'] as const) expect(plays(c)).toEqual(['dps']);
+  });
+
+  it("keeps the character's own four-value role for the web's count buckets while the sign-up counts in it", () => {
+    expect(signupCountRole(null, { class: 'MAGE', raidRole: 'RANGED' })).toBe('ranged');
+    expect(signupCountRole('DPS', { class: 'ROGUE', raidRole: 'MELEE' })).toBe('melee');
+    expect(signupCountRole('TANK', druidHealer)).toBe('tank');
+    expect(signupCountRole('DPS', druidHealer)).toBe('dps');
+    expect(signupCountRole('TANK', { class: 'MAGE', raidRole: 'RANGED' })).toBe('ranged');
+    expect(signupCountRole(null, null)).toBeNull();
+  });
+
+  it('converts a character\'s own role for holds and the core list', () => {
+    expect(characterSlotRole('melee')).toBe('dps');
+    expect(characterSlotRole('healer')).toBe('healer');
+    expect(characterSlotRole(null)).toBeNull();
+  });
+});
 
 describe('isRaider', () => {
   it('counts Raider, Trial and Officer ranks as raiders and everyone else as a social', () => {

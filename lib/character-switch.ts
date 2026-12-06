@@ -327,7 +327,7 @@ export async function switchCharacter(input: SwitchInput) {
  * Caller authorizes the target user. Use READ COMMITTED; acquire the tier lock before
  * any reserve reads/writes, including in callers composing a save. Refusals write nothing.
  * The sign-up row lock also serializes switches on raids without a loot tier. The switch
- * places the row in the new character's role and fills a slot it gives up (SYNC-SPEC §7).
+ * places the row in the role it then counts in and fills a slot it gives up (SYNC-SPEC §7).
  */
 export async function switchCharacterInTransaction(tx: Tx, input: SwitchInput) {
   return bringCharacter(tx, input, true);

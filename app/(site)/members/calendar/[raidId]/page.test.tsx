@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from 'react-dom/server';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ session: null as null | { discordId: string; role: string }, raid: vi.fn(), user: vi.fn() }));
 class NotFound extends Error {}
@@ -111,4 +111,32 @@ it('says nothing of place on a cancelled raid, and closed sign-ups read closed',
   const html = await render();
   expect(html).toContain('Sign-ups are closed');
   expect(html).toContain('Healers are full');
+});
+
+describe('the role a sign-up counts in (#716)', () => {
+  // Sample Bark is a Druid healer whose sign-up chose Tank.
+  const bark = (over: Record<string, unknown> = {}) => signup(1, { chosenRole: 'TANK', character: { ...char('c1', 'Sample Bark', 'HEALER'), class: 'DRUID', spec: 'Restoration' }, ...over });
+  /** One role group of the roster, from its heading to the next heading. */
+  const section = (html: string, heading: string) => {
+    const start = html.indexOf(`>${heading}<span`);
+    return html.slice(start, html.indexOf('<h3', start));
+  };
+
+  it('groups a chosen role under it and says so in the placement', async () => {
+    viewer(1);
+    mocks.raid.mockResolvedValue(pageRaid({ requirements: { tank: 1, healer: 1, dps: 0 }, signups: [bark()] }));
+    const html = await render();
+    expect(html).toContain('You&#x27;re on the roster as a Tank.');
+    expect(section(html, 'Tank')).toContain('Sample Bark');
+    expect(section(html, 'Healer')).not.toContain('Sample Bark');
+  });
+
+  it("an unanswered core hold counts in the core character's own role, whatever the sign-up chose", async () => {
+    viewer(9, 'officer');
+    const core = [{ userId: 'u1', characterId: 'c1', releasedAt: null, character: { ...char('c1', 'Sample Bark', 'HEALER'), class: 'DRUID', spec: 'Restoration' }, user: { discordId: 'd1', discordName: 'member1' } }];
+    mocks.raid.mockResolvedValue(pageRaid({ requirements: { tank: 1, healer: 1, dps: 0 }, core, signups: [bark({ response: null })] }));
+    const html = await render();
+    expect(section(html, 'Healer')).toContain('Sample Bark');
+    expect(section(html, 'Tank')).not.toContain('Sample Bark');
+  });
 });

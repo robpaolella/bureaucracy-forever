@@ -31,6 +31,10 @@ describe('requirements and counts', () => {
     ).toEqual({ tank: 2, healer: 0, melee: 0, ranged: 0 });
   });
 
+  it('counts a chosen DPS with melee (#716)', () => {
+    expect(countAccepted([{ response: 'accept', role: 'dps' }, { response: 'accept', role: 'ranged' }])).toEqual({ tank: 0, healer: 0, melee: 1, ranged: 1 });
+  });
+
   it('moves the viewer’s own count when their answer changes', () => {
     const c = { tank: 2, healer: 8, melee: 11, ranged: 14 };
     expect(applyResponse(c, 'healer', null, 'accept')).toEqual({ ...c, healer: 9 });
@@ -38,6 +42,8 @@ describe('requirements and counts', () => {
     expect(applyResponse(c, 'healer', 'tentative', 'absent')).toEqual(c);
     expect(applyResponse(c, null, null, 'accept')).toEqual(c);
     expect(applyResponse({ ...c, healer: 0 }, 'healer', 'accept', null)).toEqual({ ...c, healer: 0 });
+    // A chosen DPS (#716) counts with melee, which the cards read with ranged as one.
+    expect(applyResponse(c, 'dps', null, 'accept')).toEqual({ ...c, melee: c.melee + 1 });
   });
 
   it('reads stored requirements as tank, healer and DPS', () => {
