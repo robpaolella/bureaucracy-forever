@@ -370,13 +370,13 @@ export function LootLog({ raidId, templateId, templateName, table, reserves, can
 
 /** One loot record. Shared with the member view, which passes no `onVoid`. */
 export function AwardRow({ award, table, onVoid }: { award: AwardView; table: LootTableView; onVoid?: () => void }) {
-  const item = table.items[award.itemId];
+  const item = table.items[award.itemId] ?? award.item;
   const voided = award.voidedAt !== null;
   const addon = award.addon;
   return (
     <li className={cn('grid gap-x-4 gap-y-1 px-3 py-2 md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1fr)_auto] md:items-center', voided && 'opacity-60')}>
       <span className={cn('flex min-w-0 flex-col', voided && 'line-through')}>
-        {item ? <ItemName item={item} /> : <span className="text-sm">#{award.itemId}</span>}
+        <ItemName item={item} />
         <span className="text-xs text-fg-3">{award.bossName ?? ''}</span>
       </span>
       <span className="text-sm">
@@ -414,7 +414,7 @@ export function AwardRow({ award, table, onVoid }: { award: AwardView; table: Lo
         {(award.note || award.voidReason) && <span className="text-xs text-fg-2">{[award.note, award.voidReason].filter(Boolean).join(' · ')}</span>}
       </span>
       {onVoid && !voided ? (
-        <Button variant="ghost" size="sm" className="justify-self-start text-stop md:justify-self-auto" onClick={onVoid} aria-label={`${LOOT_LOG.void}: ${item?.name ?? award.itemId}`}>
+        <Button variant="ghost" size="sm" className="justify-self-start text-stop md:justify-self-auto" onClick={onVoid} aria-label={`${LOOT_LOG.void}: ${item.name}`}>
           {LOOT_LOG.void}
         </Button>
       ) : (

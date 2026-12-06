@@ -55,7 +55,7 @@ export function TemplateForm({ initial, onSubmit, onCancel }: Props) {
           <Input type="number" inputMode="numeric" min={30} max={480} step={15} value={input.durationMin} onChange={(e) => set('durationMin', Number(e.target.value))} />
         </Field>
       </div>
-      <Field label={TEMPLATES.instance} hint={TEMPLATES.instanceHint} error={instanceError ? INSTANCE_ERROR : undefined}>
+      <Field label={TEMPLATES.instance} hint={instanceText.trim() === '' ? <span className="text-warn">{TEMPLATES.instanceMissingNote}</span> : TEMPLATES.instanceHint} error={instanceError ? INSTANCE_ERROR : undefined}>
         <Input inputMode="numeric" value={instanceText} onChange={(e) => setInstance(e.target.value)} />
       </Field>
       <fieldset className="flex flex-col gap-2">
