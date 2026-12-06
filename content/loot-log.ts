@@ -118,7 +118,7 @@ export const LOOT_LOG = {
     refusals: {
       'practice-refused': 'Practice award: only the staging site takes these.',
       'item-not-forever': 'Not a Forever item.',
-      'item-lookup-failed': 'Couldn’t reach Wowhead to check this item. Press Import again later.',
+      'item-lookup-failed': 'Couldn’t reach Wowhead to check this item. Paste the copy-out text again later; nothing will be recorded twice.',
       'unknown-boss': 'Boss isn’t on this raid’s loot table.',
       'key-conflict': 'Clashes with a different award already recorded.',
       'raid-cancelled': 'This raid is cancelled.',
