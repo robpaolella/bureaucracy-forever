@@ -52,8 +52,11 @@ const json = (op: Operation) => op as unknown as Prisma.InputJsonValue;
 /** The raid's loot table moved to another tier between reading it and locking that tier, or an item was cached as Classic meanwhile. */
 class RaidChanged extends Error {}
 
-/** Wowhead's answer by item id: the item, or null when Forever has none. An id it couldn't be asked about is absent. */
-type Looked = Map<number, WowheadItem | null>;
+/**
+ * Wowhead's answer by item id: the item; `none` when it just said Forever has no such item;
+ * `refused` when a recent item-not-forever refusal stood in for asking. An id not answered is absent.
+ */
+type Looked = Map<number, WowheadItem | 'none' | 'refused'>;
 
 const awardsIn = (operations: Operation[]) => operations.flatMap((o) => (o.type === 'award' ? [o] : o.type === 'replace' ? [o.award] : []));
 
@@ -76,7 +79,7 @@ async function lookUpUnlisted({ raidId, operations, receivedAt }: BatchInput): P
   // full of unknown items can't spend every lookup on them again and keep the rest waiting.
   const refused = await db.lootOperationRejection.findMany({ where: { raidId, code: 'item-not-forever', receivedAt: { gte: new Date(receivedAt.getTime() - NOT_FOREVER_REUSE_MS) } }, select: { payload: true } });
   for (const op of refused.map((r) => r.payload as unknown as Operation)) {
-    for (const award of awardsIn([op])) if (wanted.includes(award.item) && !known.has(award.item)) looked.set(award.item, null);
+    for (const award of awardsIn([op])) if (wanted.includes(award.item) && !known.has(award.item)) looked.set(award.item, 'refused');
   }
   // Once Wowhead fails to answer, the rest aren't asked: each could wait out the timeout.
   let down = false;
@@ -84,7 +87,7 @@ async function lookUpUnlisted({ raidId, operations, receivedAt }: BatchInput): P
     if (down) return 'skip' as const;
     const res = await fetchItem(id, 'FOREVER');
     if (res.ok) looked.set(id, res.item);
-    else if (res.notFound) looked.set(id, null);
+    else if (res.notFound) looked.set(id, 'none');
     else down = true;
   });
   return looked;
@@ -119,7 +122,7 @@ async function writeBatch(tx: Tx, { raidId, operations, env, officerId, received
     if (items.has(id) || cache.get(id) === 'FOREVER') return null;
     if (cache.has(id)) return 'item-not-forever';
     if (!looked.has(id)) return 'item-lookup-failed';
-    return looked.get(id) ? null : 'item-not-forever';
+    return typeof looked.get(id) === 'object' ? null : 'item-not-forever';
   };
   // Resolved the way the loot log does; the winner is not checked against sign-ups or reserves.
   const check = (award: AwardOperation): RejectCode | null => {
@@ -141,7 +144,11 @@ async function writeBatch(tx: Tx, { raidId, operations, env, officerId, received
   const carried = new Set(operations.flatMap((o) => (o.type === 'award' ? [o] : o.type === 'replace' ? [o.award] : [])));
   for (const op of operations) {
     const { outcome, changes } = applyOperation(state, op, { env, check }, { officerId, now: receivedAt });
-    if (outcome.status === 'rejected') await keepRejection(tx, op, outcome.code, officerId, receivedAt);
+    if (outcome.status === 'rejected') {
+      // Wowhead said so again just now, so the refusal's time moves on and keeps standing in for asking.
+      const renew = outcome.code === 'item-not-forever' && awardsIn([op]).some((a) => looked.get(a.item) === 'none');
+      await keepRejection(tx, op, outcome.code, officerId, receivedAt, renew);
+    }
     // Cached before the award that references it, even for a replacement held pending; never for a refused one.
     else if (op.type === 'award' || op.type === 'replace') await cacheItem(tx, op.type === 'award' ? op.item : op.award.item, items, cache, looked);
     for (const change of changes) await save(tx, raidId, change, names, receivedAt, change.kind === 'award' && !carried.has(change.award) ? null : via);
@@ -153,7 +160,7 @@ async function writeBatch(tx: Tx, { raidId, operations, env, officerId, received
 /** Saves an item Wowhead answered for, as the loot log does for an unlisted drop. */
 async function cacheItem(tx: Tx, id: number, listed: Set<number>, cache: Map<number, ItemSource>, looked: Looked) {
   const found = looked.get(id);
-  if (listed.has(id) || cache.has(id) || !found) return;
+  if (listed.has(id) || cache.has(id) || typeof found !== 'object') return;
   const data = { name: found.name, quality: found.quality, icon: found.icon, tooltipHtml: sanitizeTooltip(found.tooltip), fetchedAt: new Date() };
   // The source predicate keeps a Classic row saved meanwhile from being overwritten; the batch then runs again and refuses it.
   const saved = await tx.lootItem.upsert({ where: { id, source: 'FOREVER' }, create: { id, source: 'FOREVER', ...data }, update: data });
@@ -261,9 +268,16 @@ async function save(tx: Tx, raidId: string, change: Change, names: Names, now: D
   }
 }
 
-/** Kept for the raid's problems list (section 7.4); the same record refused again is listed once. */
-async function keepRejection(tx: Tx, op: Operation, code: RejectCode, deliveredById: string, receivedAt: Date) {
-  const earlier = await tx.lootOperationRejection.findMany({ where: { opId: op.id, code }, select: { payload: true } });
-  if (earlier.some((r) => samePayload(r.payload as unknown as Operation, op))) return;
+/**
+ * Kept for the raid's problems list (section 7.4); the same record refused again is listed once.
+ * `renew` moves that listing's time to now, when the refusal was just confirmed afresh.
+ */
+async function keepRejection(tx: Tx, op: Operation, code: RejectCode, deliveredById: string, receivedAt: Date, renew = false) {
+  const earlier = (await tx.lootOperationRejection.findMany({ where: { opId: op.id, code }, select: { id: true, payload: true } }))
+    .filter((r) => samePayload(r.payload as unknown as Operation, op));
+  if (earlier.length) {
+    if (renew) await tx.lootOperationRejection.updateMany({ where: { id: { in: earlier.map((r) => r.id) } }, data: { receivedAt } });
+    return;
+  }
   await tx.lootOperationRejection.create({ data: { raidId: op.raid, opId: op.id, code, payload: json(op), deliveredById, receivedAt } });
 }

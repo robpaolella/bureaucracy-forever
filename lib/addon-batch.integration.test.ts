@@ -437,6 +437,32 @@ describe.skipIf(process.env.ADDON_BATCH_INTEGRATION !== '1')('writing add-on ope
       expect(await awards()).toMatchObject([{ requestKey: NEW_AWARD.id, itemId: 18001 }]);
     });
 
+    it('renews a refusal Wowhead confirms again after a day, so the next paste still gets past the unknown items', async () => {
+      const unknown = Array.from({ length: LOOKUPS }, (_, i) => ({ ...AWARD, id: `aw-old${String(i).padStart(5, '0')}`, item: 18300 + i }));
+      unknown.forEach((a) => wowhead.answers.set(a.item, 'none'));
+      expect(statuses(await write(unknown))).toEqual(Array(LOOKUPS).fill('item-not-forever'));
+      await db.lootOperationRejection.updateMany({ data: { receivedAt: new Date(Date.now() - NOT_FOREVER_REUSE_MS - 60_000) } });
+      wowhead.answers.set(18001, 'Sample Drop');
+      const batch = [...unknown, { ...NEW_AWARD, item: 18001 }];
+      // A day later every unknown item is asked about again, which uses up the lookups; the answers renew the refusals.
+      expect(statuses(await write(batch))).toEqual([...Array(LOOKUPS).fill('item-not-forever'), 'item-lookup-failed']);
+      expect(await db.lootOperationRejection.count({ where: { code: 'item-not-forever' } })).toBe(LOOKUPS);
+      wowhead.asked = [];
+      expect(statuses(await write(batch))).toEqual([...Array(LOOKUPS).fill('item-not-forever'), 'recorded']);
+      expect(wowhead.asked).toEqual([18001]);
+    });
+
+    it('does not renew a refusal it only reused, so it is asked about again once the day is up', async () => {
+      wowhead.answers.set(18001, 'none');
+      expect(statuses(await write([OFF]))).toEqual(['item-not-forever']);
+      const stamp = new Date(Date.now() - NOT_FOREVER_REUSE_MS + 60_000);
+      await db.lootOperationRejection.updateMany({ data: { receivedAt: stamp } });
+      wowhead.asked = [];
+      expect(statuses(await write([OFF]))).toEqual(['item-not-forever']);
+      expect(wowhead.asked).toEqual([]);
+      expect(await db.lootOperationRejection.findMany({ select: { receivedAt: true } })).toEqual([{ receivedAt: stamp }]);
+    });
+
     it('asks Wowhead again about an item refused item-not-forever more than a day ago, or on another raid', async () => {
       wowhead.answers.set(18001, 'none');
       expect(statuses(await write([OFF]))).toEqual(['item-not-forever']);
