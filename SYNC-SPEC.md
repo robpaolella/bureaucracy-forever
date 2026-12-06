@@ -398,8 +398,10 @@ findings below are numbered as there).
 - **Coming back after a rollback.** Old code can switch a sign-up's character without clearing
   `chosenRole`, which would then count on the wrong character. So the 713 code ignores a stored
   choice the brought character's class can't play, and returning to it after a rollback during
-  which the old code ran starts with a one-off step: clear `chosenRole` on every sign-up whose
-  `updatedAt` is after the rollback's deploy, so those members choose again. S7's rollback notes
+  which the old code ran starts with a one-off step: clear `chosenRole` on every sign-up, so
+  everyone is back on the default and members who want another role choose again. (Old code
+  can move a sign-up's character without touching it, for example when a deleted alt falls
+  back to the main, so no narrower rule is safe.) S7's rollback notes
   (https://github.com/robpaolella/bureaucracy-forever/issues/721) carry the step.
 
 ---
