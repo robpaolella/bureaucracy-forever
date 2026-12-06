@@ -605,6 +605,9 @@ The upload in detail:
   raid it is for.
 - A body that isn't `{ "operations": [ ... ] }` is `400` `bad-request`; more than 100
   records is `413` `too-large` (7.6). Neither records anything.
+- A record answered `rejected` `item-lookup-failed` (section 4) is the one refusal worth
+  sending again: the helper keeps it and sends it in a later upload, where it is recorded
+  once Wowhead answers. Every other refusal is final for that payload.
 - A failure on the site's side is `500` `server-error`. Records answered before it may
   already be stored; the helper sends the same upload again, and those come back `replayed`.
 
