@@ -52,3 +52,19 @@ describe('TemplateForm requirements', () => {
     expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ requirements: { tank: 3, healer: 11, dps: 26 } }));
   });
 });
+
+describe('TemplateForm instance number note', () => {
+  const input = () => host.querySelector('input[inputmode=numeric]:not([type=number])') as HTMLInputElement;
+  const note = () => host.querySelector(`[id="${input().getAttribute('aria-describedby')}"]`)?.textContent;
+
+  it('warns while the field is empty, swaps to the hint for a number, and still saves empty', async () => {
+    await render();
+    expect(note()).toContain('Without an instance number');
+    await change(input(), '249');
+    expect(note()).toContain('Optional.');
+    await change(input(), '');
+    expect(note()).toContain('Without an instance number');
+    await submit();
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ instance: null }));
+  });
+});
