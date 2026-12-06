@@ -146,8 +146,15 @@ async function writeBatch(tx: Tx, { raidId, operations, env, officerId, received
 
   // The awards this batch itself carries, by identity: another award with the same id (a refused clash) is not one, and a
   // replacement held from an earlier batch comes from that batch's stored copy.
-  const carried = new Set(operations.flatMap((o) => (o.type === 'award' ? [o] : o.type === 'replace' ? [o.award] : [])));
-  for (const op of operations) {
+  // A replacement names its winner by character only when it has no `user`: pin the account that owns the
+  // character now, so a replacement held for a later original never goes to whoever owns that name then.
+  const pinned = operations.map((o): Operation => {
+    // One already received keeps its stored winner; sent again, it is compared as sent.
+    const owner = o.type === 'replace' && o.award.user === null && o.award.char !== null && !state.receipts.has(o.id) ? names.characters.get(o.award.char)?.userId : undefined;
+    return o.type === 'replace' && owner ? { ...o, award: { ...o.award, user: owner } } : o;
+  });
+  const carried = new Set(pinned.flatMap((o) => (o.type === 'award' ? [o] : o.type === 'replace' ? [o.award] : [])));
+  for (const op of pinned) {
     const { outcome, changes } = applyOperation(state, op, { env, check }, { officerId, now: receivedAt });
     if (outcome.status === 'rejected') {
       // A refusal's time is when Wowhead last said the item isn't Forever's: now when it just said so
@@ -203,6 +210,8 @@ async function loadState(tx: Tx, raidId: string, operations: Operation[]): Promi
   const receipts = await tx.lootOperation.findMany({
     where: { OR: [{ raidId }, { opId: { in: [...ids, ...carrying.map((r) => r.opId)] } }] },
     select: { opId: true, payload: true, status: true, deliveredById: true, receivedAt: true },
+    // Arrival order: a batch's records share receivedAt and were created in order (cuid ids increase).
+    orderBy: [{ receivedAt: 'asc' }, { id: 'asc' }],
   });
   return {
     raidId,

@@ -358,6 +358,33 @@ describe.skipIf(process.env.ADDON_BATCH_INTEGRATION !== '1')('writing add-on ope
     expect(await db.lootAward.findUnique({ where: { requestKey: NEW_AWARD.id } })).toMatchObject({ characterId: null, characterName: 'Bo Marsh', userId: 'u_bo' });
   });
 
+  it('does the same for a held replacement that names its winner by character only, and replays when sent again', async () => {
+    const byName = { ...NEW_AWARD, user: undefined };
+    const replace = { ...REPLACE, award: byName };
+    expect(statuses(await write([replace]))).toEqual(['pending']);
+    await db.character.update({ where: { name: 'Bo Marsh' }, data: { name: 'Bo Renamed' } });
+    await db.user.create({ data: { id: 'u_cy', discordId: 'd-u_cy', discordName: 'u_cy', characters: { create: { name: 'Bo Marsh', class: 'MAGE', spec: 'Fire', raidRole: 'RANGED' } } } });
+    expect(statuses(await write([replace, AWARD]))).toEqual(['replayed', 'voided']);
+    expect(await db.lootAward.findUnique({ where: { requestKey: NEW_AWARD.id } })).toMatchObject({ characterId: null, characterName: 'Bo Marsh', userId: 'u_bo' });
+  });
+
+  it('two voids held from one batch apply first-come when their award arrives later', async () => {
+    expect(statuses(await write([{ ...VOID, id: 'vd-zzzzzzzz', reason: 'first undo' }, { ...VOID, id: 'vd-aaaaaaaa', reason: 'second undo' }]))).toEqual(['pending', 'pending']);
+    expect(statuses(await write([AWARD]))).toEqual(['voided']);
+    expect(await db.lootAward.findUniqueOrThrow({ where: { requestKey: AWARD.id } })).toMatchObject({ voidReason: 'first undo' });
+  });
+
+  it('an award by chat line and by upload, in either order, is recorded once and replayed (9.5)', async () => {
+    const chat = { ...AWARD, user: undefined };
+    expect(statuses(await write([chat]))).toEqual(['recorded']);
+    expect(statuses(await write([{ ...AWARD, note: 'from the upload' }]))).toEqual(['replayed']);
+    await db.lootOperation.deleteMany();
+    await db.lootAward.deleteMany();
+    expect(statuses(await write([AWARD]))).toEqual(['recorded']);
+    expect(statuses(await write([chat], { via: 'helper' }))).toEqual(['replayed']);
+    expect(await db.lootAward.count()).toBe(1);
+  });
+
   it('waits for a loot-table edit holding the tier lock, as the loot log does', async () => {
     let release!: () => void;
     const hold = new Promise<void>((resolve) => { release = resolve; });
