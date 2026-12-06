@@ -20,6 +20,7 @@ import { LOOKUPS, NOT_FOREVER_REUSE_MS, writeOperationBatch } from './addon-batc
 import { parseOperation, type Operation } from './addon-operations';
 import { lockReserveTier } from './loot-blocks';
 import { hrAwardsFor } from './loot-data';
+import { loadProblems } from './helper-problems';
 
 // The worked examples of ADDON-SPEC.md section 4.3 (sample data).
 const RAID = 'cm9xr2k4a0001';
@@ -472,6 +473,11 @@ describe.skipIf(process.env.ADDON_BATCH_INTEGRATION !== '1')('writing add-on ope
       expect(statuses(await write([{ ...NEW_AWARD, item: 18001 }]))).toEqual(['item-not-forever']);
       expect(await db.lootOperationRejection.findMany({ select: { opId: true, receivedAt: true }, orderBy: { opId: 'asc' } })).toEqual([
         { opId: NEW_AWARD.id, receivedAt: answered }, { opId: AWARD.id, receivedAt: answered },
+      ]);
+      // The helper's problems list says so too (ADDON-SPEC 7.4).
+      expect((await loadProblems(RAID))?.rejected).toEqual([
+        { id: AWARD.id, code: 'item-not-forever', type: 'award', at: Math.floor(answered.getTime() / 1000) },
+        { id: NEW_AWARD.id, code: 'item-not-forever', type: 'award', at: Math.floor(answered.getTime() / 1000) },
       ]);
       // Once that day is up, Wowhead is asked again and now knows the item.
       await db.lootOperationRejection.updateMany({ data: { receivedAt: new Date(answered.getTime() - 2 * 60 * 60_000) } });
