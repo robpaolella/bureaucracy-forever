@@ -398,9 +398,8 @@ findings below are numbered as there).
 - **Coming back after a rollback.** Old code can switch a sign-up's character without clearing
   `chosenRole`, which would then count on the wrong character. So the 713 code ignores a stored
   choice the brought character's class can't play, and returning to it after a rollback during
-  which the old code ran clears `chosenRole` on every sign-up whose `updatedAt` is after the
-  rollback's deploy, in the deploy that brings 713 back, before it serves requests. Those
-  members choose again. S7's rollback notes
+  which the old code ran starts with a one-off step: clear `chosenRole` on every sign-up whose
+  `updatedAt` is after the rollback's deploy, so those members choose again. S7's rollback notes
   (https://github.com/robpaolella/bureaucracy-forever/issues/721) carry the step.
 
 ---
@@ -1177,8 +1176,10 @@ https://github.com/robpaolella/bureaucracy-forever/issues/713.
   - `queuedAt` is set to now when the role counted changes, as for members.
   - A core member an officer moves to another character loses the hold (`SWITCHED`) and keeps an
     ordinary slot, a Tentative too (as someone an officer moved in); officers get a `core_slot`
-    post, reason `switched`, outcome `kept`. A role-only change by an officer keeps the hold,
-    and the held slot counts in the new role.
+    post, reason `switched`, whose outcome is `kept` when the new character counts in the same
+    role, and otherwise what became of the old role's slot (`filled`, `open` or `over`), as for
+    any hold that ends. A role-only change by an officer keeps the hold, and the held slot
+    counts in the new role.
   - The answer, its source, "set by" and `movedOffAt` stay as they were. `raid.update` is
     queued when the post's counts change, as for any sign-up change.
   - Each real change queues one `raid.signup.changed` (§5) in the same transaction, saying
