@@ -438,6 +438,14 @@ describe.skipIf(process.env.ADDON_BATCH_INTEGRATION !== '1')('writing add-on ope
       expect(await awards()).toMatchObject([{ requestKey: NEW_AWARD.id, itemId: 18001 }]);
     });
 
+    it('lists a refusal for a Classic-cached item at the time the site received it', async () => {
+      const receivedAt = new Date(Date.now() - 60 * 60_000);
+      const results = await writeOperationBatch({ raidId: RAID, operations: [op({ ...AWARD, item: 17011 })], env: 'staging', officerId: 'officer-1', receivedAt, via: 'import' });
+      expect(statuses(results)).toEqual(['item-not-forever']);
+      expect((await loadProblems(RAID))?.rejected).toEqual([{ id: AWARD.id, code: 'item-not-forever', type: 'award', at: Math.floor(receivedAt.getTime() / 1000) }]);
+      expect(wowhead.asked).toEqual([]);
+    });
+
     it('renews a refusal Wowhead confirms again after a day, so the next paste still gets past the unknown items', async () => {
       const unknown = Array.from({ length: LOOKUPS }, (_, i) => ({ ...AWARD, id: `aw-old${String(i).padStart(5, '0')}`, item: 18300 + i }));
       unknown.forEach((a) => wowhead.answers.set(a.item, 'none'));
