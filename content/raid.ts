@@ -9,6 +9,7 @@ export const SUMMARY = {
   heading: 'Sign-ups',
   slotsFilled: 'slots filled',
   of: 'of',
+  classes: 'Classes on the roster',
   onStandby: (n: number) => `${n} on stand-by`,
   lockIn: 'Roster lock-in',
   lockInPending: 'Core members answer by then to keep their slot.',
@@ -113,7 +114,7 @@ export const ANSWER_LABEL = { accept: 'Accepted', tentative: 'Tentative', absent
 
 export const STANDBY = {
   heading: 'Stand-by',
-  ledeMember: 'Signed up but not in a slot. They get a message if a slot opens for them.',
+  ledeMember: 'Signed up but not in a slot. Members who accepted move onto the roster automatically when a slot opens, and get a message. Tentative members stay on stand-by until they accept.',
   ledeOfficer: 'Signed up but not in a slot, in line order for each role. The first Accept moves in when a slot opens; officers move Tentatives and socials.',
   empty: 'Nobody on stand-by.',
   social: 'Social',
@@ -131,10 +132,12 @@ export const MOVE_OFF = {
   social: 'Social',
   place: (n: number) => `Place ${n}`,
   after: (name: string) => `${name} gets a Discord message and stays on stand-by until an officer moves them back.`,
+  afterUnanswered: (name: string) => `${name} hasn't answered, so they get no message and stay unanswered. An officer can still answer for them.`,
   coreEnds: (name: string, character: string) => `${name}'s core slot with ${character} ends.`,
   nobody: (plural: string, role: string) => `Nobody is on stand-by for ${plural}, so the ${role} slot opens. The next ${role} who accepts takes it.`,
   cancel: 'Cancel',
   moved: (name: string, taker: string | null, role: string) => (taker ? `${name} moved to stand-by; ${taker} took the ${role} slot` : `${name} moved to stand-by; the ${role} slot is open`),
+  coreEnded: (name: string, taker: string | null, role: string) => (taker ? `${name}'s core slot ended; ${taker} took the ${role} slot` : `${name}'s core slot ended; the ${role} slot is open`),
 };
 
 /** "Over by N" for officers (SYNC-SPEC §3, §9.5): a role holding more members than slots. */

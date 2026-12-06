@@ -22,6 +22,13 @@ describe('profileUrl', () => {
   it('lowercases the name, joins it with a hyphen and uses the Forever namespace', () => {
     expect(profileUrl(' Sample  Name ')).toBe('https://us.api.blizzard.com/profile/wow/character/sample-name?namespace=profile-forever-us');
   });
+
+  it('ignores invisible characters and treats a non-breaking space as the separator', () => {
+    const plain = profileUrl('Sample Name');
+    expect(profileUrl('Sample\u00a0Name')).toBe(plain);
+    expect(profileUrl('Sam\u200bple Name\ufeff')).toBe(plain);
+    expect(profileUrl('Sample\u00adName\u200b ')).toBe('https://us.api.blizzard.com/profile/wow/character/samplename?namespace=profile-forever-us');
+  });
 });
 
 describe('lookupLevel', () => {

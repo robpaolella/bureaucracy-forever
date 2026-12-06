@@ -13,11 +13,11 @@ import { formatClock, nextOccurrence, WEEKDAY_NAMES, zonedParts, type Weekday } 
 import { SERIES } from '@/content/planner';
 
 type TemplateOption = { id: string; name: string; durationMin: number; requirements: Composition };
-type Props = { templates: TemplateOption[]; initial: SeriesInput; submitLabel: string; hint?: string; onSubmit: (input: SeriesInput) => Promise<string | null>; onCancel?: () => void };
+type Props = { /** The saved series being edited, so its own core characters load even when they can no longer sign up. */ seriesId?: string; templates: TemplateOption[]; initial: SeriesInput; submitLabel: string; hint?: string; onSubmit: (input: SeriesInput) => Promise<string | null>; onCancel?: () => void };
 
 const LENGTHS = [60, 90, 120, 150, 180, 210, 240, 270, 300];
 
-export function SeriesForm({ templates, initial, submitLabel, hint, onSubmit, onCancel }: Props) {
+export function SeriesForm({ seriesId, templates, initial, submitLabel, hint, onSubmit, onCancel }: Props) {
   const [input, setInput] = useState(initial);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -31,7 +31,7 @@ export function SeriesForm({ templates, initial, submitLabel, hint, onSubmit, on
   // The characters to pick from; a series has no time, so the notes are the sign-up ones only.
   useEffect(() => {
     let stale = false;
-    fetch('/api/roster', { credentials: 'same-origin' })
+    fetch(seriesId ? `/api/roster?seriesId=${encodeURIComponent(seriesId)}` : '/api/roster', { credentials: 'same-origin' })
       .then(async (res) => {
         if (!res.ok) throw new Error(String(res.status));
         return (await res.json()) as CoreOptions;
@@ -45,7 +45,7 @@ export function SeriesForm({ templates, initial, submitLabel, hint, onSubmit, on
     return () => {
       stale = true;
     };
-  }, []);
+  }, [seriesId]);
   const set = <K extends keyof SeriesInput>(k: K, v: SeriesInput[K]) => {
     setInput((s) => ({ ...s, [k]: v }));
     setError(null);
@@ -70,10 +70,12 @@ export function SeriesForm({ templates, initial, submitLabel, hint, onSubmit, on
   const additionError = additionCheck.ok ? (template ? raidNameError(template.name, addition) : null) : additionCheck.error;
   const preview = /^\d{2}:\d{2}$/.test(input.startTime) ? nextOccurrence(input.weekday as Weekday, input.startTime, GUILD_TIMEZONE) : null;
   // Lock-in can't be later than "Sign-ups close"; parseSeriesInput checks it again on save.
-  const lockInIssue = !Number.isInteger(lockHours) || lockHours < 0 || lockHours > MAX_LOCK_IN_HOURS
+  const lockInInRange = Number.isInteger(lockHours) && lockHours >= 0 && lockHours <= MAX_LOCK_IN_HOURS;
+  const lockInIssue = !lockInInRange
     ? `Roster lock-in is a whole number of hours, up to ${MAX_LOCK_IN_HOURS}.`
     : Number.isInteger(input.lockMinutesBefore) && input.lockMinutesBefore >= 0 ? lockInError(new Date(0), locksAtFor(new Date(0), input.lockMinutesBefore), lockHours) : null;
-  const lockAt = preview && !Number.isNaN(lockHours) && lockHours >= 0 ? new Date(preview.getTime() - lockHours * 3_600_000) : null;
+  // Only an in-range value: a huge one makes an invalid date that formatting throws on.
+  const lockAt = preview && lockInInRange ? new Date(preview.getTime() - lockHours * 3_600_000) : null;
   const lockInHint = lockAt
     ? SERIES.lockInHint(durationLabel(lockHours * 60), `${WEEKDAY_NAMES[zonedParts(lockAt, GUILD_TIMEZONE).weekday]} ${formatClock(lockAt, GUILD_TIMEZONE)} ${SERIES.guild}${viewer ? ` · ${formatClock(lockAt, viewer.zone)} ${SERIES.yours}` : ''}`)
     : SERIES.lockInHintBare;

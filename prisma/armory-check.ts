@@ -3,6 +3,7 @@
  *
  *   npx tsx prisma/armory-check.ts --settings <file> --key-test   prints `works` or `doesn't work`
  *   npx tsx prisma/armory-check.ts --settings <file> --lookup     status and level for two names
+ *   npx tsx prisma/armory-check.ts --settings <file> --name "First Last"   status and level for that name
  *
  * The settings file is JSON: { "clientId", "clientSecret", "testCharacter": "First Last" }.
  * `--lookup` looks up its testCharacter and a fixed made-up name, so one should answer 200 with
@@ -19,7 +20,7 @@ export const MADE_UP_NAME = 'Qzxvbrel Wyxqtorn';
 
 type Deps = { readFile: (path: string) => Promise<string>; fetch?: typeof fetch; print: (line: string) => void };
 
-const USAGE = 'usage: armory-check.ts --settings <file> (--key-test | --lookup)';
+const USAGE = 'usage: armory-check.ts --settings <file> (--key-test | --lookup | --name "First Last")';
 
 function describe(result: ArmoryResult): string {
   const status = result.status ?? 'none';
@@ -29,8 +30,13 @@ function describe(result: ArmoryResult): string {
 export async function runArmoryCheck(args: string[], deps: Deps): Promise<number> {
   const at = args.indexOf('--settings');
   const path = at >= 0 ? args[at + 1] : undefined;
-  const mode = args.includes('--key-test') ? 'key-test' : args.includes('--lookup') ? 'lookup' : null;
-  if (!path || path.startsWith('--') || !mode) { deps.print(USAGE); return 2; }
+  const nameAt = args.indexOf('--name');
+  const name = nameAt >= 0 ? args[nameAt + 1] : undefined;
+  const mode = args.includes('--key-test') ? 'key-test' : args.includes('--lookup') ? 'lookup' : nameAt >= 0 ? 'name' : null;
+  if (!path || path.startsWith('--') || !mode || (mode === 'name' && (!name || name.startsWith('--')))) {
+    deps.print(USAGE);
+    return 2;
+  }
 
   let clientId: unknown, clientSecret: unknown, testCharacter: unknown;
   try {
@@ -48,6 +54,13 @@ export async function runArmoryCheck(args: string[], deps: Deps): Promise<number
     const works = await client.checkKeys();
     deps.print(works ? 'works' : "doesn't work");
     return works ? 0 : 1;
+  }
+
+  if (mode === 'name') {
+    if (!(await client.checkKeys())) { deps.print("keys don't work"); return 1; }
+    const result = await client.lookupLevel(name!);
+    deps.print(describe(result));
+    return result.kind === 'found' ? 0 : 1;
   }
 
   if (typeof testCharacter !== 'string' || !testCharacter.trim()) {

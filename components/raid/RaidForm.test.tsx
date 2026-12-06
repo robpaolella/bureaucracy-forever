@@ -15,7 +15,7 @@ const initial = emptyRaidInput({}, new Date('2099-01-01T12:00:00Z'));
 let root: Root, host: HTMLDivElement;
 const onSubmit = vi.fn(async () => null);
 /** The officers-only character lookup the picker reads (app/api/roster GET), with sample characters. */
-const coreChar = (id: string, name: string, member: string, over: Record<string, unknown> = {}) => ({ id, name, member, userId: member, wowClass: 'priest', spec: 'Holy', role: 'healer', rank: 'raider', core: false, removalMovesToStandby: false, notes: [], ...over });
+const coreChar = (id: string, name: string, member: string, over: Record<string, unknown> = {}) => ({ id, name, member, userId: member, wowClass: 'priest', spec: 'Holy', role: 'healer', rank: 'raider', core: false, eligible: true, removalMovesToStandby: false, notes: [], ...over });
 const roster = { characters: [coreChar('mira', 'Mira Sollen', 'mira'), coreChar('oakley', 'Oakley Brin', 'addendum', { core: true })], lockInHours: 36 };
 const fetchMock = vi.fn();
 const answer = (body: unknown, ok = true) => fetchMock.mockResolvedValue({ ok, json: async () => body });
@@ -292,12 +292,20 @@ describe('RaidForm core members and roster lock-in', () => {
     expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ lockInHours: 0 }));
   });
 
-  it('refuses a lock-in that is not a whole number of hours', async () => {
+  it('refuses a lock-in that is not a whole number of hours, or is too big to be a time, without throwing', async () => {
     await render([mc], { initial: ready });
-    await change(lockIn(), '');
-    expect(host.textContent).toContain('Roster lock-in is a whole number of hours, up to 168.');
+    for (const value of ['9999999999', '1e400', '']) {
+      await change(lockIn(), value);
+      expect(host.textContent).toContain('Roster lock-in is a whole number of hours, up to 168.');
+      await submit();
+      expect(onSubmit).not.toHaveBeenCalled();
+    }
+    await change(lockIn(), '24');
+    expect(lockIn().getAttribute('aria-invalid')).toBeNull();
+    expect(host.textContent).not.toContain('Roster lock-in is a whole number of hours');
     await submit();
-    expect(onSubmit).not.toHaveBeenCalled();
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ lockInHours: 24 }));
   });
 
   it('shows "Couldn’t save that — try again." when the save is refused', async () => {

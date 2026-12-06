@@ -217,11 +217,20 @@ it('GET rejects signed-out and non-officer callers without reading the roster', 
 it('GET gives an officer the core options for a new raid, or for a raid at the time asked', async () => {
   mocks.coreOptions.mockResolvedValue({ characters: [], lockInHours: null });
   expect(await (await get()).json()).toEqual({ characters: [], lockInHours: null });
-  expect(mocks.coreOptions).toHaveBeenLastCalledWith(null, null);
+  expect(mocks.coreOptions).toHaveBeenLastCalledWith(null, null, null);
   await get('?raidId=r1&startsAt=2026-12-03T04:00:00.000Z&durationMin=180');
-  expect(mocks.coreOptions).toHaveBeenLastCalledWith('r1', { startsAt: new Date('2026-12-03T04:00:00.000Z'), durationMin: 180 });
+  expect(mocks.coreOptions).toHaveBeenLastCalledWith('r1', { startsAt: new Date('2026-12-03T04:00:00.000Z'), durationMin: 180 }, null);
   await get('?startsAt=nonsense&durationMin=180');
-  expect(mocks.coreOptions).toHaveBeenLastCalledWith(null, null);
+  expect(mocks.coreOptions).toHaveBeenLastCalledWith(null, null, null);
+});
+it('GET passes the series named to the options, and answers 404 for one that does not exist', async () => {
+  mocks.coreOptions.mockResolvedValue({ characters: [], lockInHours: null });
+  await get('?seriesId=s1');
+  expect(mocks.coreOptions).toHaveBeenLastCalledWith(null, null, 's1');
+  mocks.coreOptions.mockResolvedValue(null);
+  const response = await get('?seriesId=gone');
+  expect(response.status).toBe(404);
+  expect(await response.json()).toEqual({ error: 'No such series.' });
 });
 it('GET answers 404 for a raid that does not exist', async () => {
   mocks.coreOptions.mockResolvedValue(null);

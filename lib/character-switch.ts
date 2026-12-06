@@ -2,7 +2,7 @@ import 'server-only';
 
 import { db } from '@/lib/db';
 import type { Prisma } from '@/lib/generated/prisma/client';
-import { COMPOSITION_ROLES, type CompositionRole, type Role } from '@/lib/design/class-colors';
+import { COMPOSITION_ROLES, type CompositionRole, type Role, type WowClass } from '@/lib/design/class-colors';
 import { lootEnabled } from '@/lib/flags';
 import { blockedItemIds, lockReserveTier, winLimits } from '@/lib/loot-blocks';
 import { hrAwardsFor, signupAnswer } from '@/lib/loot-data';
@@ -33,9 +33,12 @@ const slotsBefore = new WeakMap<Tx, Map<string, SlotState | null>>();
 /**
  * Slot changes for one raid happen one at a time (SYNC-SPEC §7: two Accepts for the last slot
  * end with one slot and one stand-by). Lock order everywhere: the member's sign-up lock
- * (`lockSignup`), the reserve tier lock, this raid slot lock, then the sign-up rows. Every slot
- * change takes it before changing anything, so the first lock in a transaction also notes a
- * locked-in raid's slots as they were before the change.
+ * (`lockSignup`), the reserve tier lock, this raid slot lock, then the Raid row (an update or
+ * `lockOpenRaid`), then the sign-up rows. A change to several raids takes every slot lock, by
+ * ascending raid id, before any Raid row, also by ascending id (#657: the reverse order
+ * deadlocks against lock-in, edits and roster settlement). Every slot change takes it before
+ * changing anything, so the first lock in a transaction also notes a locked-in raid's slots as
+ * they were before the change.
  */
 export async function lockRaidSlots(tx: Tx, raidId: string) {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('raid-slots'), hashtext(${raidId}))`;
@@ -50,11 +53,11 @@ export async function lockRaidSlots(tx: Tx, raidId: string) {
 
 const SLOT_ROW = {
   id: true, userId: true, standing: true, response: true, queuedAt: true, movedOffAt: true,
-  character: { select: { id: true, name: true, raidRole: true } },
-  user: { select: { discordId: true, discordName: true, rank: true, inGuild: true, characters: { where: { isMain: true }, take: 1, select: { id: true, name: true, raidRole: true } } } },
+  character: { select: { id: true, name: true, class: true, spec: true, raidRole: true } },
+  user: { select: { discordId: true, discordName: true, rank: true, inGuild: true, characters: { where: { isMain: true }, take: 1, select: { id: true, name: true, class: true, spec: true, raidRole: true } } } },
 } as const;
 /** A sign-up as the slot rules see it; `characterId` is the brought character's (the main by fallback), `name` the member's server display name. */
-export type SlotRow = QueueRow & { userId: string; discordId: string; name: string; characterId: string | null; characterName: string | null };
+export type SlotRow = QueueRow & { userId: string; discordId: string; name: string; characterId: string | null; characterName: string | null; /** The brought character's class (lower case) and spec, for notes that name them. */ characterClass?: WowClass | null; characterSpec?: string | null };
 export type SlotRaid = { id: string; requirements: Prisma.JsonValue; startsAt: Date; status: string; cancelledAt: Date | null; discordThreadId: string | null; lockedInAt: Date | null };
 
 function slotRow(s: Prisma.SignupGetPayload<{ select: typeof SLOT_ROW }>): SlotRow {
@@ -62,6 +65,7 @@ function slotRow(s: Prisma.SignupGetPayload<{ select: typeof SLOT_ROW }>): SlotR
   return {
     id: s.id, userId: s.userId, standing: s.standing, response: signupAnswer(s.response).response, role: c ? (c.raidRole.toLowerCase() as Role) : null,
     rank: s.user.rank, queuedAt: s.queuedAt, movedOffAt: s.movedOffAt, inGuild: s.user.inGuild, discordId: s.user.discordId, name: s.user.discordName, characterId: c?.id ?? null, characterName: c?.name ?? null,
+    characterClass: c?.class ? (c.class.toLowerCase() as WowClass) : null, characterSpec: c?.spec ?? null,
   };
 }
 const ownRow = async (tx: Tx, raidId: string, userId: string) => {
@@ -183,7 +187,10 @@ export async function moveSignup(tx: Tx, input: { raidId: string; userId: string
   if (raid.cancelledAt || raid.status === 'DONE' || raid.status === 'CANCELLED') return { ok: false, status: 409, reason: MOVE_REASONS.over };
   const rows = await slotRows(tx, input.raidId);
   const row = rows.find((r) => r.userId === input.userId);
-  if (!row) return { ok: false, status: 404, reason: MOVE_REASONS.noRow };
+  // An unanswered core holder holds a slot without answering, and may have no row at all.
+  const hold = input.standing === 'BENCH' ? await ownHold(tx, raid.id, input.userId) : null;
+  const unansweredHold = hold && (!row || !holdsSlot(row)) && holdState(hold, row ?? null) === 'unanswered' ? hold : null;
+  if (!row && !unansweredHold) return { ok: false, status: 404, reason: MOVE_REASONS.noRow };
   const giveSlot = async (to: SlotRow): Promise<GivenSlot> => {
     await tx.signup.update({ where: { id: to.id }, data: { standing: 'ROSTER', movedOffAt: null } });
     to.standing = 'ROSTER';
@@ -192,10 +199,13 @@ export async function moveSignup(tx: Tx, input: { raidId: string; userId: string
     return { row: to, role: slotRole(to.role), byOfficer: true };
   };
   if (input.standing === 'ROSTER') {
+    if (!row) return { ok: false, status: 404, reason: MOVE_REASONS.noRow };
     if (row.standing === 'ROSTER') return { ok: true, changed: false };
     await giveSlot(row);
     return { ok: true, changed: true };
   }
+  if (unansweredHold) return moveUnansweredHold(tx, raid, rows, row, unansweredHold, input.replacementUserId, giveSlot);
+  if (!row) return { ok: false, status: 404, reason: MOVE_REASONS.noRow };
   if (!holdsSlot(row)) {
     if (row.standing === 'BENCH') return { ok: true, changed: false };
     return { ok: false, status: 409, reason: MOVE_REASONS.notAnswered };
@@ -212,6 +222,26 @@ export async function moveSignup(tx: Tx, input: { raidId: string; userId: string
   await enqueue('raid.standby.moved', { raidId: raid.id, discordId: row.discordId, characterName: row.characterName, role }, tx);
   const given = replacement ? [await giveSlot(replacement)] : [];
   await fillSlots(tx, raid, rows, replacement ? [freed] : [role, freed], now, { ended: [ended], given });
+  return { ok: true, changed: true };
+}
+
+/**
+ * Moving an unanswered core holder to stand-by: their hold ends (`OFFICER`) and the slot goes to
+ * the replacement or a fill. Their answer stays empty, so they get no "moved to stand-by" message
+ * (they aren't on stand-by); the row, made if they had none, keeps `movedOffAt` so they are never
+ * moved back automatically, as for a withdrawn answer. Call under the raid slot lock.
+ */
+async function moveUnansweredHold(tx: Tx, raid: SlotRaid, rows: SlotRow[], row: SlotRow | undefined, hold: Held, replacementUserId: string | null, giveSlot: (to: SlotRow) => Promise<GivenSlot>): Promise<MoveResult> {
+  const role = slotRole(hold.role);
+  const replacement = replacementUserId ? standbyLine(rows, role).find((r) => r.userId === replacementUserId) : null;
+  if (replacementUserId && !replacement) return { ok: false, status: 409, reason: MOVE_REASONS.replacement };
+  const now = new Date();
+  if (row) await tx.signup.update({ where: { id: row.id }, data: { movedOffAt: now } });
+  else await tx.signup.create({ data: { raidId: raid.id, userId: hold.userId, standing: 'ROSTER', response: null, source: 'WEB', movedOffAt: now } });
+  const { freed, ended } = await endOwnHold(tx, hold, row ?? null, 'officer', raid.lockedInAt !== null, now);
+  if (row) row.movedOffAt = now;
+  const given = replacement ? [await giveSlot(replacement)] : [];
+  await fillSlots(tx, raid, rows, [freed], now, { ended: [ended], given });
   return { ok: true, changed: true };
 }
 

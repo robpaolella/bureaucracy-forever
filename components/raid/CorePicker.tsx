@@ -136,13 +136,16 @@ function RoleWindow({ role, options, picked, onChange, slots, onClose }: WindowP
   const pickedSet = new Set(picked);
   const pickedByMember = new Map(options.filter((o) => pickedSet.has(o.id)).map((o) => [o.userId, o]));
   const q = query.trim().toLowerCase();
-  const all = options.filter((o) => compositionRole(o.role) === role && (o.rank !== 'social' || pickedSet.has(o.id))).sort((a, b) => a.name.localeCompare(b.name));
+  const all = options.filter((o) => compositionRole(o.role) === role && (o.eligible || pickedSet.has(o.id)) && (o.rank !== 'social' || pickedSet.has(o.id))).sort((a, b) => a.name.localeCompare(b.name));
   const rows = all.filter((o) => !q || o.name.toLowerCase().includes(q) || o.member.toLowerCase().includes(q));
   const count = all.filter((o) => pickedSet.has(o.id)).length;
 
   const toggle = (o: CoreOption, on: boolean) => {
-    if (on) onChange([...picked, o.id]);
-    else if (o.removalMovesToStandby) setConfirming(o.id);
+    if (on) {
+      // Ticking a box whose removal is being confirmed is Keep: it is still picked.
+      if (confirming === o.id) setConfirming(null);
+      else onChange([...picked, o.id]);
+    } else if (o.removalMovesToStandby) setConfirming(o.id);
     else onChange(picked.filter((id) => id !== o.id));
   };
 
@@ -194,11 +197,13 @@ function RoleWindow({ role, options, picked, onChange, slots, onClose }: WindowP
             <ul aria-label={names.plural} className="divide-y divide-line-faint rounded-card border border-line bg-ink-900">
               {rows.map((o) => {
                 const on = pickedSet.has(o.id);
+                // Unticked while its removal is being confirmed; still picked until Remove.
+                const checked = on && confirming !== o.id;
                 const other = !on ? pickedByMember.get(o.userId) : undefined;
                 return (
                   <li key={o.id} className="flex flex-col gap-2 px-3 py-1.5">
                     <label className={cn('flex min-h-11 items-center gap-3', other && 'opacity-60')}>
-                      <input type="checkbox" checked={on} disabled={!!other} onChange={(e) => toggle(o, e.target.checked)} className="h-4 w-4 shrink-0 accent-teal" />
+                      <input type="checkbox" checked={checked} disabled={!!other} onChange={(e) => toggle(o, e.target.checked)} className="h-4 w-4 shrink-0 accent-teal" />
                       <ClassAvatar name={o.name} wowClass={o.wowClass} />
                       <span className="flex min-w-0 flex-1 flex-col">
                         <span className="text-sm font-semibold [overflow-wrap:anywhere]" style={{ color: CLASS_COLORS[o.wowClass].onInk }}>

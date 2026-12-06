@@ -4,10 +4,28 @@ import { RaidSummary } from './RaidSummary';
 
 vi.mock('@/components/time/useViewerTimeZone', () => ({ useViewerTimeZone: () => null }));
 
-const base: Parameters<typeof RaidSummary>[0] = { taken: { tank: 3, healer: 12, dps: 23 }, requirements: { tank: 3, healer: 12, dps: 25 }, standby: 5, split: { web: 24, discord: 18 }, notes: null, cancelled: false, status: 'SCHEDULED', locksAt: '2030-01-02T02:00:00Z', core: false, lockedIn: false, lockInAt: '2030-01-01T04:00:00Z' };
+const nine = { warrior: 2, paladin: 0, hunter: 1, rogue: 0, priest: 0, shaman: 0, mage: 0, warlock: 0, druid: 0 };
+const base: Parameters<typeof RaidSummary>[0] = { classes: nine, taken: { tank: 3, healer: 12, dps: 23 }, requirements: { tank: 3, healer: 12, dps: 25 }, standby: 5, split: { web: 24, discord: 18 }, notes: null, cancelled: false, status: 'SCHEDULED', locksAt: '2030-01-02T02:00:00Z', core: false, lockedIn: false, lockInAt: '2030-01-01T04:00:00Z' };
 const render = (over: Partial<typeof base> = {}) => renderToStaticMarkup(<RaidSummary {...base} {...over} />);
 
 describe('RaidSummary', () => {
+  it('shows the class counts between the role bars and the stand-by line, in class colours, with zeros dimmed', () => {
+    const html = render();
+    expect(html).toContain('Classes on the roster');
+    expect(html.indexOf('Classes on the roster')).toBeGreaterThan(html.lastIndexOf('role="meter"'));
+    expect(html.indexOf('Classes on the roster')).toBeLessThan(html.indexOf('on stand-by'));
+    const order = ['Warrior', 'Paladin', 'Hunter', 'Rogue', 'Priest', 'Shaman', 'Mage', 'Warlock', 'Druid'].map((c) => html.indexOf(`>${c}</span>`));
+    expect(order.every((n, i) => n > 0 && (i === 0 || n > order[i - 1]))).toBe(true);
+    // A class with someone: name in its class colour, number bright and semibold.
+    expect(html).toContain('<span style="color:#C79C6E">Warrior</span>');
+    expect(html).toContain('tabular font-semibold text-fg">2<');
+    // A class with nobody: name dimmed toward the card, number muted.
+    expect(html).toContain('<span style="color:color-mix(in srgb, #F58CBA 85%, var(--ink-850))">Paladin</span>');
+    expect(html.match(/tabular text-fg-muted">0</g)).toHaveLength(7);
+    expect(html.match(/color-mix\(/g)).toHaveLength(7);
+    expect(html.match(/<span class="tabular[^"]*" style/g)).toBeNull();
+  });
+
   it('counts slots filled against the slots, with a meter and figures per role', () => {
     const html = render();
     expect(html).toContain('38');

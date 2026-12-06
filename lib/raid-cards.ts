@@ -73,6 +73,8 @@ export async function loadRaidCards(since: Date, viewerDiscordId: string | null)
       locksAt: card.locksAt,
       short: r.template?.short ?? null,
       onRoster: me?.standing === 'ROSTER',
+      coreHold: myCore !== undefined && myCore.releasedAt === null,
+      coreCharacterId: myCore !== undefined && myCore.releasedAt === null ? myCore.characterId : null,
       place: place && { ...place, answer: me?.response ?? null },
     };
   });

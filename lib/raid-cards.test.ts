@@ -30,6 +30,22 @@ describe('loadRaidCards slots filled', () => {
   });
 });
 
+describe('loadRaidCards coreHold', () => {
+  it('is true only for the viewer\u2019s own unreleased hold', async () => {
+    expect((await load(raid({ core: [core(1)] }))).coreHold).toBe(true);
+    expect((await load(raid({ core: [core(1, { releasedAt: new Date(0) })] }))).coreHold).toBe(false);
+    expect((await load(raid({ core: [core(2)] }))).coreHold).toBe(false);
+    expect((await load(raid({ core: [core(1)] }), null)).coreHold).toBe(false);
+  });
+
+  it('names the character the viewer’s active hold brings, and none otherwise', async () => {
+    expect((await load(raid({ core: [core(2), core(1)] }))).coreCharacterId).toBe('c1');
+    expect((await load(raid({ core: [core(1, { releasedAt: new Date(0) })] }))).coreCharacterId).toBeNull();
+    expect((await load(raid({ core: [core(2)] }))).coreCharacterId).toBeNull();
+    expect((await load(raid({ core: [core(1)] }), null)).coreCharacterId).toBeNull();
+  });
+});
+
 describe('loadRaidCards place', () => {
   it('says on the roster, with the answer it was worked out for', async () => {
     const card = await load(raid({ signups: [signup(1)] }));

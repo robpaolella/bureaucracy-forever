@@ -42,7 +42,7 @@ describe('StandbyCard', () => {
     expect([...healerNames()].map((n) => n.textContent)).toEqual(['Amy', 'Bob', 'Cy', 'Zoe']);
     expect(host.querySelector('ol')).toBeNull();
     expect(host.textContent).not.toContain('Place');
-    expect(host.textContent).toContain('Signed up but not in a slot. They get a message if a slot opens for them.');
+    expect(host.textContent).toContain('Signed up but not in a slot. Members who accepted move onto the roster automatically when a slot opens, and get a message. Tentative members stay on stand-by until they accept.');
   });
 
   it('shows officers each role in line order with "Place N" numbers', async () => {

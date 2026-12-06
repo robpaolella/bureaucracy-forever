@@ -246,4 +246,25 @@ describe.skipIf(process.env.OFFICER_MOVE_INTEGRATION !== '1')('officer moves on 
       expect((await jobs('raid.slot.given')).map((p) => (p as { discordId: string }).discordId).sort()).toEqual([id(3), id(4)]);
     }
   }, 60_000);
+
+  // #658: a withdrawal keeps the officer's move (SYNC-SPEC §7), and the tick's roster clean-up must too.
+  it('keeps a moved-off row through withdrawal and the tick, so a later Accept stays on stand-by even with room', async () => {
+    await seed(6, { standing: 'BENCH', response: 'ACCEPT', characterId: 'c6', queuedAt: at(99), movedOffAt: at(10) });
+    expect((await answer(6, { response: null })).status).toBe(200);
+    expect(await row(6)).toMatchObject({ standing: 'ROSTER', response: null, movedOffAt: expect.any(Date) });
+    expect((await runTick(new Date())).rosterRemoved).toBe(0);
+    expect(await row(6)).toMatchObject({ response: null, movedOffAt: expect.any(Date) });
+    await db.user.update({ where: { id: 'u6' }, data: { rank: 'RAIDER' } });
+    expect((await answer(6, { response: 'accept' })).status).toBe(200);
+    expect(await row(6)).toMatchObject({ standing: 'BENCH', response: 'ACCEPT', movedOffAt: expect.any(Date) });
+  });
+
+  it('still removes an unanswered, never-moved row of someone outside the roster', async () => {
+    await seed(6, { standing: 'ROSTER', response: null });
+    await seed(7, { standing: 'ROSTER', response: null, movedOffAt: at(10) });
+    await db.user.update({ where: { id: 'u7' }, data: { rank: 'SOCIAL' } });
+    expect((await runTick(new Date())).rosterRemoved).toBe(1);
+    expect(await row(6)).toBeNull();
+    expect(await row(7)).not.toBeNull();
+  });
 });

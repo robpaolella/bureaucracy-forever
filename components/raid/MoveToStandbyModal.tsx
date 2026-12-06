@@ -55,7 +55,9 @@ export function MoveToStandbyButton({ raidId, row, role, choices, next }: Props)
         setOpen(false);
         return;
       }
-      toast({ tone: 'ok', title: MOVE_OFF.moved(row.name, choices.find((c) => c.userId === picked)?.name ?? null, COMPOSITION_LABELS[role]) });
+      // An unanswered core member stays unanswered and off stand-by, so the toast must not say otherwise.
+      const taker = choices.find((c) => c.userId === picked)?.name ?? null;
+      toast({ tone: 'ok', title: (row.held ? MOVE_OFF.coreEnded : MOVE_OFF.moved)(row.name, taker, COMPOSITION_LABELS[role]) });
       setOpen(false);
       router.refresh();
     } catch {
@@ -109,7 +111,7 @@ export function MoveToStandbyButton({ raidId, row, role, choices, next }: Props)
               ))}
             </fieldset>
           )}
-          <p className="text-fg-3">{MOVE_OFF.after(row.name)}</p>
+          <p className="text-fg-3">{row.held ? MOVE_OFF.afterUnanswered(row.name) : MOVE_OFF.after(row.name)}</p>
         </div>
       </Modal>
     </>

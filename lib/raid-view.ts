@@ -10,6 +10,7 @@ import { countsForBars } from '@/lib/signup-rules';
 import { placement, type Place } from '@/lib/signup-placement';
 import { freeSlots } from '@/lib/signup-slots';
 import { SITE_URL } from '@/lib/config';
+import { lockInAt } from '@/lib/tick-rules';
 import { levelForBot } from '@/lib/character-level';
 
 type ViewerCharacter = { id: string; name: string; wowClass: string; spec: string; raidRole: string };
@@ -43,6 +44,9 @@ export type RaidView = {
   discord: { threadId: string | null; messageId: string | null };
   /** The officers' raid thread in #officer-chat, null until its first post's ack (SYNC-SPEC §8). */
   officerThreadId: string | null;
+  /** `startsAt − lockInHours` (ISO), and when lock-in ran (ISO), null until it has (SYNC-SPEC §4). */
+  lockInAt: string;
+  lockedInAt: string | null;
   url: string;
   /** Null when the viewer has no sign-up, which also means they cannot reserve. */
   /** `core`: the viewer's character on this raid's core list, `held` while the hold is active (SYNC-SPEC §4). */
@@ -54,7 +58,7 @@ export async function loadRaidView(id: string, viewerDiscordId: string | null): 
   const r = await db.raid.findUnique({
     where: { id },
     select: {
-      id: true, templateId: true, reservesAllowed: true, name: true, status: true, startsAt: true, locksAt: true, durationMin: true, notes: true, cancelReason: true, requirements: true, postedAt: true, discordThreadId: true, discordMessageId: true, officerThreadId: true,
+      id: true, templateId: true, reservesAllowed: true, name: true, status: true, startsAt: true, locksAt: true, durationMin: true, notes: true, cancelReason: true, requirements: true, postedAt: true, discordThreadId: true, discordMessageId: true, officerThreadId: true, lockInHours: true, lockedInAt: true,
       template: { select: { name: true, short: true, size: true } },
       series: { select: { postAheadDays: true } },
       core: { select: { userId: true, characterId: true, releasedAt: true, character: { select: { name: true, raidRole: true } } } },
@@ -105,6 +109,8 @@ export async function loadRaidView(id: string, viewerDiscordId: string | null): 
     slotsLeft: COMPOSITION_ROLES.some((role) => free[role] > 0),
     discord: { threadId: r.discordThreadId, messageId: r.discordMessageId },
     officerThreadId: r.officerThreadId,
+    lockInAt: lockInAt(r).toISOString(),
+    lockedInAt: r.lockedInAt?.toISOString() ?? null,
     url: `${SITE_URL}/members/calendar/${r.id}`,
     viewer: mine ? { standing: mine.standing, response: mine.response, ...placement(mine, corePlace), core, character: mine.character ? { ...viewerCharacter(mine.character), ...levelForBot(mine.character) } : null,
       ...(characters.length > 1 ? { characters: characters.map((c) => ({ ...viewerCharacter(c), isMain: c.isMain })) } : {}), ...viewerReserves({ id: r.id, startsAt: r.startsAt, hasLootTable }, mine.kinds, new Date(), lootEnabled()) } : null,

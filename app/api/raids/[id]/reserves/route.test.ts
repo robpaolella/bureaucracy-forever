@@ -56,7 +56,7 @@ beforeEach(() => {
   mocks.loot = true;
   for (const m of [mocks.raid, mocks.user, mocks.signup, mocks.items, mocks.awards, mocks.deleteMany, mocks.createMany, mocks.transaction]) m.mockReset();
   mocks.raid.mockResolvedValue({ startsAt: new Date(Date.now() + 24 * HOUR), cancelledAt: null, templateId: 't1', reservesAllowed: true });
-  mocks.user.mockResolvedValue({ id: 'u1', characters: [{ id: 'c1' }, { id: 'c2' }] });
+  mocks.user.mockResolvedValue({ id: 'u1', discordId: 'd1', characters: [{ id: 'c1' }, { id: 'c2' }] });
   mocks.signup.mockResolvedValue({ response: 'ACCEPT', character: { id: 'c1' }, user: { characters: [{ id: 'c1' }] } });
   mocks.switchCharacter.mockReset().mockResolvedValue({ ok: true, removed: [] });
   mocks.items.mockResolvedValue(new Set([100, 200, 300]));
@@ -88,6 +88,29 @@ describe('PUT /api/raids/[id]/reserves', () => {
       { kind: 'HR', itemId: 100, raidId: 'r1', userId: 'u1', characterId: 'c1', setById: null },
       { kind: 'SR', itemId: 200, raidId: 'r1', userId: 'u1', characterId: 'c1', setById: null },
     ]);
+  });
+
+  describe('switching character with picks kept', () => {
+    const WARNING = 'Switching to Triplicate gives up your core slot.';
+    it('sends the member\u2019s own switch without the go-ahead unless confirm is true', async () => {
+      await call({ ...BODY, characterId: 'c2' });
+      expect(mocks.switchCharacter.mock.calls[0][1]).toMatchObject({ characterId: 'c2', goAhead: { confirmed: false } });
+      await call({ ...BODY, characterId: 'c2', confirm: true });
+      expect(mocks.switchCharacter.mock.calls[1][1]).toMatchObject({ goAhead: { confirmed: true } });
+    });
+    it('refuses with the warning and needsConfirm, and saves nothing', async () => {
+      mocks.switchCharacter.mockResolvedValue({ ok: false, status: 409, reason: WARNING, needsConfirm: true });
+      const res = await call({ ...BODY, characterId: 'c2' });
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({ error: WARNING, needsConfirm: true });
+      expect(mocks.createMany).not.toHaveBeenCalled();
+    });
+    it('asks no go-ahead of an officer choosing for someone else, and rejects a non-boolean confirm', async () => {
+      mocks.session = { role: 'officer', discordId: 'd9' };
+      await call({ ...BODY, characterId: 'c2', forUserId: 'u1' });
+      expect(mocks.switchCharacter.mock.calls[0][1].goAhead).toBeUndefined();
+      expect((await call({ ...BODY, confirm: 'yes' })).status).toBe(400);
+    });
   });
 
   it.each([

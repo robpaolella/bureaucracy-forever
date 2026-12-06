@@ -13,6 +13,7 @@ import type { RemovedReserve } from '@/lib/character-switch';
 import type { ReserveTargetRow, ReserveWindowData } from '@/lib/loot-data';
 import { draftPickFor, reserveHolders } from '@/lib/loot-rules';
 import { promptsReserves, raidDate, type RaidResponse } from '@/lib/raids';
+import { GiveUpSlotModal } from '@/components/raid/GiveUpSlotModal';
 import { ReservePicker } from './ReservePicker';
 
 type WindowRaid = { id: string; name: string; startsAt: string };
@@ -29,6 +30,9 @@ type Props = {
   confirm?: Confirm;
   notify: (toast: ToastData) => void;
 };
+
+/** A character change the server won't make without the member's go-ahead: the warning, and what Keep and Confirm do. */
+type GiveUpAsk = { text: string; onKeep: () => void; onConfirm: () => void };
 
 type Draft = { userId: string; characterId: string; hr: number | null; sr: number | null };
 
@@ -56,6 +60,7 @@ export function ReserveWindow({ open, onClose, raid, data, targetId, confirm, no
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [lockedUser, setLockedUser] = useState<string | null>(null);
+  const [giveUp, setGiveUp] = useState<GiveUpAsk | null>(null);
   const [openings, setOpenings] = useState(0);
   const [wasOpen, setWasOpen] = useState(false);
   const formId = useId();
@@ -68,6 +73,7 @@ export function ReserveWindow({ open, onClose, raid, data, targetId, confirm, no
       setDraft(draftFor(targets, targetId));
       setError(null);
       setLockedUser(null);
+      setGiveUp(null);
       setOpenings((n) => n + 1);
     }
   }
@@ -79,8 +85,9 @@ export function ReserveWindow({ open, onClose, raid, data, targetId, confirm, no
 
   const target = draft && targets.find((t) => t.userId === draft.userId);
 
-  async function save(e: FormEvent) {
-    e.preventDefault();
+  /** `confirmed`: the member agreed to give up a slot. `picksSaved`: the picks are already cleared, so only the character switch is sent again. */
+  async function save(e?: FormEvent, confirmed = false, picksSaved = false) {
+    e?.preventDefault();
     if (busy || !draft || !target) return;
     if (draft.hr !== null && draft.hr === draft.sr) {
       setError(RESERVES.sameItem);
@@ -91,7 +98,7 @@ export function ReserveWindow({ open, onClose, raid, data, targetId, confirm, no
     const cleared = draft.hr === null && draft.sr === null;
     const originalCharacter = draftFor(targets, target.userId)!.characterId;
     const switchAfterClear = cleared && draft.characterId !== originalCharacter;
-    let picksCleared = false;
+    let picksCleared = picksSaved;
     const fail = (reason: string, status?: number) => {
       if (status === 409 && /^(Sign-ups are (closed|locked)|Reserves are locked)\./.test(reason)) {
         setLockedUser(target.userId);
@@ -103,38 +110,58 @@ export function ReserveWindow({ open, onClose, raid, data, targetId, confirm, no
       }
       setError(picksCleared ? RESERVES.switchFailed(reason) : reason);
     };
+    const done = (removed: RemovedReserve[]) => {
+      notify({ tone: 'ok', title: cleared ? RESERVES.cleared : target.self ? RESERVES.saved : RESERVES.savedFor(target.name),
+        detail: removed.length ? removed.map((r) => RESERVES.removed(r.kind, r.itemName, r.reason)).join(' ') : undefined });
+      onClose();
+      router.refresh();
+    };
     try {
-      const res = await fetch(`/api/raids/${raid.id}/reserves`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'same-origin',
-        body: JSON.stringify({ characterId: draft.characterId, hr: draft.hr, sr: draft.sr, forUserId: target.self ? undefined : target.userId }),
-      });
-      const result = (await res.json().catch(() => null)) as { error?: string; removed?: RemovedReserve[] } | null;
-      if (!res.ok) {
-        fail(result?.error ?? SAVE_FAILED, res.status);
-        return;
+      let removed: RemovedReserve[] = [];
+      if (!picksSaved) {
+        const res = await fetch(`/api/raids/${raid.id}/reserves`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
+          body: JSON.stringify({ characterId: draft.characterId, hr: draft.hr, sr: draft.sr, forUserId: target.self ? undefined : target.userId, ...(confirmed && { confirm: true }) }),
+        });
+        const result = (await res.json().catch(() => null)) as { error?: string; needsConfirm?: boolean; removed?: RemovedReserve[] } | null;
+        if (!res.ok) {
+          if (res.status === 409 && result?.needsConfirm === true && result.error) {
+            // Nothing was saved: Keep leaves the window as it was, Confirm sends the same save again.
+            setGiveUp({ text: result.error, onKeep: () => setGiveUp(null), onConfirm: () => { setGiveUp(null); void save(undefined, true); } });
+            return;
+          }
+          fail(result?.error ?? SAVE_FAILED, res.status);
+          return;
+        }
+        removed = result?.removed ?? [];
       }
-      let removed = result?.removed ?? [];
       if (switchAfterClear) {
         // Clearing never switches characters. Keep that successful save even if the switch fails.
         picksCleared = true;
         const switched = await fetch(`/api/raids/${raid.id}/signup/character`, {
           method: 'PUT', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
-          // Goes ahead even when it gives up the slot, until the go-ahead warning is drawn (#620).
-          body: JSON.stringify({ characterId: draft.characterId, forUserId: target.self ? undefined : target.userId, confirm: true }),
+          body: JSON.stringify({ characterId: draft.characterId, forUserId: target.self ? undefined : target.userId, ...(confirmed && { confirm: true }) }),
         });
-        const answer = (await switched.json().catch(() => null)) as { error?: string; removed?: RemovedReserve[] } | null;
+        const answer = (await switched.json().catch(() => null)) as { error?: string; needsConfirm?: boolean; removed?: RemovedReserve[] } | null;
         if (!switched.ok) {
+          if (switched.status === 409 && answer?.needsConfirm === true && answer.error) {
+            // The cleared picks stay saved. Keep leaves the character as it was; Confirm sends only the switch again.
+            const kept = removed;
+            setGiveUp({
+              text: answer.error,
+              onKeep: () => { setGiveUp(null); setDraft({ ...draft, characterId: originalCharacter }); done(kept); },
+              onConfirm: () => { setGiveUp(null); void save(undefined, true, true); },
+            });
+            return;
+          }
           fail(answer?.error ?? SAVE_FAILED, switched.status);
           return;
         }
         removed = [...removed, ...(answer?.removed ?? [])];
       }
-      notify({ tone: 'ok', title: cleared ? RESERVES.cleared : target.self ? RESERVES.saved : RESERVES.savedFor(target.name),
-        detail: removed.length ? removed.map((r) => RESERVES.removed(r.kind, r.itemName, r.reason)).join(' ') : undefined });
-      onClose();
-      router.refresh();
+      done(removed);
     } catch {
       if (picksCleared) {
         router.refresh();
@@ -154,6 +181,7 @@ export function ReserveWindow({ open, onClose, raid, data, targetId, confirm, no
   }
 
   return (
+    <>
     <Modal
       open={open}
       onClose={() => { if (!busy) onClose(); }}
@@ -211,6 +239,8 @@ export function ReserveWindow({ open, onClose, raid, data, targetId, confirm, no
         </form>
       )}
     </Modal>
+    {giveUp && <GiveUpSlotModal warning={giveUp} onKeep={giveUp.onKeep} onConfirm={giveUp.onConfirm} />}
+    </>
   );
 }
 

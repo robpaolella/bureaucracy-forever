@@ -148,6 +148,14 @@ describe('RaidResponseControl character question', () => {
     expect(dialog().textContent).toContain('Warrior · Protection · Tank');
   });
 
+  it('brings the core character with no question when the member has an active core hold', async () => {
+    fetcher.mockResolvedValue(response(200, { response: 'accept', characterId: 'alt', counts: card().counts }));
+    await render({ raid: card({ mine: null, signupRole: undefined, coreHold: true }), broughtId: null });
+    await click(button('Accept'));
+    expect(dialog().open).toBe(false);
+    expect(bodyOf()).toEqual({ response: 'accept' });
+  });
+
   it('cancelling writes nothing and keeps the answer', async () => {
     await render(unanswered);
     await click(button('Accept'));

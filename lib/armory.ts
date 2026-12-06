@@ -49,7 +49,9 @@ export function armorySettings(env: Record<string, string | undefined> = process
 
 /** "First Last" → `/profile/wow/character/first-last?namespace=profile-forever-us`. */
 export function profileUrl(name: string): string {
-  const slug = name.trim().toLowerCase().split(/\s+/).map(encodeURIComponent).join('-');
+  // Invisible format characters (zero-width space, soft hyphen, BOM) would end up in the path and
+  // 404; spaces of any kind, a non-breaking one included, count as the one separator.
+  const slug = name.normalize('NFC').replace(/\p{Cf}/gu, '').trim().toLowerCase().split(/\s+/).map(encodeURIComponent).join('-');
   return `${ARMORY_API_ORIGIN}/profile/wow/character/${slug}?namespace=${ARMORY_NAMESPACE}`;
 }
 
