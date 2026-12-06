@@ -57,8 +57,11 @@ export type Change = {
   /** The answer after it, and where placeAnswer puts it. */
   response: RaidResponse;
   standing: Standing;
-  /** The character the row brings after it, and the role the sign-up then counts in. */
-  character: { name: string; role: CompositionRole | null };
+  /**
+   * The character the row brings after it, and the role the sign-up then counts in. `roleOnly`:
+   * the same character in another role; `chosen`: another character in a role that isn't its own.
+   */
+  character: { name: string; role: CompositionRole | null; roleOnly?: boolean; chosen?: boolean };
 };
 
 /**
@@ -75,7 +78,9 @@ export function goAheadWarning({ before, response, standing, character }: Change
   if (response === 'tentative' && before.response !== 'tentative') return `Switching to Tentative gives up your ${SLOT[held]} slot. It may go to someone on stand-by.`;
   const to = character.role;
   if (!to) return null;
-  return `${ROLES[to]} are full. Bringing ${character.name} gives up your ${SLOT[held]} slot, and you'll go on stand-by for ${ROLES[to]}.`;
+  if (character.roleOnly) return `${ROLES[to]} are full. Switching to ${SLOT[to]} gives up your ${SLOT[held]} slot, and you'll go on stand-by for ${ROLES[to]}.`;
+  const as = character.chosen ? ` as ${A_ROLE[to]}` : '';
+  return `${ROLES[to]} are full. Bringing ${character.name}${as} gives up your ${SLOT[held]} slot, and you'll go on stand-by for ${ROLES[to]}.`;
 }
 
 /**
@@ -85,4 +90,9 @@ export function goAheadWarning({ before, response, standing, character }: Change
 export function coreWarning(kind: 'declined' | 'switched', coreName: string, broughtName: string): string {
   if (kind === 'declined') return `Declining gives up your core slot with ${coreName}. It may go to someone else, and it won't come back if you change your mind.`;
   return `Bringing ${broughtName} gives up your core slot with ${coreName}. ${broughtName} signs up like anyone else, and the core slot won't come back if you change your mind.`;
+}
+
+/** The go-ahead warning for choosing a full role for the core character (SYNC-SPEC §8, Warning texts, 713). */
+export function coreRoleWarning(coreName: string, role: CompositionRole): string {
+  return `Switching to ${SLOT[role]} gives up your core slot with ${coreName}. ${ROLES[role]} are full, so you'll go on stand-by for ${ROLES[role]}, and the core slot won't come back if you change your mind.`;
 }

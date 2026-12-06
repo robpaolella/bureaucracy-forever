@@ -139,4 +139,14 @@ describe('the role a sign-up counts in (#716)', () => {
     expect(section(html, 'Healer')).toContain('Sample Bark');
     expect(section(html, 'Tank')).not.toContain('Sample Bark');
   });
+
+  it('shows officers Healers over by 1 when a core member who answered as Tank withdraws after their Healer slot was filled (#717)', async () => {
+    viewer(9, 'officer');
+    const core = [{ userId: 'u1', characterId: 'c1', releasedAt: null, character: { ...char('c1', 'Sample Bark', 'HEALER'), class: 'DRUID', spec: 'Restoration' }, user: { discordId: 'd1', discordName: 'member1' } }];
+    mocks.raid.mockResolvedValue(pageRaid({ requirements: { tank: 1, healer: 1, dps: 0 }, core, signups: [bark({ response: null }), signup(2)] }));
+    const healers = section(await render(), 'Healer');
+    expect(healers).toContain('Sample Bark');
+    expect(healers).toContain('Healer 2');
+    expect(healers).toContain('Over by 1');
+  });
 });

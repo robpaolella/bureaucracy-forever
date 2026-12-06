@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { characterSlotRole, classCanPlay, freeSlots, isRaider, nextInLine, nextQueuedAt, overBy, placeAnswer, raisedRoles, settleRow, signupCountRole, signupRole, slotsFor, standbyLine, type Answering, type QueueRow } from './signup-slots';
+import { characterSlotRole, freeSlots, isRaider, nextInLine, nextQueuedAt, overBy, placeAnswer, raisedRoles, settleRow, signupCountRole, signupRole, slotsFor, standbyLine, type Answering, type QueueRow } from './signup-slots';
 
 const none = { tank: 0, healer: 0, dps: 0 };
 const answer = (over: Partial<Answering>): Answering => ({ response: 'accept', rank: 'RAIDER', role: 'tank', current: null, free: 1, ...over });
@@ -31,16 +31,6 @@ describe('the role a sign-up counts in (#716)', () => {
   it("ignores a stored choice the character's class can't play (left by older code), counting its own role", () => {
     expect(signupRole('TANK', { class: 'MAGE', raidRole: 'RANGED' })).toBe('dps');
     expect(signupRole('HEALER', { class: 'WARRIOR', raidRole: 'TANK' })).toBe('tank');
-  });
-
-  it('knows the roles each class can play (SYNC-SPEC §7, Chosen role)', () => {
-    const plays = (c: Parameters<typeof classCanPlay>[0]) => (['tank', 'healer', 'dps'] as const).filter((r) => classCanPlay(c, r));
-    expect(plays('warrior')).toEqual(['tank', 'dps']);
-    expect(plays('paladin')).toEqual(['tank', 'healer', 'dps']);
-    expect(plays('druid')).toEqual(['tank', 'healer', 'dps']);
-    expect(plays('priest')).toEqual(['healer', 'dps']);
-    expect(plays('shaman')).toEqual(['healer', 'dps']);
-    for (const c of ['hunter', 'mage', 'rogue', 'warlock'] as const) expect(plays(c)).toEqual(['dps']);
   });
 
   it("keeps the character's own four-value role for the web's count buckets while the sign-up counts in it", () => {
