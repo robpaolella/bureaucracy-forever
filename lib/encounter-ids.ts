@@ -458,7 +458,7 @@ export type BossNameCheck =
   | { kind: 'unchecked'; reason: 'no-instance' | 'not-listed' }
   | { kind: 'checked'; flagged: string[]; unmatched: string[] };
 
-/** Compares each non-trash row's name with the game's encounter names for the instance (same comparison as `encounterId`; a name the map has twice counts as matched). */
+/** Compares each non-trash row's name with the game's encounter names for the instance (same comparison as `encounterId`; a name the map has twice counts as matched, and is listed when no row uses it). */
 export function checkBossNames(instance: number | null | undefined, rows: { name: string; isTrash: boolean }[]): BossNameCheck {
   if (!instance) return { kind: 'unchecked', reason: 'no-instance' };
   const names = ENCOUNTERS[instance];
@@ -468,5 +468,7 @@ export function checkBossNames(instance: number | null | undefined, rows: { name
   const duplicates = new Set((DUPLICATE_NAMES[instance] ?? []).map(key));
   const flagged = bosses.filter((row) => !known.has(key(row.name)) && !duplicates.has(key(row.name))).map((row) => row.name);
   const used = new Set(bosses.map((row) => key(row.name)));
-  return { kind: 'checked', flagged, unmatched: names.map(([name]) => name).filter((name) => !used.has(key(name))) };
+  // The game's names: the map's single-id rows, then the ones it has twice, each once.
+  const game = [...new Map([...names.map(([name]) => name), ...(DUPLICATE_NAMES[instance] ?? [])].map((name) => [key(name), name])).values()];
+  return { kind: 'checked', flagged, unmatched: game.filter((name) => !used.has(key(name))) };
 }

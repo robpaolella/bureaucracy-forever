@@ -7,7 +7,7 @@ import { ADDON_HEAD } from '@/components/addon/copy';
 import { ToastHost } from '@/components/ui';
 import { getAddonRelease, getHelperRelease } from '@/lib/addon-release';
 import { lootEnabled } from '@/lib/flags';
-import { HELPER_KEY_NAME_MAX, listHelperKeys } from '@/lib/helper-keys';
+import { listHelperKeys } from '@/lib/helper-keys';
 import { getSession } from '@/lib/session';
 
 export const metadata: Metadata = { title: ADDON_HEAD.title, robots: { index: false, follow: false } };
@@ -33,7 +33,7 @@ export default async function AddonPage() {
           <GetAddon found={release} />
           <GetHelper found={helperRelease} />
         </div>
-        <HelperKeys keys={keys} nameMax={HELPER_KEY_NAME_MAX} />
+        <HelperKeys keys={keys} />
       </div>
     </ToastHost>
   );

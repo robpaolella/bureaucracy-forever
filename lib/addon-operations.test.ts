@@ -73,6 +73,20 @@ describe('samePayload', () => {
     expect(samePayload(op(AWARD), reordered)).toBe(true);
     expect(samePayload(op(AWARD), op({ ...AWARD, roll: 90 }))).toBe(false);
   });
+
+  it('matches the same award by chat line, which never carries user or note (9.2), in either order', () => {
+    const upload = op({ ...AWARD, note: 'from the upload' });
+    const chat = { ...AWARD, user: undefined };
+    expect(samePayload(upload, op(chat))).toBe(true);
+    expect(samePayload(op(chat), upload)).toBe(true);
+    const chatNew = { ...NEW_AWARD, user: undefined };
+    expect(samePayload(op(REPLACE), op({ ...REPLACE, award: chatNew }))).toBe(true);
+    expect(samePayload(op({ ...REPLACE, award: chatNew }), op(REPLACE))).toBe(true);
+    // Fields both sides carry still have to agree.
+    expect(samePayload(upload, op({ ...AWARD, note: 'another note' }))).toBe(false);
+    expect(samePayload(op(AWARD), op({ ...AWARD, user: 'u_other' }))).toBe(false);
+    expect(samePayload(op(chat), op({ ...chat, sender: 'Somebody Else' }))).toBe(false);
+  });
 });
 
 // One test per row of the table in ADDON-SPEC section 4.2, with its outcome word.
@@ -114,6 +128,25 @@ describe('arrival order (ADDON-SPEC section 4.2)', () => {
     // A void always wins over a later upload of the same award.
     expect(run(state, AWARD).outcome).toEqual({ status: 'replayed' });
     expect(award(state)?.voided).toBe(true);
+  });
+
+  it('the same award by chat line then by upload, or the other way round, is replayed (9.5)', () => {
+    const chat = { ...AWARD, user: undefined };
+    for (const [first, second] of [[chat, AWARD], [AWARD, chat]]) {
+      const state = fresh();
+      expect(run(state, first).outcome).toEqual({ status: 'recorded' });
+      expect(run(state, second).outcome).toEqual({ status: 'replayed' });
+    }
+  });
+
+  it('two pending voids from one batch apply in the order they arrived, whatever their ids', () => {
+    const state = fresh();
+    const now = new Date(1_800_000_000_000);
+    for (const v of [{ ...VOID, id: 'vd-zzzzzzzz', reason: 'first undo' }, { ...VOID, id: 'vd-aaaaaaaa', reason: 'second undo' }]) {
+      applyOperation(state, op(v), { env: 'staging' }, { officerId: 'officer-1', now });
+    }
+    const { changes } = applyOperation(state, op(AWARD), { env: 'staging' }, { officerId: 'officer-1', now });
+    expect(changes.find((c) => c.kind === 'void')).toMatchObject({ reason: 'first undo' });
   });
 
   it('award | the same award (same id, same payload) | Nothing changes (replayed)', () => {

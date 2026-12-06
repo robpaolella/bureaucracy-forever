@@ -26,12 +26,12 @@ it('makes keys of bfh_ plus 32 random bytes in base64url', () => {
   expect(hashHelperKey('bfh_x')).toMatch(/^[0-9a-f]{64}$/);
 });
 
-it('trims the name and refuses a blank one or one over 40 characters', () => {
+it('trims the name and refuses a blank one or one over 60 characters', () => {
   expect(helperKeyName('  Raid laptop  ')).toEqual({ ok: true, name: 'Raid laptop' });
-  expect(helperKeyName('x'.repeat(40))).toEqual({ ok: true, name: 'x'.repeat(40) });
-  expect(helperKeyName('é'.repeat(40))).toMatchObject({ ok: true });
+  expect(helperKeyName('x'.repeat(60))).toEqual({ ok: true, name: 'x'.repeat(60) });
+  expect(helperKeyName('é'.repeat(60))).toMatchObject({ ok: true });
   for (const blank of ['', '   ', undefined, null, 7]) expect(helperKeyName(blank)).toEqual({ ok: false, status: 400, error: 'Give the key a name.' });
-  expect(helperKeyName('x'.repeat(41))).toEqual({ ok: false, status: 400, error: 'Keep the name to 40 characters or fewer.' });
+  expect(helperKeyName('x'.repeat(61))).toEqual({ ok: false, status: 400, error: 'Keep the name to 60 characters or fewer.' });
 });
 
 it('creates a key, returning the plain key once and storing only its hash', async () => {
@@ -47,7 +47,7 @@ it('creates a key, returning the plain key once and storing only its hash', asyn
 
 it('refuses a bad name before writing anything', async () => {
   expect(await createHelperKey(session('officer'), ' ')).toMatchObject({ ok: false, status: 400 });
-  expect(await createHelperKey(session('officer'), 'x'.repeat(41))).toMatchObject({ ok: false, status: 400 });
+  expect(await createHelperKey(session('officer'), 'x'.repeat(61))).toMatchObject({ ok: false, status: 400 });
   expect(mocks.upsert).not.toHaveBeenCalled();
   expect(mocks.create).not.toHaveBeenCalled();
 });
