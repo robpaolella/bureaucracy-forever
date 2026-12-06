@@ -41,8 +41,8 @@ function LastUsed({ at }: { at: string | null }) {
 }
 
 /** Helper keys: create (shown once), the officer's own list, revoke with a confirmation. */
-/** `nameMax` comes from the page: lib/helper-keys is server-only. */
-export function HelperKeys({ keys, nameMax }: { keys: KeyView[]; nameMax: number }) {
+/** A name over the limit is refused by the server with the field's error, never cut off while typing. */
+export function HelperKeys({ keys }: { keys: KeyView[] }) {
   const toast = useToast();
   const [name, setName] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -93,7 +93,7 @@ export function HelperKeys({ keys, nameMax }: { keys: KeyView[]; nameMax: number
       <form onSubmit={create} noValidate className="flex max-w-[720px] flex-col gap-3 rounded-card border border-line bg-ink-900 p-4 md:p-[17px]">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
           <Field label={COPY.nameLabel} hint={COPY.nameHint} error={error ? <span role="alert">{error}</span> : undefined} className="min-w-0 flex-1">
-            <Input value={name} maxLength={nameMax} autoComplete="off" onChange={(event) => { setName(event.target.value); setError(null); }} />
+            <Input value={name} autoComplete="off" onChange={(event) => { setName(event.target.value); setError(null); }} />
           </Field>
           <Button type="submit" loading={busy} className="max-sm:w-full sm:mt-[26px]">{COPY.create}</Button>
         </div>

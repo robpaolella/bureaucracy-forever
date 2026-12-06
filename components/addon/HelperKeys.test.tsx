@@ -23,7 +23,7 @@ beforeEach(() => {
   root = createRoot(host);
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); });
-const render = (keys: KeyView[]) => act(async () => root.render(<HelperKeys keys={keys} nameMax={40} />));
+const render = (keys: KeyView[]) => act(async () => root.render(<HelperKeys keys={keys} />));
 const type = async (value: string) => {
   const input = host.querySelector('input')!;
   await act(async () => {
@@ -77,6 +77,18 @@ describe('HelperKeys', () => {
     await submit();
     expect(host.querySelector('[role="alert"]')?.textContent).toBe('Give the key a name.');
     expect(host.querySelector('input')!.getAttribute('aria-invalid')).toBe('true');
+  });
+
+  it('sends a long name whole and shows the server\'s refusal in the field, never cutting it while typing', async () => {
+    const long = 'Raid night laptop in the guild hall office, upstairs by the window';
+    m.create.mockResolvedValue({ ok: false, error: 'Keep the name to 60 characters or fewer.' });
+    await render([]);
+    await type(long);
+    expect(host.querySelector('input')!.hasAttribute('maxlength')).toBe(false);
+    await submit();
+    expect(m.create).toHaveBeenCalledWith(long);
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe('Keep the name to 60 characters or fewer.');
+    expect(host.querySelector('input')!.value).toBe(long);
   });
 
   it('shows the new key once, and Done clears it', async () => {

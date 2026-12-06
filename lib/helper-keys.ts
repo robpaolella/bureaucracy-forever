@@ -12,7 +12,7 @@ import { db } from '@/lib/db';
 import type { Session } from '@/lib/session';
 
 export const HELPER_KEY_PREFIX = 'bfh_';
-export const HELPER_KEY_NAME_MAX = 40;
+export const HELPER_KEY_NAME_MAX = 60;
 const KEY_PATTERN = /^bfh_[A-Za-z0-9_-]{43}$/;
 
 export type Refusal = { ok: false; status: 400 | 401 | 403 | 404; error: string };
