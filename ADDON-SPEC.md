@@ -873,8 +873,9 @@ Every line is complete on its own. Fields are in this order; an empty field mean
 | Replacement | `<BF1;R;raid;id;key;newkey;item;boss;method;roll;winner>` | `Correction: {link} → {winner} ({how}), not {oldwinner}`; with no new winner `Correction: {link} → disenchant/bank, not {oldwinner}` (no `({how})`); an empty old winner reads `not disenchant/bank` |
 
 - `{link}` is the game item link where the add-on posts it, and the item's plain name in
-  the chat log (9.5). `{how}` is `hard reserve` (`HR`), `soft reserve` (`SR`) or
-  `open roll, {roll}` (`OPEN_ROLL`). The item name for display (an officer's screen,
+  the chat log (9.5). `{how}` is `{method}[, {roll}]` in words: `hard reserve` (`HR`),
+  `soft reserve` (`SR`) or `open roll, {roll}` (`OPEN_ROLL`, the only method whose
+  words carry the roll). For example `Briarwood Reed → Mung Biss (soft reserve) <BF1;A;...>`. The item name for display (an officer's screen,
   copy-out text) comes from the site's item data for `item`, never from the human part.
 - `raid` is the raid code (section 2). It also gives the environment (`P`/`S`).
 - `key` is the award's key (section 4). In an award line it is the new award's key; in
@@ -923,6 +924,9 @@ nothing from it. It is malformed if any of these holds:
   `DISENCHANT_BANK`);
 - the `[Practice] ` prefix and the `BF1P` token disagree;
 - the boss code matches none, or more than one, of the raid's bosses.
+
+Everything before the `<BF1` tag is free text for people: it is never parsed and never
+required to hold an item link or any wording. A reader relies only on the machine part.
 
 A malformed line is shown to the officer by the helper as a problem; it never stops
 other lines. A line that is well formed but wrong in substance (an unknown item, a
