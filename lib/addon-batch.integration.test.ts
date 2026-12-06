@@ -19,6 +19,7 @@ vi.mock('@/lib/wowhead', async (importOriginal) => {
 import { LOOKUPS, writeOperationBatch } from './addon-batch';
 import { parseOperation, type Operation } from './addon-operations';
 import { lockReserveTier } from './loot-blocks';
+import { hrAwardsFor } from './loot-data';
 
 // The worked examples of ADDON-SPEC.md section 4.3 (sample data).
 const RAID = 'cm9xr2k4a0001';
@@ -393,6 +394,15 @@ describe.skipIf(process.env.ADDON_BATCH_INTEGRATION !== '1')('writing add-on ope
       wowhead.answers.set(18002, 'Second Drop');
       expect(statuses(await write([OFF, { ...NEW_AWARD, item: 18002 }]))).toEqual(['item-lookup-failed', 'item-lookup-failed']);
       expect(wowhead.asked).toEqual([18001]);
+    });
+
+    it('counts toward reserves like any award: an HR or SR win counts, an open roll doesn\'t, and no reserve or table row appears', async () => {
+      wowhead.answers.set(18001, 'Sample Drop');
+      const before = { entries: await tableSize(), reserves: await db.reserve.count(), settings: await db.lootReserveSetting.count() };
+      expect(statuses(await write([OFF, { ...NEW_AWARD, char: 'Ana Vale', user: 'u_ana', item: 18001, method: 'OPEN_ROLL' }]))).toEqual(['recorded', 'recorded']);
+      const ana = await db.character.findUniqueOrThrow({ where: { name: 'Ana Vale' } });
+      expect(await hrAwardsFor([ana.id])).toEqual([{ id: expect.any(String), characterId: ana.id, itemId: 18001 }]);
+      expect({ entries: await tableSize(), reserves: await db.reserve.count(), settings: await db.lootReserveSetting.count() }).toEqual(before);
     });
 
     it('records an award refused while Wowhead was down once it answers again', async () => {
