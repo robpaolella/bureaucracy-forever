@@ -3,10 +3,20 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Pool } from 'pg';
 import { PrismaPg } from '@prisma/adapter-pg';
-import { PrismaClient } from '@/lib/generated/prisma/client';
+import { PrismaClient, type Prisma } from '@/lib/generated/prisma/client';
 const holder = vi.hoisted(() => ({ db: null as unknown as PrismaClient }));
 vi.mock('@/lib/db', () => ({ get db() { return holder.db; } }));
-import { writeOperationBatch } from './addon-batch';
+// Recorded Wowhead answers (sample data), without the pause between requests. `open` counts the batch transactions in flight.
+const wowhead = vi.hoisted(() => ({
+  answers: new Map<number, 'down' | 'none' | string>(), asked: [] as number[], askedInTransaction: 0, open: 0,
+  /** Runs while Wowhead answers, and on each batch transaction's client before it runs. */
+  whileAsking: null as (() => Promise<void>) | null, onTransaction: null as ((tx: Prisma.TransactionClient) => void) | null,
+}));
+vi.mock('@/lib/wowhead', async (importOriginal) => {
+  const real = await importOriginal<typeof import('./wowhead')>();
+  return { ...real, throttled: <T>(ids: readonly number[], fn: (id: number) => Promise<T | 'skip'>) => real.throttled(ids, fn, 0) };
+});
+import { LOOKUPS, writeOperationBatch } from './addon-batch';
 import { parseOperation, type Operation } from './addon-operations';
 import { lockReserveTier } from './loot-blocks';
 
@@ -49,14 +59,36 @@ describe.skipIf(process.env.ADDON_BATCH_INTEGRATION !== '1')('writing add-on ope
       await pool.query(readFileSync(`prisma/migrations/${folder}/migration.sql`, 'utf8'));
     }
     db = new PrismaClient({ adapter: new PrismaPg(pool) });
+    const transaction = db.$transaction.bind(db) as (...args: unknown[]) => Promise<unknown>;
+    db.$transaction = (async (fn: unknown, ...rest: unknown[]) => {
+      wowhead.open++;
+      const run = typeof fn === 'function' ? (tx: Prisma.TransactionClient) => { wowhead.onTransaction?.(tx); return fn(tx); } : fn;
+      try { return await transaction(run, ...rest); } finally { wowhead.open--; }
+    }) as typeof db.$transaction;
     holder.db = db;
+    vi.stubGlobal('fetch', async (url: string) => {
+      const id = Number(url.split('/').pop());
+      wowhead.asked.push(id);
+      if (wowhead.open > 0) wowhead.askedInTransaction++;
+      await wowhead.whileAsking?.();
+      const answer = wowhead.answers.get(id) ?? 'down';
+      if (answer === 'down') throw new TypeError('fetch failed');
+      if (answer === 'none') return Response.json({ error: 'Entity not found' }, { status: 404 });
+      return Response.json({ name: answer, quality: 2, icon: 'inv_misc_gem_01', tooltip: `<b>${answer}</b>` });
+    });
   }, 120_000);
   afterAll(async () => {
     await db?.$disconnect();
     await pool?.end();
     if (container) docker('stop', container);
+    vi.unstubAllGlobals();
   });
   beforeEach(async () => {
+    wowhead.answers.clear();
+    wowhead.asked = [];
+    wowhead.askedInTransaction = 0;
+    wowhead.whileAsking = null;
+    wowhead.onTransaction = null;
     await db.lootOperationRejection.deleteMany();
     await db.lootOperation.deleteMany();
     await db.lootAward.deleteMany();
@@ -99,14 +131,15 @@ describe.skipIf(process.env.ADDON_BATCH_INTEGRATION !== '1')('writing add-on ope
   it('answers every operation in the batch\'s order with its outcome word', async () => {
     const results = await write([{ ...VOID, key: NEW_AWARD.id, id: 'vd-pending1' }, AWARD, AWARD, CONFIRM, VOID, { ...NEW_AWARD, id: 'aw-badbad01', item: 17011 }]);
     expect(results.map((r) => r.id)).toEqual(['vd-pending1', AWARD.id, AWARD.id, CONFIRM.id, VOID.id, 'aw-badbad01']);
-    expect(statuses(results)).toEqual(['pending', 'recorded', 'replayed', 'recorded', 'voided', 'item-not-in-table']);
-    expect(results[5]).toEqual({ id: 'aw-badbad01', status: 'rejected', code: 'item-not-in-table' });
+    expect(statuses(results)).toEqual(['pending', 'recorded', 'replayed', 'recorded', 'voided', 'item-not-forever']);
+    expect(results[5]).toEqual({ id: 'aw-badbad01', status: 'rejected', code: 'item-not-forever' });
     expect(await awards()).toMatchObject([{ requestKey: AWARD.id, confirmation: 'CONFIRMED', confirmedAt: new Date(CONFIRM.at * 1000), voidReason: 'wrong winner' }]);
   });
 
   it.each([
     ['raid-cancelled', AWARD, () => db.raid.update({ where: { id: RAID }, data: { cancelledAt: new Date() } })],
-    ['item-not-in-table', { ...AWARD, item: 17011 }, null],
+    ['item-not-forever', { ...AWARD, item: 17011 }, null],
+    ['item-lookup-failed', { ...AWARD, item: 18999 }, null],
     ['unknown-boss', { ...AWARD, boss: 'lb_other' }, null],
     ['unknown-character', { ...AWARD, char: 'Nobody Here' }, null],
     ['user-mismatch', { ...AWARD, user: 'u_bo' }, null],
@@ -141,7 +174,8 @@ describe.skipIf(process.env.ADDON_BATCH_INTEGRATION !== '1')('writing add-on ope
   });
 
   it.each([
-    ['item-not-in-table', { item: 17011 }],
+    ['item-not-forever', { item: 17011 }],
+    ['item-lookup-failed', { item: 18999 }],
     ['unknown-character', { char: 'Nobody Here' }],
     ['user-mismatch', { user: 'u_bo' }],
   ] as const)('gives an award failing %s and the sender check the earlier code', async (code, bad) => {
@@ -174,10 +208,10 @@ describe.skipIf(process.env.ADDON_BATCH_INTEGRATION !== '1')('writing add-on ope
 
   it('refuses a replace whose new award can\'t be recorded, whether its original is held or not, and holds nothing', async () => {
     const bad = { ...REPLACE, award: { ...NEW_AWARD, item: 17011 } };
-    expect(statuses(await write([bad]))).toEqual(['item-not-in-table']);
+    expect(statuses(await write([bad]))).toEqual(['item-not-forever']);
     expect(await db.lootOperation.count()).toBe(0);
     await write([AWARD]);
-    expect(statuses(await write([bad]))).toEqual(['item-not-in-table']);
+    expect(statuses(await write([bad]))).toEqual(['item-not-forever']);
     expect(await awards()).toMatchObject([{ requestKey: AWARD.id, voidedAt: null }]);
     expect(await db.lootOperation.findMany({ where: { status: 'PENDING' } })).toEqual([]);
   });
@@ -303,12 +337,149 @@ describe.skipIf(process.env.ADDON_BATCH_INTEGRATION !== '1')('writing add-on ope
     expect(waiting).toBe(true);
     release();
     await holding;
-    expect(statuses(await writing)).toEqual(['item-not-in-table']);
+    expect(statuses(await writing)).toEqual(['item-not-forever']);
   });
 
   it('refuses everything for a raid the site doesn\'t hold, and keeps it as a problem', async () => {
     const results = await write([{ ...AWARD, raid: 'missing-raid' }, { ...VOID, env: 'production', raid: 'missing-raid' }], { raidId: 'missing-raid' });
     expect(statuses(results)).toEqual(['unknown-raid', 'wrong-environment']);
     expect(await db.lootOperationRejection.count()).toBe(2);
+  });
+  describe('an award for an item off the raid\'s table', () => {
+    const OFF = { ...AWARD, item: 18001 };
+    const tableSize = () => db.lootTableEntry.count();
+    const item = (id: number) => db.lootItem.findUnique({ where: { id }, select: { name: true, source: true, tooltipHtml: true } });
+
+    it('records a cached Forever item against the award\'s boss, without asking Wowhead or adding it to the table', async () => {
+      await db.lootItem.create({ data: { id: 18001, name: 'Sample Drop', quality: 2, icon: 'sample', tooltipHtml: '', source: 'FOREVER', fetchedAt: new Date() } });
+      const before = await tableSize();
+      expect(statuses(await write([OFF]))).toEqual(['recorded']);
+      expect(await awards()).toMatchObject([{ requestKey: AWARD.id, itemId: 18001, bossId: 'lb_lucifron', bossName: 'Boss lb_lucifron' }]);
+      expect(await tableSize()).toBe(before);
+      expect(wowhead.asked).toEqual([]);
+    });
+
+    it('records an uncached item Wowhead Forever has, caching it as Forever first, asked before the transaction', async () => {
+      wowhead.answers.set(18001, 'Sample Drop');
+      const before = await tableSize();
+      expect(statuses(await write([OFF]))).toEqual(['recorded']);
+      expect(await item(18001)).toEqual({ name: 'Sample Drop', source: 'FOREVER', tooltipHtml: '<b>Sample Drop</b>' });
+      expect(await awards()).toMatchObject([{ itemId: 18001, bossId: 'lb_lucifron' }]);
+      expect(await tableSize()).toBe(before);
+      expect(wowhead.asked).toEqual([18001]);
+      expect(wowhead.askedInTransaction).toBe(0);
+    });
+
+    it('asks once for an item two awards in the batch share', async () => {
+      wowhead.answers.set(18001, 'Sample Drop');
+      expect(statuses(await write([OFF, { ...NEW_AWARD, item: 18001 }]))).toEqual(['recorded', 'recorded']);
+      expect(wowhead.asked).toEqual([18001]);
+    });
+
+    it.each([
+      ['a Classic item in the cache', 17011, null, 'item-not-forever'],
+      ['an id Wowhead Forever doesn\'t know', 18001, 'none', 'item-not-forever'],
+      ['Wowhead being down', 18001, 'down', 'item-lookup-failed'],
+    ] as const)('refuses %s, caching and recording nothing', async (_case, id, answer, code) => {
+      if (answer) wowhead.answers.set(id, answer);
+      const cached = await db.lootItem.count();
+      expect(statuses(await write([{ ...AWARD, item: id }]))).toEqual([code]);
+      expect(await db.lootItem.count()).toBe(cached);
+      expect(await awards()).toEqual([]);
+      expect(await db.lootOperation.count()).toBe(0);
+    });
+
+    it('stops asking Wowhead once it fails to answer', async () => {
+      wowhead.answers.set(18002, 'Second Drop');
+      expect(statuses(await write([OFF, { ...NEW_AWARD, item: 18002 }]))).toEqual(['item-lookup-failed', 'item-lookup-failed']);
+      expect(wowhead.asked).toEqual([18001]);
+    });
+
+    it('records an award refused while Wowhead was down once it answers again', async () => {
+      expect(statuses(await write([OFF]))).toEqual(['item-lookup-failed']);
+      wowhead.answers.set(18001, 'Sample Drop');
+      expect(statuses(await write([OFF]))).toEqual(['recorded']);
+    });
+
+    it(`asks Wowhead about at most ${LOOKUPS} items a batch; the rest are told to try again, and a later paste records them`, async () => {
+      const batch = Array.from({ length: LOOKUPS + 2 }, (_, i) => ({ ...AWARD, id: `aw-cap${String(i).padStart(5, '0')}`, item: 18100 + i }));
+      batch.forEach((a) => wowhead.answers.set(a.item, `Drop ${a.item}`));
+      expect(statuses(await write(batch))).toEqual([...Array(LOOKUPS).fill('recorded'), 'item-lookup-failed', 'item-lookup-failed']);
+      expect(wowhead.asked).toHaveLength(LOOKUPS);
+      expect(await db.lootItem.count({ where: { id: { gte: 18100 } } })).toBe(LOOKUPS);
+      wowhead.asked = [];
+      expect(statuses(await write(batch))).toEqual([...Array(LOOKUPS).fill('replayed'), 'recorded', 'recorded']);
+      expect(wowhead.asked).toEqual([18100 + LOOKUPS, 18101 + LOOKUPS]);
+    });
+
+    it('answers a recorded one sent again replayed, with no second record and no Wowhead call', async () => {
+      wowhead.answers.set(18001, 'Sample Drop');
+      await write([OFF]);
+      wowhead.asked = [];
+      wowhead.answers.clear();
+      expect(statuses(await write([OFF]))).toEqual(['replayed']);
+      expect(await db.lootAward.count()).toBe(1);
+      expect(wowhead.asked).toEqual([]);
+    });
+
+    it('records a replace\'s new award off the table, whether its original is held or not', async () => {
+      wowhead.answers.set(18001, 'Sample Drop');
+      const replace = { ...REPLACE, award: { ...NEW_AWARD, item: 18001 } };
+      // Held pending: the item is cached now, since the award that will reference it was accepted.
+      expect(statuses(await write([replace]))).toEqual(['pending']);
+      expect(await item(18001)).toMatchObject({ source: 'FOREVER' });
+      expect(statuses(await write([AWARD]))).toEqual(['voided']);
+      expect(await awards()).toMatchObject([{ requestKey: NEW_AWARD.id, itemId: 18001, voidedAt: null }, { requestKey: AWARD.id }]);
+      expect(wowhead.asked).toEqual([18001]);
+    });
+
+    it.each([
+      ['item-not-forever', 'none'],
+      ['item-lookup-failed', 'down'],
+    ] as const)('rejects a replace whole with %s when its new award\'s item fails', async (code, answer) => {
+      wowhead.answers.set(18001, answer);
+      await write([AWARD]);
+      expect(statuses(await write([{ ...REPLACE, award: { ...NEW_AWARD, item: 18001 } }]))).toEqual([code]);
+      expect(await awards()).toMatchObject([{ requestKey: AWARD.id, voidedAt: null }]);
+      expect(await item(18001)).toBeNull();
+    });
+
+    it('still refuses an unknown boss, and asks Wowhead about nothing for a cancelled raid', async () => {
+      wowhead.answers.set(18001, 'Sample Drop');
+      expect(statuses(await write([{ ...OFF, boss: 'lb_other' }]))).toEqual(['unknown-boss']);
+      expect(await item(18001)).toBeNull();
+      wowhead.asked = [];
+      await db.raid.update({ where: { id: RAID }, data: { cancelledAt: new Date() } });
+      expect(statuses(await write([OFF]))).toEqual(['raid-cancelled']);
+      expect(wowhead.asked).toEqual([]);
+    });
+
+    const classic = () => db.lootItem.create({ data: { id: 18001, name: 'Classic Drop', quality: 2, icon: 'sample', tooltipHtml: '', source: 'CLASSIC', fetchedAt: new Date() } });
+
+    it('refuses an item cached as Classic while Wowhead answered', async () => {
+      wowhead.answers.set(18001, 'Sample Drop');
+      wowhead.whileAsking = async () => { await classic(); };
+      expect(statuses(await write([OFF]))).toEqual(['item-not-forever']);
+      expect(await item(18001)).toMatchObject({ source: 'CLASSIC', name: 'Classic Drop' });
+      expect(await awards()).toEqual([]);
+    });
+
+    it('runs the batch again, and refuses it, when an item is cached as Classic just before the batch caches it', async () => {
+      wowhead.answers.set(18001, 'Sample Drop');
+      let raced = false;
+      wowhead.onTransaction = (tx) => {
+        const upsert = tx.lootItem.upsert.bind(tx.lootItem) as (args: unknown) => Promise<unknown>;
+        tx.lootItem.upsert = (async (args: unknown) => {
+          // Saved on another connection, so it commits under the batch.
+          if (!raced) { raced = true; await classic(); }
+          return upsert(args);
+        }) as unknown as typeof tx.lootItem.upsert;
+      };
+      expect(statuses(await write([OFF]))).toEqual(['item-not-forever']);
+      expect(raced).toBe(true);
+      expect(await item(18001)).toMatchObject({ source: 'CLASSIC', name: 'Classic Drop' });
+      expect(await awards()).toEqual([]);
+      expect(await db.lootOperation.count()).toBe(0);
+    });
   });
 });

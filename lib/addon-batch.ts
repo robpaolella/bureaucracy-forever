@@ -3,6 +3,9 @@ import 'server-only';
 import { db } from '@/lib/db';
 import type { LootOperationType, Prisma } from '@/lib/generated/prisma/client';
 import { lockReserveTier } from '@/lib/loot-blocks';
+import type { ItemSource } from '@/lib/loot-rules';
+import { sanitizeTooltip } from '@/lib/tooltip-sanitize';
+import { fetchItem, throttled, type WowheadItem } from '@/lib/wowhead';
 import { applyOperation, keyOf, samePayload, type AwardOperation, type Change, type LootState, type Operation, type Outcome, type RejectCode, type SiteEnv } from '@/lib/addon-operations';
 
 /**
@@ -16,11 +19,15 @@ import { applyOperation, keyOf, samePayload, type AwardOperation, type Change, t
  * raids, so it then locks each id and key it names, in order: a batch for another raid naming
  * one waits, including for a held replacement's new key, which no unique index guards. A key
  * typed into the loot log meanwhile fails the unique index; the batch then runs again.
+ *
+ * An award's item off the raid's table is recorded too, if it is a Forever item (section 5).
+ * Wowhead is asked about uncached ones first, outside the transaction, so no lock waits on it.
  */
 export async function writeOperationBatch(input: BatchInput): Promise<BatchResult[]> {
+  const looked = await lookUpUnlisted(input);
   for (let attempt = 1; ; attempt++) {
     try {
-      return await db.$transaction((tx) => writeBatch(tx, input), { isolationLevel: 'ReadCommitted', timeout: 30_000 });
+      return await db.$transaction((tx) => writeBatch(tx, input, looked), { isolationLevel: 'ReadCommitted', timeout: 30_000 });
     } catch (error) {
       const retry = error instanceof RaidChanged || ['P2002', 'P2034'].includes((error as { code?: string }).code ?? '');
       if (!retry || attempt === ATTEMPTS) throw error;
@@ -34,17 +41,51 @@ export type BatchInput = { raidId: string; operations: Operation[]; env: SiteEnv
 export type BatchResult = { id: string } & Outcome;
 
 const ATTEMPTS = 3;
+/** Fresh Wowhead lookups per batch, about 1.1 s each; an award past them is told to try again. */
+export const LOOKUPS = 10;
 const TYPES: Record<Operation['type'], LootOperationType> = { award: 'AWARD', confirm: 'CONFIRM', 'not-confirmed': 'NOT_CONFIRMED', void: 'VOID', replace: 'REPLACE' };
 const gameTime = (at: number) => new Date(at * 1000);
 const json = (op: Operation) => op as unknown as Prisma.InputJsonValue;
 
-/** The raid's loot table moved to another tier between reading it and locking that tier. */
+/** The raid's loot table moved to another tier between reading it and locking that tier, or an item was cached as Classic meanwhile. */
 class RaidChanged extends Error {}
+
+/** Wowhead's answer by item id: the item, or null when Forever has none. An id it couldn't be asked about is absent. */
+type Looked = Map<number, WowheadItem | null>;
+
+const awardsIn = (operations: Operation[]) => operations.flatMap((o) => (o.type === 'award' ? [o] : o.type === 'replace' ? [o.award] : []));
+
+/**
+ * Asks Wowhead about the items of awards that could be recorded with an item off the table: not
+ * on it, not cached, and not already received (a recorded award sent again is never checked).
+ * The transaction checks everything again; this only decides what to ask.
+ */
+async function lookUpUnlisted({ raidId, operations }: BatchInput): Promise<Looked> {
+  const looked: Looked = new Map();
+  const raid = await db.raid.findUnique({ where: { id: raidId }, select: { templateId: true, cancelledAt: true } });
+  if (!raid || raid.cancelledAt) return looked;
+  const received = new Set((await db.lootOperation.findMany({ where: { opId: { in: operations.map((o) => o.id) } }, select: { opId: true } })).map((r) => r.opId));
+  const wanted = [...new Set(operations.filter((o) => !received.has(o.id)).flatMap((o) => awardsIn([o])).map((a) => a.item))];
+  if (!wanted.length) return looked;
+  const listed = raid.templateId ? await db.lootTableEntry.findMany({ where: { itemId: { in: wanted }, boss: { templateId: raid.templateId } }, select: { itemId: true } }) : [];
+  const cached = await db.lootItem.findMany({ where: { id: { in: wanted } }, select: { id: true } });
+  const known = new Set([...listed.map((e) => e.itemId), ...cached.map((i) => i.id)]);
+  // Once Wowhead fails to answer, the rest aren't asked: each could wait out the timeout.
+  let down = false;
+  await throttled(wanted.filter((id) => !known.has(id)).slice(0, LOOKUPS), async (id) => {
+    if (down) return 'skip' as const;
+    const res = await fetchItem(id, 'FOREVER');
+    if (res.ok) looked.set(id, res.item);
+    else if (res.notFound) looked.set(id, null);
+    else down = true;
+  });
+  return looked;
+}
 
 type Tx = Prisma.TransactionClient;
 type Names = { bosses: Map<string, string>; characters: Map<string, { id: string; name: string; userId: string; officer: boolean }>; users: Set<string> };
 
-async function writeBatch(tx: Tx, { raidId, operations, env, officerId, receivedAt, via }: BatchInput): Promise<BatchResult[]> {
+async function writeBatch(tx: Tx, { raidId, operations, env, officerId, receivedAt, via }: BatchInput, looked: Looked): Promise<BatchResult[]> {
   const raid = await lockRaid(tx, raidId);
   const results: BatchResult[] = [];
   if (!raid) {
@@ -62,11 +103,21 @@ async function writeBatch(tx: Tx, { raidId, operations, env, officerId, received
   }
   const state = await loadState(tx, raidId, operations);
   const items = new Set(raid.templateId ? (await tx.lootTableEntry.findMany({ where: { boss: { templateId: raid.templateId } }, select: { itemId: true } })).map((e) => e.itemId) : []);
+  const unlisted = [...new Set(awardsIn(operations).map((a) => a.item).filter((id) => !items.has(id)))];
+  const cache = new Map((await tx.lootItem.findMany({ where: { id: { in: unlisted } }, select: { id: true, source: true } })).map((i) => [i.id, i.source]));
   const names = await loadNames(tx, raid.templateId, operations, state);
+  // An item off the table: a cached Forever item, or one Wowhead Forever has.
+  const itemProblem = (id: number): RejectCode | null => {
+    if (items.has(id) || cache.get(id) === 'FOREVER') return null;
+    if (cache.has(id)) return 'item-not-forever';
+    if (!looked.has(id)) return 'item-lookup-failed';
+    return looked.get(id) ? null : 'item-not-forever';
+  };
   // Resolved the way the loot log does; the winner is not checked against sign-ups or reserves.
   const check = (award: AwardOperation): RejectCode | null => {
     if (raid.cancelledAt) return 'raid-cancelled';
-    if (!items.has(award.item)) return 'item-not-in-table';
+    const itemCode = itemProblem(award.item);
+    if (itemCode) return itemCode;
     if (!names.bosses.has(award.boss)) return 'unknown-boss';
     if (award.char !== null) {
       const character = names.characters.get(award.char);
@@ -83,10 +134,23 @@ async function writeBatch(tx: Tx, { raidId, operations, env, officerId, received
   for (const op of operations) {
     const { outcome, changes } = applyOperation(state, op, { env, check }, { officerId, now: receivedAt });
     if (outcome.status === 'rejected') await keepRejection(tx, op, outcome.code, officerId, receivedAt);
+    // Cached before the award that references it, even for a replacement held pending; never for a refused one.
+    else if (op.type === 'award' || op.type === 'replace') await cacheItem(tx, op.type === 'award' ? op.item : op.award.item, items, cache, looked);
     for (const change of changes) await save(tx, raidId, change, names, receivedAt, change.kind === 'award' && !carried.has(change.award) ? null : via);
     results.push({ id: op.id, ...outcome });
   }
   return results;
+}
+
+/** Saves an item Wowhead answered for, as the loot log does for an unlisted drop. */
+async function cacheItem(tx: Tx, id: number, listed: Set<number>, cache: Map<number, ItemSource>, looked: Looked) {
+  const found = looked.get(id);
+  if (listed.has(id) || cache.has(id) || !found) return;
+  const data = { name: found.name, quality: found.quality, icon: found.icon, tooltipHtml: sanitizeTooltip(found.tooltip), fetchedAt: new Date() };
+  // The source predicate keeps a Classic row saved meanwhile from being overwritten; the batch then runs again and refuses it.
+  const saved = await tx.lootItem.upsert({ where: { id, source: 'FOREVER' }, create: { id, source: 'FOREVER', ...data }, update: data });
+  if (!saved) throw new RaidChanged();
+  cache.set(id, 'FOREVER');
 }
 
 async function lockRaid(tx: Tx, raidId: string) {
