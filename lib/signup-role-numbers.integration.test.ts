@@ -13,7 +13,7 @@ vi.mock('@/lib/flags', () => ({ lootEnabled: () => false, openUntilStart: () => 
 vi.mock('next/server', async (orig) => ({ ...(await orig<typeof import('next/server')>()), after: vi.fn() }));
 import { PATCH as EDIT_RAID } from '@/app/api/raids/[id]/route';
 import { PATCH as EDIT_SERIES } from '@/app/api/raid-series/[id]/route';
-import { overBy } from './signup-slots';
+import { overBy, signupRole } from './signup-slots';
 
 // Role-number edits on a raid and through its series (SYNC-SPEC §7, #616), on a real PostgreSQL.
 // ROLE_NUMBERS_INTEGRATION=1 npx vitest run lib/signup-role-numbers.integration.test.ts
@@ -74,7 +74,7 @@ describe.skipIf(process.env.ROLE_NUMBERS_INTEGRATION !== '1')('role-number edits
   const given = (raidId: string) => db.outboxJob.findMany({ where: { type: 'raid.slot.given', payload: { path: ['raidId'], equals: raidId } } }).then((jobs) => jobs.map((j) => j.payload));
   const overOf = async (raidId: string) => {
     const raid = await db.raid.findUniqueOrThrow({ where: { id: raidId }, include: { signups: { include: { character: true } } } });
-    const rows = raid.signups.map((s) => ({ standing: s.standing, response: s.response === 'ACCEPT' ? 'accept' as const : null, role: s.character ? (s.character.raidRole.toLowerCase() as 'tank' | 'ranged') : null }));
+    const rows = raid.signups.map((s) => ({ standing: s.standing, response: s.response === 'ACCEPT' ? 'accept' as const : null, role: signupRole(s.chosenRole, s.character) }));
     return overBy(raid.requirements as typeof ONE_EACH, NONE, rows);
   };
   const editRaid = (requirements: typeof ONE_EACH) => EDIT_RAID(new Request('https://example.test', { method: 'PATCH', body: JSON.stringify({ date: '2099-01-08', time: '20:00', durationMin: 180, requirements, notes: '' }) }), { params: Promise.resolve({ id: 'r1' }) });

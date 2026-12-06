@@ -17,6 +17,11 @@ export const RESPONSES: readonly RaidResponse[] = ['accept', 'tentative', 'absen
 export type RoleCounts = Record<Role, number>;
 export const ZERO_COUNTS: RoleCounts = { tank: 0, healer: 0, melee: 0, ranged: 0 };
 
+/** A role as the four count buckets take it (lib/signup-slots.ts signupCountRole): a character's own, or a chosen slot role. */
+export type CountRole = Role | CompositionRole;
+/** The bucket a role counts in: a chosen DPS counts with melee, which the cards read with ranged as one (toComposition). */
+const bucket = (role: CountRole): Role => (role === 'dps' ? 'melee' : role);
+
 /** One raid as the calendar card needs it. Instants are ISO strings so it crosses the server boundary. */
 export type RaidCard = {
   id: string;
@@ -30,8 +35,8 @@ export type RaidCard = {
   counts: RoleCounts;
   /** The viewer's own response, if any. */
   mine: RaidResponse | null;
-  /** This raid's character role; undefined when there is no sign-up yet. */
-  signupRole?: Role | null;
+  /** The role this raid's sign-up counts in (lib/signup-slots.ts signupCountRole); undefined when there is no sign-up yet. */
+  signupRole?: CountRole | null;
   /** SYNC-SPEC additions; optional so older callers and tests still build cards. */
   status?: 'SCHEDULED' | 'LOCKED' | 'DONE' | 'CANCELLED';
   locksAt?: string;
@@ -107,23 +112,24 @@ export function parseRequirementsInput(value: unknown): { ok: true; value: Compo
 }
 
 /** Accepted sign-ups per role. Members without a character brought have no role and are not counted; an unanswered row (null) counts nothing. */
-export function countAccepted(signups: { response: RaidResponse | null; role: Role | null }[]): RoleCounts {
+export function countAccepted(signups: { response: RaidResponse | null; role: CountRole | null }[]): RoleCounts {
   const counts = { ...ZERO_COUNTS };
-  for (const s of signups) if (s.response === 'accept' && s.role) counts[s.role] += 1;
+  for (const s of signups) if (s.response === 'accept' && s.role) counts[bucket(s.role)] += 1;
   return counts;
 }
 
 /** An existing sign-up's role (including no role) wins over the viewer's current main. */
-export function signupRoleFor(raid: Pick<RaidCard, 'signupRole'>, mainRole: Role | null): Role | null {
+export function signupRoleFor(raid: Pick<RaidCard, 'signupRole'>, mainRole: Role | null): CountRole | null {
   return raid.signupRole === undefined ? mainRole : raid.signupRole;
 }
 
 /** The counts after the viewer changes their own answer, for the optimistic row. */
-export function applyResponse(counts: RoleCounts, role: Role | null, from: RaidResponse | null, to: RaidResponse | null): RoleCounts {
+export function applyResponse(counts: RoleCounts, role: CountRole | null, from: RaidResponse | null, to: RaidResponse | null): RoleCounts {
   if (!role || from === to) return counts;
   const next = { ...counts };
-  if (from === 'accept') next[role] = Math.max(0, next[role] - 1);
-  if (to === 'accept') next[role] += 1;
+  const key = bucket(role);
+  if (from === 'accept') next[key] = Math.max(0, next[key] - 1);
+  if (to === 'accept') next[key] += 1;
   return next;
 }
 

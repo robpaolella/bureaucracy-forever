@@ -6,7 +6,7 @@ import type { Prisma } from '@/lib/generated/prisma/client';
 import { heldSlots } from '@/lib/core-hold';
 import { enqueue } from '@/lib/outbox';
 import type { EndedHold } from '@/lib/officer-thread';
-import { settleRow, slotRole } from '@/lib/signup-slots';
+import { characterSlotRole, settleRow } from '@/lib/signup-slots';
 
 type Tx = Prisma.TransactionClient;
 
@@ -54,21 +54,21 @@ export async function settleSignups<T>(tx: Tx, userIds: string[], change: () => 
     const heldNow = heldSlots(mine(holds), rows.filter((r) => members.has(r.userId)));
     if (COMPOSITION_ROLES.some((role) => heldThen[role] !== heldNow[role])) changed = true;
     for (const was of heldBefore.get(id) ?? []) {
-      roles.push(slotRole(was.role));
+      roles.push(characterSlotRole(was.role));
       const signup = (before.get(id) ?? []).find((r) => r.userId === was.userId) ?? null;
       const hold = holds.find((h) => h.userId === was.userId && h.characterId === was.characterId);
       if (!hold) { changed = true; ended.push(endedHold(was, signup, 'deleted')); continue; }
-      roles.push(slotRole(hold.role));
+      roles.push(characterSlotRole(hold.role));
       if (!left.has(hold.userId)) continue;
       const end = await endOwnHold(tx, hold, signup, 'left_guild', raid.lockedInAt !== null, now);
       if (end.freed) changed = true;
       ended.push(end.ended);
     }
     for (const was of before.get(id) ?? []) {
-      roles.push(slotRole(was.role));
+      roles.push(was.role);
       const row = rows.find((r) => r.id === was.id);
       if (!row) continue;
-      roles.push(slotRole(row.role));
+      roles.push(row.role);
       const settled = settleRow(was, row, now);
       if (settled && (settled.standing !== row.standing || settled.queuedAt?.getTime() !== row.queuedAt?.getTime())) {
         await tx.signup.update({ where: { id: row.id }, data: settled });

@@ -4,13 +4,14 @@
  * variants included. The stand-by order is never explained.
  */
 import type { HoldState } from '@/lib/core-hold';
-import type { CompositionRole, Role } from '@/lib/design/class-colors';
+import type { CompositionRole } from '@/lib/design/class-colors';
 import type { RaidResponse } from '@/lib/raids';
 import type { Standing } from '@/lib/signup-rules';
-import { holdsSlot, isRaider, slotRole, type Rank } from '@/lib/signup-slots';
+import { holdsSlot, isRaider, type Rank } from '@/lib/signup-slots';
 
 export type Place = 'roster' | 'standby';
-export type Placed = { standing: Standing; response: RaidResponse | null; role: Role | null; rank: Rank | null; movedOffAt: Date | null };
+/** `role` is the role the sign-up counts in (lib/signup-slots.ts signupRole). */
+export type Placed = { standing: Standing; response: RaidResponse | null; role: CompositionRole | null; rank: Rank | null; movedOffAt: Date | null };
 /** The member's core hold on the raid, if any: its character's name and lib/core-hold.ts holdState. */
 export type CorePlace = { characterName: string; state: HoldState } | null;
 
@@ -37,7 +38,7 @@ export function placementSentence(row: Placed, core: CorePlace = null): string |
       ? `You're Tentative and keep your core slot with ${core.characterName} until an officer decides.`
       : `You're on the roster in your core slot with ${core.characterName}.`;
   }
-  const role = slotRole(row.role);
+  const role = row.role;
   if (place === 'roster') return role ? `You're on the roster as ${A_ROLE[role]}.` : "You're on the roster.";
   if (place === null) return null;
   if (!isRaider(row.rank) || row.movedOffAt) return "You're on stand-by; we'll message you if an officer gives you a slot.";
@@ -52,12 +53,12 @@ export function placement(row: Placed, core: CorePlace = null): { place: Place |
 
 export type Change = {
   /** The row before the change. */
-  before: { standing: Standing; response: RaidResponse | null; role: Role | null };
+  before: { standing: Standing; response: RaidResponse | null; role: CompositionRole | null };
   /** The answer after it, and where placeAnswer puts it. */
   response: RaidResponse;
   standing: Standing;
-  /** The character the row brings after it. */
-  character: { name: string; role: Role | null };
+  /** The character the row brings after it, and the role the sign-up then counts in. */
+  character: { name: string; role: CompositionRole | null };
 };
 
 /**
@@ -67,12 +68,12 @@ export type Change = {
  * otherwise the switch into a full role, including a Tentative holder's switch alone.
  */
 export function goAheadWarning({ before, response, standing, character }: Change): string | null {
-  const held = holdsSlot(before) ? slotRole(before.role) : null;
+  const held = holdsSlot(before) ? before.role : null;
   if (!held) return null;
   if (response === 'absent') return `Declining gives up your ${SLOT[held]} slot. It may go to someone on stand-by.`;
   if (standing === 'ROSTER') return null;
   if (response === 'tentative' && before.response !== 'tentative') return `Switching to Tentative gives up your ${SLOT[held]} slot. It may go to someone on stand-by.`;
-  const to = slotRole(character.role);
+  const to = character.role;
   if (!to) return null;
   return `${ROLES[to]} are full. Bringing ${character.name} gives up your ${SLOT[held]} slot, and you'll go on stand-by for ${ROLES[to]}.`;
 }

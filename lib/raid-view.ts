@@ -8,7 +8,7 @@ import { lootEnabled } from '@/lib/flags';
 import { toComposition, viewerReserves, type Composition, type RaidResponse } from '@/lib/raids';
 import { countsForBars } from '@/lib/signup-rules';
 import { placement, type Place } from '@/lib/signup-placement';
-import { freeSlots } from '@/lib/signup-slots';
+import { freeSlots, signupRole } from '@/lib/signup-slots';
 import { SITE_URL } from '@/lib/config';
 import { lockInAt } from '@/lib/tick-rules';
 import { levelForBot } from '@/lib/character-level';
@@ -62,11 +62,11 @@ export async function loadRaidView(id: string, viewerDiscordId: string | null): 
       template: { select: { name: true, short: true, size: true } },
       series: { select: { postAheadDays: true } },
       core: { select: { userId: true, characterId: true, releasedAt: true, character: { select: { name: true, raidRole: true } } } },
-      signups: { select: { userId: true, standing: true, response: true, attended: true, movedOffAt: true, character: BROUGHT, user: { select: { discordId: true, rank: true, reserves: { where: { raidId: id }, select: { kind: true } }, characters: { ...MAIN_CHARACTER, ...BROUGHT } } } } },
+      signups: { select: { userId: true, standing: true, response: true, attended: true, movedOffAt: true, chosenRole: true, character: BROUGHT, user: { select: { discordId: true, rank: true, reserves: { where: { raidId: id }, select: { kind: true } }, characters: { ...MAIN_CHARACTER, ...BROUGHT } } } } },
     },
   });
   if (!r) return null;
-  const rows = r.signups.map((s) => ({ userId: s.userId, characterId: characterBrought(s)?.id ?? null, standing: s.standing, response: (s.response?.toLowerCase() as RaidResponse | undefined) ?? null, role: (characterBrought(s)?.raidRole.toLowerCase() as Role | undefined) ?? null, attended: s.attended, character: characterBrought(s), discordId: s.user.discordId, rank: s.user.rank, movedOffAt: s.movedOffAt, trial: s.user.rank === 'TRIAL', kinds: s.user.reserves.map((x) => x.kind) }));
+  const rows = r.signups.map((s) => ({ userId: s.userId, characterId: characterBrought(s)?.id ?? null, standing: s.standing, response: (s.response?.toLowerCase() as RaidResponse | undefined) ?? null, role: signupRole(s.chosenRole, characterBrought(s)), attended: s.attended, character: characterBrought(s), discordId: s.user.discordId, rank: s.user.rank, movedOffAt: s.movedOffAt, trial: s.user.rank === 'TRIAL', kinds: s.user.reserves.map((x) => x.kind) }));
   const roster = rows.filter((s) => s.standing === 'ROSTER');
   const mine = viewerDiscordId ? rows.find((s) => s.discordId === viewerDiscordId) : undefined;
   const characters = mine ? await db.character.findMany({ where: { user: { discordId: viewerDiscordId! } },

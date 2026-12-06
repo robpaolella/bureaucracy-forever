@@ -13,7 +13,7 @@ import { coreSlotOutcomes, coreSlotPost, coreSlotReason, queueOfficerPost, slotF
 import { characterBrought, MAIN_CHARACTER } from '@/lib/signup-character';
 import { coreWarning, goAheadWarning, placement, type CorePlace, type Place } from '@/lib/signup-placement';
 import { characterToBring, countsForBars, raidClosed, REASONS as SIGNUP_REASONS, type Actor, type Outcome, type Standing } from '@/lib/signup-rules';
-import { freeSlots, holdsSlot, isRaider, nextInLine, nextQueuedAt, placeAnswer, slotRole, standbyLine, type QueueRow } from '@/lib/signup-slots';
+import { characterSlotRole, freeSlots, holdsSlot, isRaider, nextInLine, nextQueuedAt, placeAnswer, signupRole, standbyLine, type ChosenRole, type QueueRow } from '@/lib/signup-slots';
 import { toComposition, type Composition, type RaidResponse } from '@/lib/raids';
 
 /**
@@ -52,18 +52,18 @@ export async function lockRaidSlots(tx: Tx, raidId: string) {
 }
 
 const SLOT_ROW = {
-  id: true, userId: true, standing: true, response: true, queuedAt: true, movedOffAt: true,
+  id: true, userId: true, standing: true, response: true, queuedAt: true, movedOffAt: true, chosenRole: true,
   character: { select: { id: true, name: true, class: true, spec: true, raidRole: true } },
   user: { select: { discordId: true, discordName: true, rank: true, inGuild: true, characters: { where: { isMain: true }, take: 1, select: { id: true, name: true, class: true, spec: true, raidRole: true } } } },
 } as const;
 /** A sign-up as the slot rules see it; `characterId` is the brought character's (the main by fallback), `name` the member's server display name. */
-export type SlotRow = QueueRow & { userId: string; discordId: string; name: string; characterId: string | null; characterName: string | null; /** The brought character's class (lower case) and spec, for notes that name them. */ characterClass?: WowClass | null; characterSpec?: string | null };
+export type SlotRow = QueueRow & { userId: string; discordId: string; name: string; characterId: string | null; characterName: string | null; /** The stored choice `role` came from (signupRole). */ chosenRole: ChosenRole | null; /** The brought character's class (lower case) and spec, for notes that name them. */ characterClass?: WowClass | null; characterSpec?: string | null };
 export type SlotRaid = { id: string; requirements: Prisma.JsonValue; startsAt: Date; status: string; cancelledAt: Date | null; discordThreadId: string | null; lockedInAt: Date | null };
 
 function slotRow(s: Prisma.SignupGetPayload<{ select: typeof SLOT_ROW }>): SlotRow {
   const c = characterBrought(s);
   return {
-    id: s.id, userId: s.userId, standing: s.standing, response: signupAnswer(s.response).response, role: c ? (c.raidRole.toLowerCase() as Role) : null,
+    id: s.id, userId: s.userId, standing: s.standing, response: signupAnswer(s.response).response, role: signupRole(s.chosenRole, c), chosenRole: s.chosenRole,
     rank: s.user.rank, queuedAt: s.queuedAt, movedOffAt: s.movedOffAt, inGuild: s.user.inGuild, discordId: s.user.discordId, name: s.user.discordName, characterId: c?.id ?? null, characterName: c?.name ?? null,
     characterClass: c?.class ? (c.class.toLowerCase() as WowClass) : null, characterSpec: c?.spec ?? null,
   };
@@ -99,23 +99,30 @@ const corePlace = (hold: OwnHold | null, row: HoldSignup | null): CorePlace => h
  * fills (an unanswered hold's slot opens), and `ended` when it occupied a slot, which the caller
  * passes to fillSlots for the officers' `core_slot` post. Call under the raid slot lock.
  */
-export async function endOwnHold<H extends Held>(tx: Tx, hold: H | null, before: HoldSignup | null, event: HoldEvent | null, lockedIn: boolean, now: Date): Promise<{ hold: H | null; freed: CompositionRole | null; ended: EndedHold | null }> {
+export async function endOwnHold<H extends Held>(tx: Tx, hold: H | null, before: HoldBefore | null, event: HoldEvent | null, lockedIn: boolean, now: Date): Promise<{ hold: H | null; freed: CompositionRole | null; ended: EndedHold | null }> {
   const end = hold && event ? endHold(hold, before, event, lockedIn) : null;
   if (!hold || !event || !end) return { hold, freed: null, ended: null };
   const ended = endedHold(hold, before, event);
   if ('remove' in end) {
     await tx.raidCore.delete({ where: { id: hold.id } });
-    return { hold: null, freed: slotRole(hold.role), ended };
+    return { hold: null, freed: characterSlotRole(hold.role), ended };
   }
   await tx.raidCore.update({ where: { id: hold.id }, data: { releasedAt: now, releaseReason: end.release } });
-  return { hold: { ...hold, releasedAt: now }, freed: slotRole(hold.role), ended };
+  return { hold: { ...hold, releasedAt: now }, freed: characterSlotRole(hold.role), ended };
 }
 
-/** The `core_slot` post's subject when `event` ends a hold that occupied a slot; null for a pending or ended hold, or lock-in, which reports in its summary. */
-export function endedHold(hold: Held, before: HoldSignup | null, event: HoldEvent): EndedHold | null {
+/** The member's sign-up before a hold event, with the role it counts in when the caller has it. */
+type HoldBefore = HoldSignup & { role?: CompositionRole | null };
+
+/**
+ * The `core_slot` post's subject when `event` ends a hold that occupied a slot; null for a pending or ended hold, or lock-in,
+ * which reports in its summary. An answered hold's slot is its sign-up's, in the role that counts in; an unanswered one is in the core character's own.
+ */
+export function endedHold(hold: Held, before: HoldBefore | null, event: HoldEvent): EndedHold | null {
   const state = holdState(hold, before);
   const reason = coreSlotReason(event);
-  return reason && (state === 'unanswered' || state === 'answered') ? { userId: hold.userId, characterName: hold.characterName, role: slotRole(hold.role), reason } : null;
+  const role = state === 'answered' && before?.role !== undefined ? before.role : characterSlotRole(hold.role);
+  return reason && (state === 'unanswered' || state === 'answered') ? { userId: hold.userId, characterName: hold.characterName, role, reason } : null;
 }
 
 /** What a change tells the officers along with its fill: the holds it ended and the slots an officer gave. */
@@ -195,8 +202,8 @@ export async function moveSignup(tx: Tx, input: { raidId: string; userId: string
     await tx.signup.update({ where: { id: to.id }, data: { standing: 'ROSTER', movedOffAt: null } });
     to.standing = 'ROSTER';
     to.movedOffAt = null;
-    await enqueue('raid.slot.given', { raidId: raid.id, discordId: to.discordId, characterName: to.characterName, role: slotRole(to.role), byOfficer: true }, tx);
-    return { row: to, role: slotRole(to.role), byOfficer: true };
+    await enqueue('raid.slot.given', { raidId: raid.id, discordId: to.discordId, characterName: to.characterName, role: to.role, byOfficer: true }, tx);
+    return { row: to, role: to.role, byOfficer: true };
   };
   if (input.standing === 'ROSTER') {
     if (!row) return { ok: false, status: 404, reason: MOVE_REASONS.noRow };
@@ -210,7 +217,7 @@ export async function moveSignup(tx: Tx, input: { raidId: string; userId: string
     if (row.standing === 'BENCH') return { ok: true, changed: false };
     return { ok: false, status: 409, reason: MOVE_REASONS.notAnswered };
   }
-  const role = slotRole(row.role);
+  const role = row.role;
   const replacement = input.replacementUserId ? standbyLine(rows, role).find((r) => r.userId === input.replacementUserId) : null;
   if (input.replacementUserId && !replacement) return { ok: false, status: 409, reason: MOVE_REASONS.replacement };
   const now = new Date();
@@ -232,7 +239,7 @@ export async function moveSignup(tx: Tx, input: { raidId: string; userId: string
  * moved back automatically, as for a withdrawn answer. Call under the raid slot lock.
  */
 async function moveUnansweredHold(tx: Tx, raid: SlotRaid, rows: SlotRow[], row: SlotRow | undefined, hold: Held, replacementUserId: string | null, giveSlot: (to: SlotRow) => Promise<GivenSlot>): Promise<MoveResult> {
-  const role = slotRole(hold.role);
+  const role = characterSlotRole(hold.role);
   const replacement = replacementUserId ? standbyLine(rows, role).find((r) => r.userId === replacementUserId) : null;
   if (replacementUserId && !replacement) return { ok: false, status: 409, reason: MOVE_REASONS.replacement };
   const now = new Date();
@@ -250,12 +257,12 @@ async function moveUnansweredHold(tx: Tx, raid: SlotRaid, rows: SlotRow[], row: 
  * the core slot `hold` occupies or the slot `before` holds. Call under the raid slot lock with the
  * row and hold before the change, before any write, so a refusal changes nothing.
  */
-async function needsGoAhead(tx: Tx, raidId: string, before: SlotRow | null, hold: OwnHold | null, response: RaidResponse, character: { id: string | null; name: string; role: Role | null }): Promise<NeedsConfirm | null> {
+async function needsGoAhead(tx: Tx, raidId: string, before: SlotRow | null, hold: OwnHold | null, response: RaidResponse, character: { id: string | null; name: string; role: CompositionRole | null }): Promise<NeedsConfirm | null> {
   const core = hold && coreGoAhead(hold, before, { response, characterId: character.id });
   if (hold && core) return { ok: false, status: 409, reason: coreWarning(core, hold.characterName, character.name), needsConfirm: true };
-  if (!before || !holdsSlot(before) || !slotRole(before.role)) return null;
+  if (!before || !holdsSlot(before) || !before.role) return null;
   const raid = await slotRaid(tx, raidId);
-  const role = slotRole(character.role);
+  const role = character.role;
   const rows = await slotRows(tx, raidId);
   const free = role ? freeSlots(toComposition(raid.requirements), await heldFor(tx, raidId, rows, before.userId), rows.filter((r) => r.userId !== before.userId))[role] : 0;
   const standing = (hold && placeCoreAnswer(hold, { response, characterId: character.id })) ?? placeAnswer({ response, rank: before.rank, role: character.role, current: before, free });
@@ -275,7 +282,7 @@ async function placeSignup(tx: Tx, raidId: string, userId: string, before: SlotR
   const rows = await slotRows(tx, raidId);
   const own = rows.find((r) => r.userId === userId);
   if (!own?.response) throw new Error('placeSignup needs an answered row');
-  const role = slotRole(own.role);
+  const role = own.role;
   const free = role ? freeSlots(toComposition(raid.requirements), await heldFor(tx, raidId, rows, userId), rows.filter((r) => r !== own))[role] : 0;
   const standing = (hold && placeCoreAnswer(hold, { response: own.response, characterId: own.characterId }))
     ?? placeAnswer({ response: own.response, rank: own.rank, role: own.role, current: before, free });
@@ -285,7 +292,7 @@ async function placeSignup(tx: Tx, raidId: string, userId: string, before: SlotR
   }
   own.standing = standing;
   own.queuedAt = queuedAt;
-  const filled = await fillSlots(tx, raid, rows, [slotRole(before?.role ?? null), role, freed], now, { ended: [ended] });
+  const filled = await fillSlots(tx, raid, rows, [before?.role ?? null, role, freed], now, { ended: [ended] });
   return { standing, changed: standing !== before?.standing || filled > 0, ...placement(own, corePlace(hold, own)) };
 }
 
@@ -308,7 +315,7 @@ export async function withdrawSignup(tx: Tx, raidId: string, userId: string, set
   const now = new Date();
   const { freed, ended } = await endOwnHold(tx, await ownHold(tx, raidId, userId), before, 'withdrew', raid.lockedInAt !== null, now);
   // Called even when no slot opened: leaving stand-by can leave a role only an officer can fill.
-  await fillSlots(tx, raid, await slotRows(tx, raidId), [holdsSlot(before) ? slotRole(before.role) : null, freed], now, { ended: [ended] });
+  await fillSlots(tx, raid, await slotRows(tx, raidId), [holdsSlot(before) ? before.role : null, freed], now, { ended: [ended] });
 }
 
 /** Standalone entry point. Call the transaction form when composing with a reserve save. */
@@ -348,7 +355,7 @@ async function bringCharacter(tx: Tx, input: SwitchInput, place: boolean) {
   const hold = place ? await ownHold(tx, raid.id, input.userId) : null;
   // A legacy null already bringing the main is a true no-op, even after the lock.
   if (previous?.id === character.id) {
-    const role = previous.raidRole.toLowerCase() as Role;
+    const role = signupRole(signup.chosenRole, previous);
     const response = signupAnswer(signup.response).response;
     return { ok: true as const, character, removed, ...placement({ ...signup, response, role, rank: signup.user.rank }, corePlace(hold, { userId: input.userId, response, characterId: previous.id })) };
   }
@@ -359,7 +366,7 @@ async function bringCharacter(tx: Tx, input: SwitchInput, place: boolean) {
 
   const before = place ? await ownRow(tx, raid.id, input.userId) : null;
   if (place && before?.response && input.goAhead && !input.goAhead.confirmed) {
-    const refused = await needsGoAhead(tx, raid.id, before, hold, before.response, { id: character.id, name: character.name, role: character.raidRole.toLowerCase() as Role });
+    const refused = await needsGoAhead(tx, raid.id, before, hold, before.response, { id: character.id, name: character.name, role: signupRole(signup.chosenRole, character) });
     if (refused) return refused;
   }
   const where = { raidId: input.raidId, userId: input.userId };
@@ -383,8 +390,8 @@ async function bringCharacter(tx: Tx, input: SwitchInput, place: boolean) {
   // Switching away from the core character ends the hold (SWITCHED); switching to it makes a pending hold occupy.
   const ended = await endOwnHold(tx, hold, before, hold && before.response ? answerEvent(hold, { response: before.response, characterId: character.id }) : null, raid.lockedInAt !== null, now);
   const placed = await placeSignup(tx, raid.id, input.userId, before, ended.hold, ended.freed, ended.ended);
-  const bars = (standing: Standing, role: string | null) => countsForBars([{ standing, response: before.response, role }]);
-  const barsBefore = bars(before.standing, before.role), barsAfter = bars(placed.standing, character.raidRole.toLowerCase());
+  const bars = (standing: Standing, role: CompositionRole | null) => countsForBars([{ standing, response: before.response, role }]);
+  const barsBefore = bars(before.standing, before.role), barsAfter = bars(placed.standing, signupRole(signup.chosenRole, character));
   if (raid.discordThreadId && (placed.changed || COMPOSITION_ROLES.some((role) => barsBefore[role] !== barsAfter[role]))) {
     await enqueue('raid.update', { raidId: raid.id }, tx);
   }
@@ -465,8 +472,8 @@ export async function answerSignup(input: AnswerInput): Promise<AnswerResult> {
         const before = await ownRow(tx, raid.id, userId);
         if (input.goAhead && !input.goAhead.confirmed && (before || hold)) {
           const broughtId = target ?? before?.characterId ?? user.characters[0]?.id ?? null;
-          const brought = broughtId ? await tx.character.findFirst({ where: { id: broughtId, userId }, select: { id: true, name: true, raidRole: true } }) : null;
-          const character = brought ? { id: brought.id, name: brought.name, role: brought.raidRole.toLowerCase() as Role } : { id: null, name: '', role: null };
+          const brought = broughtId ? await tx.character.findFirst({ where: { id: broughtId, userId }, select: { id: true, name: true, class: true, raidRole: true } }) : null;
+          const character = brought ? { id: brought.id, name: brought.name, role: signupRole(before?.chosenRole ?? null, brought) } : { id: null, name: '', role: null };
           const refused = await needsGoAhead(tx, raid.id, before, hold, outcome.response, character);
           if (refused) return refused;
         }

@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { freeSlots, isRaider, nextInLine, nextQueuedAt, overBy, placeAnswer, raisedRoles, settleRow, slotsFor, standbyLine, type Answering, type QueueRow } from './signup-slots';
+import { freeSlots, isRaider, nextInLine, nextQueuedAt, overBy, placeAnswer, raisedRoles, settleRow, signupRole, slotsFor, standbyLine, type Answering, type QueueRow } from './signup-slots';
 
 const none = { tank: 0, healer: 0, dps: 0 };
 const answer = (over: Partial<Answering>): Answering => ({ response: 'accept', rank: 'RAIDER', role: 'tank', current: null, free: 1, ...over });
 const t = (minute: number) => new Date(Date.UTC(2026, 11, 1, 20, minute));
+
+// A melee and a ranged character's sign-up on the default role: both count as DPS (signupRole).
+const melee = signupRole(null, { class: 'ROGUE', raidRole: 'MELEE' });
+const ranged = signupRole(null, { class: 'MAGE', raidRole: 'RANGED' });
 
 describe('isRaider', () => {
   it('counts Raider, Trial and Officer ranks as raiders and everyone else as a social', () => {
@@ -18,8 +22,8 @@ describe('slots', () => {
 
   it('counts slot rows in the brought role, melee and ranged together as DPS, and ignores stand-by, unanswered and declined rows', () => {
     const free = freeSlots({ tank: 2, healer: 2, dps: 3 }, { tank: 1, healer: 0, dps: 0 }, [
-      { standing: 'ROSTER', response: 'accept', role: 'melee' },
-      { standing: 'ROSTER', response: 'tentative', role: 'ranged' },
+      { standing: 'ROSTER', response: 'accept', role: melee },
+      { standing: 'ROSTER', response: 'tentative', role: ranged },
       { standing: 'ROSTER', response: 'accept', role: 'tank' },
       { standing: 'BENCH', response: 'accept', role: 'healer' },
       { standing: 'ROSTER', response: null, role: 'healer' },
@@ -38,7 +42,7 @@ describe('slots', () => {
       { standing: 'ROSTER', response: 'accept', role: 'tank' },
       { standing: 'ROSTER', response: 'tentative', role: 'tank' },
       { standing: 'ROSTER', response: 'accept', role: 'healer' },
-      { standing: 'ROSTER', response: 'accept', role: 'melee' },
+      { standing: 'ROSTER', response: 'accept', role: melee },
       { standing: 'BENCH', response: 'accept', role: 'tank' },
       { standing: 'ROSTER', response: 'accept', role: null },
     ]);
@@ -76,8 +80,8 @@ describe('placeAnswer', () => {
   });
 
   it('lets an Accept fill a melee or ranged slot alike, since both count as DPS', () => {
-    expect(placeAnswer(answer({ role: 'melee' }))).toBe('ROSTER');
-    expect(placeAnswer(answer({ role: 'ranged' }))).toBe('ROSTER');
+    expect(placeAnswer(answer({ role: melee }))).toBe('ROSTER');
+    expect(placeAnswer(answer({ role: ranged }))).toBe('ROSTER');
   });
 
   it('keeps a slot on the same answer, or Tentative to Accept, even when the role is full', () => {
@@ -114,7 +118,7 @@ describe('nextQueuedAt', () => {
 
   it('keeps the place on the same answer again, and on a switch within the same role (melee to ranged is DPS to DPS)', () => {
     expect(nextQueuedAt({ response: 'accept', role: 'tank', queuedAt: t(1) }, { response: 'accept', role: 'tank' }, now)).toEqual(t(1));
-    expect(nextQueuedAt({ response: 'accept', role: 'melee', queuedAt: t(1) }, { response: 'accept', role: 'ranged' }, now)).toEqual(t(1));
+    expect(nextQueuedAt({ response: 'accept', role: melee, queuedAt: t(1) }, { response: 'accept', role: ranged }, now)).toEqual(t(1));
   });
 
   it('sets the place on a switch to a character with a different role', () => {
@@ -153,7 +157,7 @@ describe('standbyLine', () => {
   });
 
   it('keeps each role to its own line, melee and ranged in DPS, and sign-ups without a character apart', () => {
-    const rows = [q('melee', { role: 'melee' }), q('ranged', { role: 'ranged', queuedAt: t(1) }), q('tank', {}), q('nochar', { role: null }), q('slot', { standing: 'ROSTER' })];
+    const rows = [q('melee', { role: melee }), q('ranged', { role: ranged, queuedAt: t(1) }), q('tank', {}), q('nochar', { role: null }), q('slot', { standing: 'ROSTER' })];
     expect(standbyLine(rows, 'dps').map((r) => r.id)).toEqual(['melee', 'ranged']);
     expect(standbyLine(rows, null).map((r) => r.id)).toEqual(['nochar']);
     expect(standbyLine(rows, 'tank').map((r) => r.id)).toEqual(['tank']);

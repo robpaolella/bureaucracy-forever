@@ -27,7 +27,7 @@ import { loadActiveTemplates } from '@/lib/raid-cards';
 import { heldSlots, holdState } from '@/lib/core-hold';
 import { classCounts, overByRole, signupsClosed, splitStanding, takenSlots, viewerPlace, type DetailRow } from '@/lib/raid-detail';
 import { countAccepted, isUpcoming, linkOpensReserves, parseRequirements, RESERVES_PARAM, sourceSplit, type RaidCard, type RaidResponse } from '@/lib/raids';
-import { freeSlots } from '@/lib/signup-slots';
+import { characterSlotRole, freeSlots, signupCountRole, signupRole } from '@/lib/signup-slots';
 import { lockInAt } from '@/lib/tick-rules';
 import { getSession } from '@/lib/session';
 import { BACK_TO_CALENDAR, RAID_EYEBROW, SUMMARY } from '@/content/raid';
@@ -93,6 +93,7 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
             attended: true,
             queuedAt: true,
             movedOffAt: true,
+            chosenRole: true,
             source: true,
             reason: true,
             updatedAt: true,
@@ -128,7 +129,8 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
       character: main?.name ?? null,
       wowClass: (main?.class.toLowerCase() as WowClass | undefined) ?? null,
       spec: main?.spec ?? null,
-      role: (main?.raidRole.toLowerCase() as Role | undefined) ?? null,
+      // A held core slot counts in the core character's own role; a sign-up in the role it counts in.
+      role: held ? characterSlotRole(hold.character.raidRole.toLowerCase() as Role) : signupRole(s.chosenRole, main),
       level: main ? freshLevel(main) : null,
       standing: held ? 'ROSTER' : s.standing,
       response: (s.response?.toLowerCase() as RaidResponse | undefined) ?? null,
@@ -150,7 +152,7 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
     if (signed.has(c.userId) || c.releasedAt !== null) continue;
     const { character: ch } = c;
     rows.push({
-      userId: c.userId, name: c.user.discordName, character: ch.name, wowClass: ch.class.toLowerCase() as WowClass, spec: ch.spec, role: ch.raidRole.toLowerCase() as Role,
+      userId: c.userId, name: c.user.discordName, character: ch.name, wowClass: ch.class.toLowerCase() as WowClass, spec: ch.spec, role: characterSlotRole(ch.raidRole.toLowerCase() as Role),
       level: freshLevel(ch), standing: 'ROSTER', response: null, attended: null, source: 'web', reason: null, setBy: null, updatedAt: now.toISOString(), rank: null, queuedAt: null, core: true, held: true,
     });
   }
@@ -177,7 +179,7 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
     // Composition counts roster acceptances only (SYNC-SPEC §7).
     counts: countAccepted(roster),
     mine: (mine?.response?.toLowerCase() as RaidResponse | undefined) ?? null,
-    signupRole: mine ? ((characterBrought(mine)?.raidRole.toLowerCase() as Role | undefined) ?? null) : undefined,
+    signupRole: mine ? signupCountRole(mine.chosenRole, characterBrought(mine)) : undefined,
     status: raid.status,
     locksAt: raid.locksAt.toISOString(),
     short: raid.template?.short ?? null,
@@ -196,7 +198,7 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
   const myPlace = past || card.cancelled
     ? null
     : viewerPlace(
-        mine ? { standing: mine.standing, response: card.mine, role: (characterBrought(mine)?.raidRole.toLowerCase() as Role | undefined) ?? null, rank: mine.user.rank, movedOffAt: mine.movedOffAt } : null,
+        mine ? { standing: mine.standing, response: card.mine, role: signupRole(mine.chosenRole, characterBrought(mine)), rank: mine.user.rank, movedOffAt: mine.movedOffAt } : null,
         myHold ? { characterName: myHold.character.name, state: holdState({ userId: myHold.userId, characterId: myHold.characterId, releasedAt: myHold.releasedAt, role: null }, holdSignups.find((s) => s.userId === myHold.userId) ?? null) } : null,
         open,
         Object.values(freeSlots(requirements, held, rows)).some((n) => n > 0),
