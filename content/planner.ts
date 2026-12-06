@@ -18,6 +18,8 @@ export const TEMPLATES = {
   instanceHint: "Optional. The add-on shows this number when you're inside the raid; Onyxia's Lair is 249.",
   instanceSet: (n: number) => `Instance ${n}`,
   instanceNone: 'No instance number',
+  instanceMissingNote: "Without an instance number, the loot add-on can't offer this raid when officers enter the dungeon.",
+  instanceSharedNote: 'Another active template uses this instance number, so the loot add-on may offer both raids when officers enter the dungeon.',
   needs: 'Tank / Healer / DPS',
   active: 'Active',
   inactive: 'Inactive',

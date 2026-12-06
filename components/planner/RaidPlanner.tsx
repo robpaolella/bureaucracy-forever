@@ -147,6 +147,10 @@ function Planner({ templates, series, canDeleteTemplates }: Props) {
                   <span className="tabular text-[13px] text-fg-3">
                     {t.size}-player · {t.durationMin} min · {COMPOSITION_ROLES.map((r) => `${COMPOSITION_LABELS[r]} ${t.requirements[r]}`).join(' · ')} · {t.instance === null ? TEMPLATES.instanceNone : TEMPLATES.instanceSet(t.instance)}
                   </span>
+                  {t.instance === null && <span className="text-[13px] text-warn">{TEMPLATES.instanceMissingNote}</span>}
+                  {t.active && t.instance !== null && activeTemplates.some((o) => o.id !== t.id && o.instance === t.instance) && (
+                    <span className="text-[13px] text-warn">{TEMPLATES.instanceSharedNote}</span>
+                  )}
                 </div>
                 <StatusPill tone={t.active ? 'ok' : 'closed'}>{t.active ? TEMPLATES.active : TEMPLATES.inactive}</StatusPill>
                 <Button variant="secondary" size="sm" onClick={() => setEditingTemplate(t)} aria-label={`${TEMPLATES.edit} ${t.name}`}>
