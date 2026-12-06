@@ -3,7 +3,8 @@
  * line, the stand-by order and who is next. Pure, so every rule is unit-tested; the routes call it.
  * A slot is a ROSTER row with Accept or Tentative; a BENCH row is on stand-by.
  */
-import { compositionRole, COMPOSITION_ROLES, SPECS, type CompositionRole, type Role, type WowClass } from '@/lib/design/class-colors';
+import { classCanPlay } from '@/lib/class-roles';
+import { compositionRole, COMPOSITION_ROLES, type CompositionRole, type Role, type WowClass } from '@/lib/design/class-colors';
 import type { Composition, RaidResponse } from '@/lib/raids';
 import type { Standing } from '@/lib/signup-rules';
 
@@ -20,11 +21,6 @@ export function isRaider(rank: Rank | null): boolean {
  */
 export function characterSlotRole(role: Role | null): CompositionRole | null {
   return role ? compositionRole(role) : null;
-}
-
-/** The slot roles a class can play (SYNC-SPEC §7, Chosen role): those of its specs. */
-export function classCanPlay(wowClass: WowClass, role: CompositionRole): boolean {
-  return SPECS[wowClass].some((spec) => spec.roles.some((r) => compositionRole(r) === role));
 }
 
 /** A sign-up's stored choice: the schema's `SlotRole`. */

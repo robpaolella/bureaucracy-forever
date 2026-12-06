@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { coreWarning, goAheadWarning, placeOf, placement, placementSentence, type Change, type Placed } from './signup-placement';
+import { coreRoleWarning, coreWarning, goAheadWarning, placeOf, placement, placementSentence, type Change, type Placed } from './signup-placement';
 import { signupRole } from './signup-slots';
 
 const row = (over: Partial<Placed> = {}): Placed => ({ standing: 'ROSTER', response: 'accept', role: 'healer', rank: 'RAIDER', movedOffAt: null, ...over });
@@ -124,6 +124,24 @@ describe('core placement sentences', () => {
   });
 });
 
+describe('go-ahead warnings for a chosen role (713)', () => {
+  const change = (character: Change['character']): Change => ({ before: { standing: 'ROSTER', response: 'accept', role: 'healer' }, response: 'accept', standing: 'BENCH', character });
+
+  it('warns choosing a full role for the character already brought', () => {
+    expect(goAheadWarning(change({ name: 'Red Tape', role: 'tank', roleOnly: true }))).toBe("Tanks are full. Switching to Tank gives up your Healer slot, and you'll go on stand-by for Tanks.");
+    expect(goAheadWarning(change({ name: 'Red Tape', role: 'dps', roleOnly: true }))).toBe("DPS are full. Switching to DPS gives up your Healer slot, and you'll go on stand-by for DPS.");
+  });
+
+  it('names the chosen role when bringing another character in it, and keeps the old sentence on its default', () => {
+    expect(goAheadWarning(change({ name: 'Rubber Stamp', role: 'tank', chosen: true }))).toBe("Tanks are full. Bringing Rubber Stamp as a Tank gives up your Healer slot, and you'll go on stand-by for Tanks.");
+    expect(goAheadWarning(change({ name: 'Paper Trail', role: 'tank' }))).toBe("Tanks are full. Bringing Paper Trail gives up your Healer slot, and you'll go on stand-by for Tanks.");
+  });
+
+  it('says nothing when the new role has room', () => {
+    expect(goAheadWarning({ ...change({ name: 'Red Tape', role: 'tank', roleOnly: true }), standing: 'ROSTER' })).toBeNull();
+  });
+});
+
 describe('core go-ahead warnings', () => {
   it('warns declining a core slot', () => {
     expect(coreWarning('declined', 'Red Tape', 'Red Tape')).toBe("Declining gives up your core slot with Red Tape. It may go to someone else, and it won't come back if you change your mind.");
@@ -131,5 +149,10 @@ describe('core go-ahead warnings', () => {
 
   it('warns switching away from the core character, naming both', () => {
     expect(coreWarning('switched', 'Red Tape', 'Paper Trail')).toBe("Bringing Paper Trail gives up your core slot with Red Tape. Paper Trail signs up like anyone else, and the core slot won't come back if you change your mind.");
+  });
+
+  it('warns choosing a full role for the core character (713)', () => {
+    expect(coreRoleWarning('Rubber Stamp', 'healer')).toBe("Switching to Healer gives up your core slot with Rubber Stamp. Healers are full, so you'll go on stand-by for Healers, and the core slot won't come back if you change your mind.");
+    expect(coreRoleWarning('Rubber Stamp', 'dps')).toBe("Switching to DPS gives up your core slot with Rubber Stamp. DPS are full, so you'll go on stand-by for DPS, and the core slot won't come back if you change your mind.");
   });
 });

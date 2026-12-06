@@ -16,11 +16,11 @@ type Tx = Prisma.TransactionClient;
 /** A sign-up as the posts see it: the slot rules' row with its member and character names. */
 export type ThreadRow = QueueRow & { userId: string; characterId: string | null; characterName: string | null; name: string };
 
-export type CoreSlotReason = 'declined' | 'switched' | 'withdrew' | 'removed' | 'moved_off' | 'deleted' | 'left_guild';
+export type CoreSlotReason = 'declined' | 'switched' | 'role_changed' | 'withdrew' | 'removed' | 'moved_off' | 'deleted' | 'left_guild';
 export type CoreSlotOutcome = 'filled' | 'open' | 'kept' | 'over';
 
-/** An occupying hold that a change ended: whose slot, in which role, and why. */
-export type EndedHold = { userId: string; characterName: string; role: CompositionRole | null; reason: CoreSlotReason };
+/** An occupying hold that a change ended: whose slot, in which role, and why; `toRole` is the role chosen instead, for `role_changed` only. */
+export type EndedHold = { userId: string; characterName: string; role: CompositionRole | null; reason: CoreSlotReason; toRole?: CompositionRole | null };
 
 /** A slot a change gave someone: by the fill, or by an officer's choice. */
 export type GivenSlot = { row: ThreadRow; role: CompositionRole | null; byOfficer: boolean };
@@ -54,7 +54,7 @@ export function coreSlotOutcomes(ended: EndedHold[], rows: ThreadRow[], given: G
 export function coreSlotPost(hold: EndedHold, outcome: CoreSlotOutcome, filledBy: GivenSlot | null, lockedIn: boolean) {
   return {
     kind: 'core_slot', mentionOfficers: outcome === 'open' && lockedIn,
-    character: hold.characterName, role: hold.role, reason: hold.reason, outcome,
+    character: hold.characterName, role: hold.role, reason: hold.reason, ...(hold.reason === 'role_changed' && { toRole: hold.toRole ?? null }), outcome,
     filledBy: filledBy ? { character: filledBy.row.characterName, name: filledBy.row.name, byOfficer: filledBy.byOfficer } : null,
   };
 }
