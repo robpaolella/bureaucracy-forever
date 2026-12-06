@@ -264,3 +264,14 @@ describe('LootLog add-on marks', () => {
     for (const mark of [LOOT_LOG.marks.tag, LOOT_LOG.marks.practice, LOOT_LOG.marks.notConfirmed, 'Handed out']) expect(text).not.toContain(mark);
   });
 });
+
+describe('LootLog off-table award', () => {
+  it('names an award’s item that is not on the loot table, with the same name on the void button', async () => {
+    const award = { id: 'a9', itemId: 248713, item: view(248713, 'Gnarled Branch'), bossName: null, winner: null, method: 'OPEN_ROLL', roll: null, note: null, createdAt: '2026-10-14T21:41:00Z', recordedBy: 'ledgerline', voidedAt: null, voidReason: null, addon: null };
+    await render(table(), [award as never]);
+    const li = host.querySelector('ul li')!;
+    expect(li.textContent).toContain('Gnarled Branch');
+    expect(li.textContent).not.toContain('#248713');
+    expect(li.querySelector('button[aria-label$="Gnarled Branch"]')).not.toBeNull();
+  });
+});
