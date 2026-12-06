@@ -148,7 +148,10 @@ async function writeBatch(tx: Tx, { raidId, operations, env, officerId, received
   // replacement held from an earlier batch comes from that batch's stored copy.
   // A replacement names its winner by character only when it has no `user`: pin the account that owns the
   // character now, so a replacement held for a later original never goes to whoever owns that name then.
+  // The same award arriving on its own while such a replacement is held takes that pinned account.
+  const heldWinners = new Map([...state.receipts.values()].flatMap((r) => (r.op.type === 'replace' && r.op.award.user !== null ? [[r.op.award.id, r.op.award.user] as const] : [])));
   const pinned = operations.map((o): Operation => {
+    if (o.type === 'award' && o.user === null && heldWinners.has(o.id)) return { ...o, user: heldWinners.get(o.id)! };
     // One already received keeps its stored winner; sent again, it is compared as sent.
     const owner = o.type === 'replace' && o.award.user === null && o.award.char !== null && !state.receipts.has(o.id) ? names.characters.get(o.award.char)?.userId : undefined;
     return o.type === 'replace' && owner ? { ...o, award: { ...o.award, user: owner } } : o;

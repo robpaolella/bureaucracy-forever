@@ -368,6 +368,16 @@ describe.skipIf(process.env.ADDON_BATCH_INTEGRATION !== '1')('writing add-on ope
     expect(await db.lootAward.findUnique({ where: { requestKey: NEW_AWARD.id } })).toMatchObject({ characterId: null, characterName: 'Bo Marsh', userId: 'u_bo' });
   });
 
+  it('the held replacement\'s new award arriving on its own after a rename still goes to the account checked first', async () => {
+    const byName = { ...NEW_AWARD, user: undefined };
+    expect(statuses(await write([{ ...REPLACE, award: byName }]))).toEqual(['pending']);
+    await db.character.update({ where: { name: 'Bo Marsh' }, data: { name: 'Bo Renamed' } });
+    await db.user.create({ data: { id: 'u_cy', discordId: 'd-u_cy', discordName: 'u_cy', characters: { create: { name: 'Bo Marsh', class: 'MAGE', spec: 'Fire', raidRole: 'RANGED' } } } });
+    expect(statuses(await write([byName]))).toEqual(['user-mismatch']);
+    expect(statuses(await write([AWARD]))).toEqual(['voided']);
+    expect(await db.lootAward.findUnique({ where: { requestKey: NEW_AWARD.id } })).toMatchObject({ characterId: null, characterName: 'Bo Marsh', userId: 'u_bo' });
+  });
+
   it('two voids held from one batch apply first-come when their award arrives later', async () => {
     expect(statuses(await write([{ ...VOID, id: 'vd-zzzzzzzz', reason: 'first undo' }, { ...VOID, id: 'vd-aaaaaaaa', reason: 'second undo' }]))).toEqual(['pending', 'pending']);
     expect(statuses(await write([AWARD]))).toEqual(['voided']);
