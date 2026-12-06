@@ -113,8 +113,15 @@ describe('ImportAwardsDialog results', () => {
   });
 
   it('names an item the table doesn’t have by its number', async () => {
-    await importIt(answer(200, { results: [r('recorded'), r('rejected', { code: 'item-not-in-table', item: 99 })] }));
+    await importIt(answer(200, { results: [r('recorded'), r('rejected', { code: 'item-not-forever', item: 99 })] }));
     expect(host.textContent).toContain(`${copy.itemFallback(99)} · Gravelstone`);
+  });
+
+  it.each(['item-not-forever', 'item-lookup-failed'])('gives a %s refusal its own line', async (code) => {
+    await importIt(answer(200, { results: [r('rejected', { code, item: 99 })] }));
+    expect(copy.refusals[code]).toBeTruthy();
+    expect(host.textContent).toContain(copy.refusals[code]);
+    expect(host.textContent).not.toContain(copy.refusedOther);
   });
 
   it('starts over empty with Import more, and closes with Done', async () => {

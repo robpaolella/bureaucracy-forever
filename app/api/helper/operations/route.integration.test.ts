@@ -142,6 +142,25 @@ describe.skipIf(process.env.HELPER_UPLOAD_INTEGRATION !== '1')('the helper uploa
     expect(await db.lootOperationRejection.findMany({ select: { opId: true, code: true, deliveredById: true } })).toEqual([{ opId: 'aw-7f3k2m9q', code: 'unknown-sender', deliveredById: 'u_rae' }]);
   });
 
+  it('records an award for an item off the table that Wowhead Forever has, caching the item and leaving the table alone', async () => {
+    staging();
+    // A recorded Wowhead answer (sample data).
+    const asked: string[] = [];
+    vi.stubGlobal('fetch', async (url: string) => {
+      asked.push(url);
+      return Response.json({ name: 'Sample Drop', quality: 2, icon: 'inv_misc_gem_01', tooltip: '<b>Sample Drop</b>' });
+    });
+    try {
+      const award = { ...records('staging').award, item: 18001 };
+      expect(await results([award])).toEqual([['aw-7f3k2m9q', 'recorded']]);
+      expect(await results([award])).toEqual([['aw-7f3k2m9q', 'replayed']]);
+      expect(asked).toEqual(['https://nether.wowhead.com/forever/tooltip/item/18001']);
+    } finally { vi.unstubAllGlobals(); }
+    expect(await db.lootItem.findUnique({ where: { id: 18001 }, select: { name: true, source: true } })).toEqual({ name: 'Sample Drop', source: 'FOREVER' });
+    expect(await db.lootAward.findMany({ select: { itemId: true, bossId: true, deliveredVia: true } })).toEqual([{ itemId: 18001, bossId: 'lb_lucifron', deliveredVia: 'HELPER' }]);
+    expect(await db.lootTableEntry.findMany({ select: { itemId: true } })).toEqual([{ itemId: 16805 }]);
+  });
+
   it('refuses a key whose owner is no longer an officer, recording nothing', async () => {
     staging();
     await db.user.update({ where: { id: 'u_rae' }, data: { role: 'MEMBER' } });
