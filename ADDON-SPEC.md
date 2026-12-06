@@ -870,7 +870,7 @@ Every line is complete on its own. Fields are in this order; an empty field mean
 | --- | --- | --- |
 | Award | `<BF1;A;raid;key;item;boss;method;roll;winner>` | `{link} → {winner} ({how})`; `{link} → disenchant/bank` for `DISENCHANT_BANK` |
 | Undo | `<BF1;V;raid;id;key>` | `Undo: {link} is no longer awarded to {winner}`; `Undo: {link} is no longer going to disenchant/bank` |
-| Replacement | `<BF1;R;raid;id;key;newkey;item;boss;method;roll;winner>` | `Correction: {link} → {winner} ({how}), not {oldwinner}`; `disenchant/bank` stands for an empty winner or old winner |
+| Replacement | `<BF1;R;raid;id;key;newkey;item;boss;method;roll;winner>` | `Correction: {link} → {winner} ({how}), not {oldwinner}`; with no new winner `Correction: {link} → disenchant/bank, not {oldwinner}` (no `({how})`); an empty old winner reads `not disenchant/bank` |
 
 - `{link}` is the game item link where the add-on posts it, and the item's plain name in
   the chat log (9.5). `{how}` is `hard reserve` (`HR`), `soft reserve` (`SR`) or
