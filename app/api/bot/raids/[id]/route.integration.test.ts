@@ -92,6 +92,8 @@ describe.skipIf(process.env.RAID_VIEW_INTEGRATION !== '1')('GET /api/bot/raids/:
       placement: "You're on the roster as DPS.",
       core: null,
       character: { id: 'c1', name: 'Sampleone', wowClass: 'mage', spec: 'Frost', raidRole: 'ranged', level: null, underRaidLevel: false },
+      role: 'dps',
+      roleChosen: false,
       lootTable: true,
       reservesLocked: false,
       reservesComplete: false,

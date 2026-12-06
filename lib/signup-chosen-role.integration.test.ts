@@ -15,6 +15,10 @@ import { PUT as WEB } from '@/app/api/raids/[id]/signup/route';
 import { PUT as CHARACTER } from '@/app/api/raids/[id]/signup/character/route';
 import { PATCH as MOVE } from '@/app/api/raids/[id]/signups/[userId]/route';
 import { GET as BOT_RAID } from '@/app/api/bot/raids/[id]/route';
+import { PUT as BOT_CHARACTER } from '@/app/api/bot/raids/[id]/character/route';
+import { POST as BOT_RESPOND } from '@/app/api/bot/raids/[id]/respond/route';
+import { DELETE as BOT_DELETE_ALT } from '@/app/api/bot/members/[discordId]/characters/[characterId]/route';
+import { editCharacter } from './characters';
 import { lockInRaid } from './core-lockin';
 import { loadRaidCards } from './raid-cards';
 import { coreHolds, slotRows } from './character-switch';
@@ -23,7 +27,8 @@ import { overBy } from './signup-slots';
 
 // The role a sign-up counts in (#716; SYNC-SPEC §3, Chosen role data): a stored choice is followed
 // by every reader, on a real PostgreSQL; and members choosing it through the raid page's character
-// route (#717; SYNC-SPEC §4 and §7, Chosen role).
+// route (#717; SYNC-SPEC §4 and §7, Chosen role); the bot's route and viewer block, and a deleted or
+// changed character (#722).
 // CHOSEN_ROLE_INTEGRATION=1 npx vitest run lib/signup-chosen-role.integration.test.ts
 // Owns a fresh loopback-only container, never an existing database. All data is synthetic.
 const HOUR = 3_600_000;
@@ -367,6 +372,146 @@ describe.skipIf(process.env.CHOSEN_ROLE_INTEGRATION !== '1')('the role a sign-up
         return overBy({ tank: 1, healer: 1, dps: 1 }, heldSlots(await coreHolds(tx, 'raid'), rows), rows);
       });
       expect(over).toEqual({ tank: 0, healer: 1, dps: 0 });
+    });
+  });
+
+  describe("choosing a role through the bot's character route (#722)", () => {
+    const bot = (n: number, body: Record<string, unknown>, key?: string) => BOT_CHARACTER(new Request('http://localhost/api/bot/raids/raid/character', {
+      method: 'PUT', headers: { authorization: `Bearer ${SECRET}`, ...(key ? { 'Idempotency-Key': key } : {}) },
+      body: JSON.stringify({ discordId: id(n), characterId: `c${n}`, ...body }),
+    }), params);
+    const everything = async () => ({ signups: await db.signup.findMany({ orderBy: { id: 'asc' } }), jobs: await db.outboxJob.findMany({ orderBy: { id: 'asc' } }), holds: await db.raidCore.findMany() });
+
+    it('a Druid healer choosing Tank with a free Tank slot moves the slot; the Healer slot fills from stand-by', async () => {
+      await seed(1, { standing: 'ROSTER', queuedAt: at(100) });
+      await seed(3, { standing: 'BENCH', queuedAt: at(90) });
+      const res = await bot(1, { role: 'tank' });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ character: { id: 'c1', raidRole: 'healer' }, removedReserves: [], role: 'tank', roleChosen: true, place: 'roster', placement: "You're on the roster as a Tank." });
+      expect(await row(1)).toMatchObject({ standing: 'ROSTER', chosenRole: 'TANK' });
+      expect(await standing(3)).toBe('ROSTER');
+    });
+
+    it('with Tanks full answers needs_confirm and changes nothing; confirmed, it goes on Tank stand-by', async () => {
+      await seed(2, { standing: 'ROSTER', queuedAt: at(100) });
+      await seed(1, { standing: 'ROSTER', queuedAt: at(100) });
+      const before = await everything();
+      const refused = await bot(1, { role: 'tank' });
+      expect(refused.status).toBe(409);
+      expect(await refused.json()).toEqual({ reason: 'needs_confirm', needsConfirm: true, error: "Tanks are full. Switching to Tank gives up your Healer slot, and you'll go on stand-by for Tanks." });
+      expect(await everything()).toEqual(before);
+      expect(await (await bot(1, { role: 'tank', confirm: true })).json()).toMatchObject({ role: 'tank', roleChosen: true, place: 'standby' });
+      expect(await row(1)).toMatchObject({ standing: 'BENCH', chosenRole: 'TANK' });
+    });
+
+    it("refuses a role the class can't play, or that isn't a slot role, as invalid and changes nothing", async () => {
+      await seed(5, { standing: 'ROSTER', queuedAt: at(100) });
+      const before = await everything();
+      const res = await bot(5, { role: 'tank' });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ reason: 'invalid', error: "Sample Five is a Mage and can't play Tank." });
+      for (const role of ['melee', 'Tank', 3, {}]) {
+        const bad = await bot(5, { role });
+        expect(bad.status).toBe(400);
+        expect(await bad.json()).toEqual({ reason: 'invalid', error: 'role must be tank, healer, dps or null.' });
+      }
+      expect(await everything()).toEqual(before);
+    });
+
+    it('an omitted role keeps a chosen one on the same character; null goes back to the default', async () => {
+      await seed(1, { standing: 'ROSTER', queuedAt: at(100), chosenRole: 'DPS' });
+      expect(await (await bot(1, {})).json()).toMatchObject({ role: 'dps', roleChosen: true });
+      expect(await (await bot(1, { role: null })).json()).toMatchObject({ role: 'healer', roleChosen: false, place: 'roster' });
+      expect((await row(1)).chosenRole).toBeNull();
+    });
+
+    it('a replayed request returns the original body and changes nothing more', async () => {
+      await seed(1, { standing: 'ROSTER', queuedAt: at(100) });
+      const first = await bot(1, { role: 'tank' }, 'role-key');
+      const body = await first.json();
+      const after = await everything();
+      // Someone else takes the Tank slot meanwhile; the replay still answers as the first time did.
+      const replay = await bot(1, { role: 'dps' }, 'role-key');
+      expect(replay.headers.get('Idempotent-Replay')).toBe('true');
+      // The replay leaves out the level, as for any switch (SYNC-SPEC §4).
+      const character = Object.fromEntries(Object.entries(body.character).filter(([key]) => key !== 'level' && key !== 'underRaidLevel'));
+      expect(await replay.json()).toEqual({ ...body, character });
+      expect(await everything()).toEqual(after);
+    });
+  });
+
+  describe("the bot's viewer block carries each choice (#722)", () => {
+    it('a lone Druid gets its character with every role it can play; a lone Mage gets none', async () => {
+      await seed(1, { standing: 'ROSTER', queuedAt: at(100) });
+      await seed(5, { standing: 'ROSTER', queuedAt: at(100) });
+      expect((await botRaid(1)).viewer).toMatchObject({ role: 'healer', roleChosen: false,
+        characters: [{ id: 'c1', name: 'Sample Bark', wowClass: 'druid', spec: 'Restoration', raidRole: 'healer', isMain: true, roles: ['healer', 'tank', 'dps'] }] });
+      const mage = (await botRaid(5)).viewer;
+      expect(mage).toMatchObject({ role: 'dps', roleChosen: false });
+      expect(mage).not.toHaveProperty('characters');
+    });
+
+    it('a member with alts gets every character with its roles, and the /respond reply carries the same', async () => {
+      await db.character.create({ data: { id: 'c5-alt', userId: 'u5', name: 'Sample Shield', class: 'WARRIOR', spec: 'Protection', raidRole: 'TANK', isMain: false, rank: 'RAIDER' } });
+      await seed(5, { standing: 'ROSTER', queuedAt: at(100) });
+      const characters = [
+        { id: 'c5', name: 'Sample Five', wowClass: 'mage', spec: 'Frost', raidRole: 'ranged', isMain: true, roles: ['dps'] },
+        { id: 'c5-alt', name: 'Sample Shield', wowClass: 'warrior', spec: 'Protection', raidRole: 'tank', isMain: false, roles: ['tank', 'dps'] },
+      ];
+      expect((await botRaid(5)).viewer.characters).toEqual(characters);
+      const res = await BOT_RESPOND(new Request('http://localhost/api/bot/raids/raid/respond', { method: 'POST', headers: { authorization: `Bearer ${SECRET}` },
+        body: JSON.stringify({ discordId: id(5), response: 'ACCEPT', characterId: 'c5-alt', confirm: true }) }), params);
+      expect(res.status).toBe(200);
+      expect((await res.json()).viewer).toMatchObject({ character: { id: 'c5-alt' }, role: 'tank', roleChosen: false, characters });
+    });
+  });
+
+  describe('a deleted or changed character and the role chosen for it (#722)', () => {
+    const edit = (n: number, character: string, input: Record<string, string>) => editCharacter(`u${n}`, character, input);
+
+    it('deleting the brought character clears the choice: the sign-up loses its slot and waits in the main\'s own role', async () => {
+      await db.character.create({ data: { id: 'c3-alt', userId: 'u3', name: 'Sample Leaf', class: 'DRUID', spec: 'Restoration', raidRole: 'HEALER', isMain: false, rank: 'RAIDER' } });
+      await seed(3, { characterId: 'c3-alt', standing: 'ROSTER', queuedAt: at(100), chosenRole: 'TANK' });
+      // Healers are full, so the main (a Priest healer) waits on their line.
+      await seed(1, { standing: 'ROSTER', queuedAt: at(100) });
+      await seed(2, { standing: 'BENCH', queuedAt: at(90) });
+      const res = await BOT_DELETE_ALT(new Request('http://localhost', { method: 'DELETE', headers: { authorization: `Bearer ${SECRET}` } }),
+        { params: Promise.resolve({ discordId: id(3), characterId: 'c3-alt' }) });
+      expect(res.status).toBe(204);
+      expect(await row(3)).toMatchObject({ characterId: null, chosenRole: null, standing: 'BENCH' });
+      expect((await botRaid(3)).viewer).toMatchObject({ character: { id: 'c3' }, role: 'healer', roleChosen: false, place: 'standby' });
+      // The Tank slot it held fills from stand-by.
+      expect(await standing(2)).toBe('ROSTER');
+    });
+
+    it("a class change the choice no longer fits clears it, moving the slot without bumping anyone; the freed role fills", async () => {
+      await seed(1, { standing: 'ROSTER', queuedAt: at(100), chosenRole: 'TANK' });
+      await seed(3, { standing: 'ROSTER', queuedAt: at(95) });
+      await seed(2, { standing: 'BENCH', queuedAt: at(90) });
+      expect((await edit(1, 'c1', { name: 'Sample Bark', wowClass: 'priest', spec: 'Holy', role: 'healer' })).status).toBe(200);
+      expect(await row(1)).toMatchObject({ chosenRole: null, standing: 'ROSTER' });
+      expect(await standing(3)).toBe('ROSTER');
+      expect(await standing(2)).toBe('ROSTER');
+      expect((await botRaid(1)).viewer).toMatchObject({ role: 'healer', roleChosen: false });
+    });
+
+    it('a class change the choice still fits keeps it', async () => {
+      await seed(1, { standing: 'ROSTER', queuedAt: at(100), chosenRole: 'TANK' });
+      const before = await row(1);
+      expect((await edit(1, 'c1', { name: 'Sample Bark', wowClass: 'paladin', spec: 'Holy', role: 'healer' })).status).toBe(200);
+      expect(await row(1)).toEqual({ ...before, updatedAt: expect.any(Date) });
+      expect((await botRaid(1)).viewer).toMatchObject({ role: 'tank', roleChosen: true });
+    });
+
+    it("an edit of the character's own role keeps a chosen role, and moves a sign-up on the default as today", async () => {
+      await seed(1, { standing: 'ROSTER', queuedAt: at(100), chosenRole: 'DPS' });
+      await seed(4, { standing: 'ROSTER', queuedAt: at(100) });
+      expect((await edit(1, 'c1', { name: 'Sample Bark', wowClass: 'druid', spec: 'Feral', role: 'tank' })).status).toBe(200);
+      expect(await row(1)).toMatchObject({ chosenRole: 'DPS', standing: 'ROSTER' });
+      expect((await botRaid(1)).viewer).toMatchObject({ role: 'dps', roleChosen: true });
+      expect((await edit(4, 'c4', { name: 'Sample Four', wowClass: 'paladin', spec: 'Protection', role: 'tank' })).status).toBe(200);
+      expect(await row(4)).toMatchObject({ chosenRole: null, standing: 'ROSTER' });
+      expect((await botRaid(4)).viewer).toMatchObject({ role: 'tank', roleChosen: false });
     });
   });
 });

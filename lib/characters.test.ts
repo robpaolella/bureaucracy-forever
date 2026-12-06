@@ -76,7 +76,7 @@ it('does not swallow unexpected database failures', async () => {
 
 describe('member.classes.sync', () => {
   const tx = {
-    user: { findUnique: vi.fn(), findUniqueOrThrow: vi.fn() }, signup: { updateMany: vi.fn() }, outboxJob: { create: vi.fn() },
+    user: { findUnique: vi.fn(), findUniqueOrThrow: vi.fn() }, signup: { updateMany: vi.fn(), count: vi.fn() }, outboxJob: { create: vi.fn() },
     character: { findUnique: vi.fn(), findFirst: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn(), count: vi.fn() },
   };
   const druidMain = { id: 'main', userId: 'member', name: 'Main Name', class: 'DRUID', isMain: true, raidRole: 'TANK' };
@@ -162,6 +162,35 @@ describe('member.classes.sync', () => {
     expect(await removeCharacter('member', 'main')).toMatchObject({ status: 409, reason: 'main' });
     expect(tx.outboxJob.create).not.toHaveBeenCalled();
   });
+  it('clears the chosen roles a deletion or a class change leaves unplayable, settling only when one is cleared (#722)', async () => {
+    const mine = { userId: 'member', OR: [{ characterId: 'main' }, { characterId: null }] };
+    tx.character.findFirst.mockResolvedValue(druidMain);
+    tx.character.count.mockResolvedValue(0);
+    tx.character.delete.mockResolvedValue(druidMain);
+    await removeCharacter('member', 'main');
+    expect(tx.signup.updateMany).toHaveBeenCalledExactlyOnceWith({ where: { ...mine, chosenRole: { not: null } }, data: { chosenRole: null } });
+    tx.signup.updateMany.mockClear();
+    mocks.settled.mockClear();
+    // Druid tank to Warrior tank: Healer is no longer playable. No such choice stored: nothing cleared or settled.
+    const unfit = { ...mine, chosenRole: { not: null, notIn: ['TANK', 'DPS'] } };
+    tx.character.findFirst.mockReset().mockResolvedValueOnce(druidMain).mockResolvedValueOnce(null);
+    tx.character.update.mockResolvedValue({ ...druidMain, class: 'WARRIOR' });
+    tx.signup.count.mockResolvedValue(0);
+    await editCharacter('member', 'main', { ...valid, wowClass: 'warrior', spec: 'Protection', role: 'tank' });
+    expect(tx.signup.count).toHaveBeenCalledWith({ where: unfit });
+    expect(tx.signup.updateMany).not.toHaveBeenCalled();
+    expect(mocks.settled).not.toHaveBeenCalled();
+    tx.character.findFirst.mockResolvedValueOnce(druidMain).mockResolvedValueOnce(null);
+    tx.signup.count.mockResolvedValue(1);
+    await editCharacter('member', 'main', { ...valid, wowClass: 'warrior', spec: 'Protection', role: 'tank' });
+    expect(tx.signup.updateMany).toHaveBeenCalledExactlyOnceWith({ where: unfit, data: { chosenRole: null } });
+    expect(mocks.settled).toHaveBeenCalledExactlyOnceWith(tx, ['member']);
+    // An edit that keeps the class never looks.
+    tx.signup.count.mockClear();
+    tx.character.findFirst.mockResolvedValueOnce({ ...druidMain, isMain: false }).mockResolvedValueOnce(null);
+    await editCharacter('member', 'main', { ...valid, wowClass: 'druid', spec: 'Feral', role: 'tank' });
+    expect(tx.signup.count).not.toHaveBeenCalled();
+  });
   it('settles the member\'s sign-ups around a raid-role change, a deletion and a first main, and only those (#624)', async () => {
     tx.character.findFirst.mockResolvedValueOnce(druidMain).mockResolvedValueOnce(null);
     tx.character.update.mockResolvedValue({ ...druidMain, raidRole: 'HEALER' });
@@ -189,7 +218,7 @@ describe('member.classes.sync', () => {
 
 describe('level lookups (#569)', () => {
   const tx = {
-    user: { findUnique: vi.fn(), findUniqueOrThrow: vi.fn() }, signup: { updateMany: vi.fn() }, outboxJob: { create: vi.fn() },
+    user: { findUnique: vi.fn(), findUniqueOrThrow: vi.fn() }, signup: { updateMany: vi.fn(), count: vi.fn() }, outboxJob: { create: vi.fn() },
     character: { findUnique: vi.fn(), findFirst: vi.fn(), create: vi.fn(), update: vi.fn() },
   };
   const main = { id: 'main', userId: 'member', name: 'Sample Name', class: 'PALADIN', spec: 'Protection', isMain: true, raidRole: 'TANK' };

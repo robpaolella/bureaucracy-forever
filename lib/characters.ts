@@ -1,6 +1,7 @@
 import 'server-only';
 
 import { queueLevelLookup } from '@/lib/armory-store';
+import { characterRoles } from '@/lib/class-roles';
 import { isRename, LEVEL_CLEARED } from '@/lib/character-level';
 import { db } from '@/lib/db';
 import { Prisma, type Character } from '@/lib/generated/prisma/client';
@@ -8,6 +9,7 @@ import { enqueue } from '@/lib/outbox';
 import { parseCharacterInput } from '@/lib/roster-edit';
 import { refreshPostedRaidsForCharacter } from '@/lib/roles-sync';
 import { settleSignups } from '@/lib/signup-fill';
+import type { ChosenRole } from '@/lib/signup-slots';
 
 export type CharacterFailureReason = 'no_main' | 'has_main' | 'name_taken' | 'limit' | 'main' | 'invalid' | 'not_found' | 'busy';
 
@@ -45,6 +47,11 @@ async function change(run: (tx: Prisma.TransactionClient) => Promise<CharacterRe
 export async function queueClassSync(tx: Prisma.TransactionClient, userId: string, classes: string[], main: boolean) {
   const { discordId } = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { discordId: true } });
   await enqueue('member.classes.sync', { discordId, classes: [...new Set(classes.map((c) => c.toLowerCase()))].sort(), main }, tx);
+}
+
+/** The sign-ups that bring `character`: its own, and a main's legacy ones with no saved character. */
+function bringing(character: { id: string; userId: string; isMain: boolean }): Prisma.SignupWhereInput {
+  return { userId: character.userId, OR: [{ characterId: character.id }, ...(character.isMain ? [{ characterId: null }] : [])] };
 }
 
 /** A new character's level is looked up after the response; a retry's was queued the first time. */
@@ -120,9 +127,16 @@ export async function editCharacter(userId: string, characterId: string, input: 
     if (named) return nameTaken(named.userId === userId);
     // A rename clears the old name's level in the same write; the new name is looked up after.
     renamed = isRename(existing.name, parsed.value.name);
-    const write = () => tx.character.update({ where: { id: characterId }, data: renamed ? { ...parsed.value, ...LEVEL_CLEARED } : parsed.value });
-    // A new raid role moves the character's slots with it and fills the ones it left (SYNC-SPEC §7).
-    const character = existing.raidRole === parsed.value.raidRole ? await write()
+    // A class change clears the chosen roles the new class can't play; one it still plays stays (SYNC-SPEC §7, Chosen role).
+    const playable = characterRoles(parsed.value).map((role) => role.toUpperCase() as ChosenRole);
+    const unfit: Prisma.SignupWhereInput = { ...bringing(existing), chosenRole: { not: null, notIn: playable } };
+    const clears = existing.class !== parsed.value.class && await tx.signup.count({ where: unfit }) > 0;
+    const write = async () => {
+      if (clears) await tx.signup.updateMany({ where: unfit, data: { chosenRole: null } });
+      return tx.character.update({ where: { id: characterId }, data: renamed ? { ...parsed.value, ...LEVEL_CLEARED } : parsed.value });
+    };
+    // A new raid role, or a cleared choice, moves the character's slots with it and fills the ones it left (SYNC-SPEC §7).
+    const character = existing.raidRole === parsed.value.raidRole && !clears ? await write()
       : await settleSignups(tx, [userId], write, { refreshed: await refreshPostedRaidsForCharacter(existing, tx) });
     // One job covers both: a class change, or a main's raid role change (its group role follows).
     // Name, spec and an alt's raid role leave Discord as it is.
@@ -168,7 +182,11 @@ export async function removeCharacter(userId: string, characterId: string, optio
     // Select and queue before SetNull erases the chosen character. Jobs and deletion are atomic.
     const refreshed = await refreshPostedRaidsForCharacter(existing, tx);
     // Its sign-ups go on stand-by with the character they now bring; their slots fill (SYNC-SPEC §7).
-    const character = await settleSignups(tx, [userId], () => tx.character.delete({ where: { id: characterId } }), { refreshed });
+    // Its chosen roles go with it: the main they fall back to comes in its own role (SYNC-SPEC §7, Chosen role).
+    const character = await settleSignups(tx, [userId], async () => {
+      await tx.signup.updateMany({ where: { ...bringing(existing), chosenRole: { not: null } }, data: { chosenRole: null } });
+      return tx.character.delete({ where: { id: characterId } });
+    }, { refreshed });
     await queueClassSync(tx, userId, [character.class], existing.isMain);
     return { status: 200, character };
   });

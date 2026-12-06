@@ -18,7 +18,7 @@ import { PUT as SET_DEFAULT } from './default/route';
 
 const alt = { id: 'alt', userId: 'owner', name: 'Sample Name', class: 'PALADIN', isMain: false, raidRole: 'TANK' };
 const body = { name: 'Sample Name', wowClass: 'paladin', spec: 'Protection', role: 'tank', rank: 'officer', isMain: true, userId: 'other' };
-const tx = { user: { findUnique: m.txUser, findUniqueOrThrow: m.txUserOrThrow }, signup: { updateMany: m.pin }, outboxJob: { create: m.job }, character: {
+const tx = { user: { findUnique: m.txUser, findUniqueOrThrow: m.txUserOrThrow }, signup: { updateMany: m.pin, count: vi.fn() }, outboxJob: { create: m.job }, character: {
   findUnique: m.txFind, findFirst: m.find, create: m.create, update: m.update, delete: m.remove, count: m.count,
 } };
 /** The member.classes.sync payloads queued, in order. */

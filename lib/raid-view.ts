@@ -3,7 +3,8 @@ import 'server-only';
 import { db } from '@/lib/db';
 import { heldSlots, holdState } from '@/lib/core-hold';
 import { characterBrought, MAIN_CHARACTER } from '@/lib/signup-character';
-import { COMPOSITION_ROLES, type Role } from '@/lib/design/class-colors';
+import { characterRoles } from '@/lib/class-roles';
+import { COMPOSITION_ROLES, type CompositionRole, type Role } from '@/lib/design/class-colors';
 import { lootEnabled } from '@/lib/flags';
 import { toComposition, viewerReserves, type Composition, type RaidResponse } from '@/lib/raids';
 import { countsForBars } from '@/lib/signup-rules';
@@ -50,7 +51,7 @@ export type RaidView = {
   url: string;
   /** Null when the viewer has no sign-up, which also means they cannot reserve. */
   /** `core`: the viewer's character on this raid's core list, `held` while the hold is active (SYNC-SPEC §4). */
-  viewer: ({ standing: 'ROSTER' | 'BENCH'; response: RaidResponse | null; place: Place | null; placement: string | null; core: { characterId: string; characterName: string; held: boolean } | null; character: BroughtCharacter | null; characters?: (ViewerCharacter & { isMain: boolean })[] } & ReturnType<typeof viewerReserves>) | null;
+  viewer: ({ standing: 'ROSTER' | 'BENCH'; response: RaidResponse | null; place: Place | null; placement: string | null; core: { characterId: string; characterName: string; held: boolean } | null; character: BroughtCharacter | null; role: CompositionRole | null; roleChosen: boolean; characters?: (ViewerCharacter & { isMain: boolean; roles: CompositionRole[] })[] } & ReturnType<typeof viewerReserves>) | null;
 };
 
 /** GET /api/bot/raids/:id (SYNC-SPEC §4): everything the embed needs, and the viewer's own standing and reserves when asked. */
@@ -66,11 +67,13 @@ export async function loadRaidView(id: string, viewerDiscordId: string | null): 
     },
   });
   if (!r) return null;
-  const rows = r.signups.map((s) => ({ userId: s.userId, characterId: characterBrought(s)?.id ?? null, standing: s.standing, response: (s.response?.toLowerCase() as RaidResponse | undefined) ?? null, role: signupRole(s.chosenRole, characterBrought(s)), attended: s.attended, character: characterBrought(s), discordId: s.user.discordId, rank: s.user.rank, movedOffAt: s.movedOffAt, trial: s.user.rank === 'TRIAL', kinds: s.user.reserves.map((x) => x.kind) }));
+  const rows = r.signups.map((s) => ({ userId: s.userId, characterId: characterBrought(s)?.id ?? null, standing: s.standing, response: (s.response?.toLowerCase() as RaidResponse | undefined) ?? null, role: signupRole(s.chosenRole, characterBrought(s)), chosenRole: s.chosenRole, attended: s.attended, character: characterBrought(s), discordId: s.user.discordId, rank: s.user.rank, movedOffAt: s.movedOffAt, trial: s.user.rank === 'TRIAL', kinds: s.user.reserves.map((x) => x.kind) }));
   const roster = rows.filter((s) => s.standing === 'ROSTER');
   const mine = viewerDiscordId ? rows.find((s) => s.discordId === viewerDiscordId) : undefined;
   const characters = mine ? await db.character.findMany({ where: { user: { discordId: viewerDiscordId! } },
     orderBy: [{ isMain: 'desc' }, { name: 'asc' }], select: { ...MAIN_CHARACTER.select, isMain: true } }) : [];
+  // Each character with the roles it can play, its own first; sent when there is more than one choice (SYNC-SPEC §4, Chosen role).
+  const choices = characters.map((c) => ({ ...viewerCharacter(c), isMain: c.isMain, roles: characterRoles(c) }));
   // A table counts once it has an item, as for the reserve reminder. A trial can't reserve, so for them there is none,
   // and nor is there for anyone while the raid's reserves are off.
   const hasLootTable = !!mine && !mine.trial && r.reservesAllowed && lootEnabled() && r.templateId !== null && (await db.lootTableEntry.count({ where: { boss: { templateId: r.templateId } } })) > 0;
@@ -113,6 +116,8 @@ export async function loadRaidView(id: string, viewerDiscordId: string | null): 
     lockedInAt: r.lockedInAt?.toISOString() ?? null,
     url: `${SITE_URL}/members/calendar/${r.id}`,
     viewer: mine ? { standing: mine.standing, response: mine.response, ...placement(mine, corePlace), core, character: mine.character ? { ...viewerCharacter(mine.character), ...levelForBot(mine.character) } : null,
-      ...(characters.length > 1 ? { characters: characters.map((c) => ({ ...viewerCharacter(c), isMain: c.isMain })) } : {}), ...viewerReserves({ id: r.id, startsAt: r.startsAt, hasLootTable }, mine.kinds, new Date(), lootEnabled()) } : null,
+      // A stored choice the character can't play counts as the default (signupRole).
+      role: mine.role, roleChosen: mine.role !== null && mine.chosenRole?.toLowerCase() === mine.role,
+      ...(choices.reduce((n, c) => n + c.roles.length, 0) > 1 ? { characters: choices } : {}), ...viewerReserves({ id: r.id, startsAt: r.startsAt, hasLootTable }, mine.kinds, new Date(), lootEnabled()) } : null,
   };
 }
