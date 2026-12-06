@@ -131,8 +131,11 @@ export function endedHold(hold: Held, before: HoldBefore | null, event: HoldEven
   return reason && (state === 'unanswered' || state === 'answered') ? { userId: hold.userId, characterName: hold.characterName, role, reason } : null;
 }
 
-/** What a change tells the officers along with its fill: the holds it ended and the slots an officer gave. */
-export type SlotReport = { ended?: (EndedHold | null)[]; given?: GivenSlot[] };
+/**
+ * What a change tells the officers along with its fill: the holds it ended and the slots an officer gave.
+ * `quietUserId`: a member the fill may move in who gets no "You're in", because the change's own message says so.
+ */
+export type SlotReport = { ended?: (EndedHold | null)[]; given?: GivenSlot[]; quietUserId?: string };
 
 /**
  * A fill (SYNC-SPEC §7, When a slot opens): each free slot in `roles` goes to the next in line,
@@ -156,7 +159,7 @@ export async function fillSlots(tx: Tx, raid: SlotRaid, rows: SlotRow[], roles: 
     for (let next = nextInLine(rows, role); next && freeSlots(requirements, held, rows)[role] > 0; next = nextInLine(rows, role)) {
       await tx.signup.update({ where: { id: next.id }, data: { standing: 'ROSTER' } });
       next.standing = 'ROSTER';
-      await enqueue('raid.slot.given', { raidId: raid.id, discordId: next.discordId, characterName: next.characterName, role, byOfficer: false }, tx);
+      if (next.userId !== report.quietUserId) await enqueue('raid.slot.given', { raidId: raid.id, discordId: next.discordId, characterName: next.characterName, role, byOfficer: false }, tx);
       given.push({ row: next, role, byOfficer: false });
     }
   }
@@ -292,17 +295,20 @@ async function freeFor(tx: Tx, raidId: string, userId: string, role: Composition
  * while the hold is active, otherwise placeAnswer; nextQueuedAt) and fills any slot it gave up,
  * `freed` included (a hold that ended). Call under the raid slot lock, with the row as it stood
  * before the change (null for a new one) and the hold after it. `movedOffAt` is left alone.
+ * `byOfficer`: an officer's change to someone else's sign-up, which bumps nobody (SYNC-SPEC §7,
+ * Chosen role): a slot holder keeps the slot, even past the role's number, and anyone else waits
+ * for the fill, which tells them nothing (the officer's change sends its own message).
  */
-async function placeSignup(tx: Tx, raidId: string, userId: string, before: SlotRow | null, hold: OwnHold | null, freed: CompositionRole | null, ended: EndedHold | null) {
+async function placeSignup(tx: Tx, raidId: string, userId: string, before: SlotRow | null, hold: OwnHold | null, freed: CompositionRole | null, ended: EndedHold | null, byOfficer = false) {
   const now = new Date();
   const raid = await slotRaid(tx, raidId);
   const rows = await slotRows(tx, raidId);
   const own = rows.find((r) => r.userId === userId);
   if (!own?.response) throw new Error('placeSignup needs an answered row');
   const role = own.role;
-  const free = role ? freeSlots(toComposition(raid.requirements), await heldFor(tx, raidId, rows, userId), rows.filter((r) => r !== own))[role] : 0;
+  const free = role && !byOfficer ? freeSlots(toComposition(raid.requirements), await heldFor(tx, raidId, rows, userId), rows.filter((r) => r !== own))[role] : 0;
   const standing = (hold && placeCoreAnswer(hold, { response: own.response, characterId: own.characterId }))
-    ?? placeAnswer({ response: own.response, rank: own.rank, role: own.role, current: before, free });
+    ?? (byOfficer ? (before && holdsSlot(before) ? 'ROSTER' : 'BENCH') : placeAnswer({ response: own.response, rank: own.rank, role: own.role, current: before, free }));
   const queuedAt = nextQueuedAt(before, { response: own.response, role: own.role }, now);
   if (standing !== own.standing || queuedAt?.getTime() !== own.queuedAt?.getTime()) {
     await tx.signup.update({ where: { id: own.id }, data: { standing, queuedAt } });
@@ -310,7 +316,7 @@ async function placeSignup(tx: Tx, raidId: string, userId: string, before: SlotR
   own.standing = standing;
   own.queuedAt = queuedAt;
   // A hold answered in another role leaves its core character's own role, held until now, to fill.
-  const filled = await fillSlots(tx, raid, rows, [before?.role ?? null, role, freed, hold && characterSlotRole(hold.role)], now, { ended: [ended] });
+  const filled = await fillSlots(tx, raid, rows, [before?.role ?? null, role, freed, hold && characterSlotRole(hold.role)], now, { ended: [ended], ...(byOfficer && { quietUserId: userId }) });
   return { standing, changed: standing !== before?.standing || filled > 0, ...placement(own, corePlace(hold, own)) };
 }
 
@@ -346,6 +352,9 @@ export async function switchCharacter(input: SwitchInput) {
  * any reserve reads/writes, including in callers composing a save. Refusals write nothing.
  * The sign-up row lock also serializes switches on raids without a loot tier. The switch
  * places the row in the role it then counts in and fills a slot it gives up (SYNC-SPEC §7).
+ * `officerOverride` is an officer changing someone else's sign-up (SYNC-SPEC §7, Chosen role):
+ * until the start, after sign-ups close too, bumping nobody, keeping a core hold on a role-only
+ * change, and queuing one `raid.signup.changed` for a real change.
  */
 export async function switchCharacterInTransaction(tx: Tx, input: SwitchInput) {
   return bringCharacter(tx, input, true);
@@ -368,7 +377,7 @@ async function bringCharacter(tx: Tx, input: SwitchInput, place: boolean) {
   await tx.$queryRaw`SELECT "id" FROM "Signup" WHERE "raidId" = ${input.raidId} AND "userId" = ${input.userId} FOR UPDATE`;
   const signup = await tx.signup.findUnique({
     where: { raidId_userId: { raidId: input.raidId, userId: input.userId } },
-    include: { character: { select: MAIN_CHARACTER.select }, user: { select: { role: true, rank: true, characters: MAIN_CHARACTER } } },
+    include: { character: { select: MAIN_CHARACTER.select }, user: { select: { role: true, rank: true, discordId: true, characters: MAIN_CHARACTER } } },
   });
   if (!signup || !signupAnswer(signup.response).eligible) return refuse(409, REASONS.notEligible);
   if (signup.user.role === 'SOCIAL') return refuse(403, SIGNUP_REASONS.social);
@@ -394,8 +403,12 @@ async function bringCharacter(tx: Tx, input: SwitchInput, place: boolean) {
   }
   const now = new Date();
   const status = raid.cancelledAt ? 'CANCELLED' : raid.startsAt.getTime() + raid.durationMin * 60_000 < now.getTime() ? 'DONE' : raid.status;
-  const stop = raidClosed({ ...raid, status }, now, input.actor.role === 'officer' && input.officerOverride === true);
+  const officer = input.actor.role === 'officer' && input.officerOverride === true;
+  const stop = raidClosed({ ...raid, status }, now, officer);
   if (stop) return stop;
+  // An officer's change to someone else's sign-up; an answer for them (place: false) places the row itself.
+  const byOfficer = place && officer;
+  if (byOfficer && now.getTime() >= raid.startsAt.getTime()) return refuse(409, SIGNUP_REASONS.started);
 
   const before = place ? await ownRow(tx, raid.id, input.userId) : null;
   if (place && before?.response && input.goAhead && !input.goAhead.confirmed) {
@@ -408,11 +421,17 @@ async function bringCharacter(tx: Tx, input: SwitchInput, place: boolean) {
   await tx.signup.update({ where: { id: signup.id }, data: { characterId: character.id, chosenRole: chosen } });
   if (!place || !before) return { ok: true as const, character, removed, role, roleChosen, place: null, placement: null };
   // Switching away from the core character ends the hold (SWITCHED), as does a confirmed change of
-  // its role into a full one; switching to it makes a pending hold occupy.
+  // its role into a full one, never an officer's; switching to it makes a pending hold occupy.
   const event = hold && before.response ? answerEvent(hold, { response: before.response, characterId: character.id })
-    ?? roleChangeEvent(hold, before, { characterId: character.id, role, free: await freeFor(tx, raid.id, input.userId, role) }) : null;
+    ?? (byOfficer ? null : roleChangeEvent(hold, before, { characterId: character.id, role, free: await freeFor(tx, raid.id, input.userId, role) })) : null;
   const ended = await endOwnHold(tx, hold, before, event, raid.lockedInAt !== null, now);
-  const placed = await placeSignup(tx, raid.id, input.userId, before, ended.hold, ended.freed, ended.ended && event === 'role_changed' ? { ...ended.ended, toRole: role } : ended.ended);
+  const placed = await placeSignup(tx, raid.id, input.userId, before, ended.hold, ended.freed, ended.ended && event === 'role_changed' ? { ...ended.ended, toRole: role } : ended.ended, byOfficer);
+  if (byOfficer) {
+    await enqueue('raid.signup.changed', {
+      raidId: raid.id, discordId: signup.user.discordId, characterId: character.id, characterName: character.name, role, place: placed.place,
+      slotGiven: before.standing === 'BENCH' && placed.place === 'roster', removedReserves: removed.map(({ kind, itemName, reason }) => ({ kind, itemName, reason })),
+    }, tx);
+  }
   const bars = (standing: Standing, role: CompositionRole | null) => countsForBars([{ standing, response: before.response, role }]);
   const barsBefore = bars(before.standing, before.role), barsAfter = bars(placed.standing, role);
   if (raid.discordThreadId && (placed.changed || COMPOSITION_ROLES.some((r) => barsBefore[r] !== barsAfter[r]))) {

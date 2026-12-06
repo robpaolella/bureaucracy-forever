@@ -16,6 +16,8 @@ export const REASONS = {
   social: 'The calendar is view-only for social members.',
   cancelled: 'This raid was cancelled.',
   done: 'This raid has already happened.',
+  /** An officer's change to someone else's sign-up, from the start on (SYNC-SPEC §7, Chosen role). */
+  started: 'This raid has already started.',
   locked: 'Sign-ups are locked. Officers can still change answers on the web.',
 };
 
