@@ -18,11 +18,24 @@ export function When({ at }: { at: string }) {
   return <>{date}</>;
 }
 
+/** The approved design's last-use day (#272): "today", "Oct 9", or "Oct 9, 2025" outside this year, in the viewer's zone. */
+function LastUsedDay({ at }: { at: string }) {
+  const zone = useViewerTimeZone()?.zone ?? GUILD_TIMEZONE;
+  const parts = (d: Date) => new Intl.DateTimeFormat('en-US', { timeZone: zone, month: 'short', day: 'numeric', year: 'numeric' }).formatToParts(d);
+  const pick = (p: Intl.DateTimeFormatPart[], type: string) => p.find((x) => x.type === type)?.value;
+  const used = parts(new Date(at));
+  const now = parts(new Date());
+  const sameYear = pick(used, 'year') === pick(now, 'year');
+  if (sameYear && pick(used, 'month') === pick(now, 'month') && pick(used, 'day') === pick(now, 'day')) return <>{COPY.today}</>;
+  const day = `${pick(used, 'month')} ${pick(used, 'day')}`;
+  return <>{sameYear ? day : `${day}, ${pick(used, 'year')}`}</>;
+}
+
 function LastUsed({ at }: { at: string | null }) {
   if (!at) return <>{COPY.neverUsed}</>;
   return (
     <>
-      {COPY.lastUsed} <When at={at} />, <LocalTime startsAt={at} durationMin={0} weekday="guild" className="text-[13px] font-normal text-fg-2" />
+      {COPY.lastUsed} <LastUsedDay at={at} />, <LocalTime startsAt={at} durationMin={0} weekday="guild" className="text-[13px] font-normal text-fg-2" />
     </>
   );
 }

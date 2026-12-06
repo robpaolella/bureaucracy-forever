@@ -48,9 +48,27 @@ describe('HelperKeys', () => {
     expect(rows[1].textContent).not.toContain('Never used');
   });
 
-  it('shows when a used key was last used', async () => {
-    await render([key('2', 'MacBook', '2026-10-14T01:00:00.000Z')]);
-    expect(host.querySelector('li')!.textContent).toMatch(/Created Oct 13, 2026 · Last used Oct 13, /);
+  describe('last use, as the approved design words it', () => {
+    afterEach(() => vi.useRealTimers());
+    const usedAt = '2026-10-14T01:00:00.000Z'; // Oct 13, 9 PM guild time
+    const lastUsed = async (now: string) => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date(now));
+      await render([key('2', 'MacBook', usedAt)]);
+      return host.querySelector('li')!.textContent;
+    };
+
+    it('says today on the same guild day', async () => {
+      expect(await lastUsed('2026-10-14T03:00:00.000Z')).toMatch(/Created Oct 13, 2026 · Last used today, /);
+    });
+
+    it('gives the day without the year earlier this year', async () => {
+      expect(await lastUsed('2026-12-06T09:00:00.000Z')).toMatch(/Created Oct 13, 2026 · Last used Oct 13, \d/);
+    });
+
+    it('adds the year when it was another year', async () => {
+      expect(await lastUsed('2027-01-02T09:00:00.000Z')).toMatch(/Last used Oct 13, 2026, /);
+    });
   });
 
   it('shows a blank-name error and keeps the field', async () => {
