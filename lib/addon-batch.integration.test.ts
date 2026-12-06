@@ -234,6 +234,48 @@ describe.skipIf(process.env.ADDON_BATCH_INTEGRATION !== '1')('writing add-on ope
     ]);
   });
 
+  describe('an award recorded by hand on the site, named site-<id> by the snapshot and catch-up', () => {
+    const hand = (id: string, raidId = RAID) => db.lootAward.create({ data: {
+      id, raidId, bossId: raidId === RAID ? 'lb_lucifron' : 'lb_other', itemId: 16805, characterName: 'Ana Vale', userId: 'u_ana', method: 'OPEN_ROLL', recordedById: 'u_rae',
+    } });
+    const handVoid = (key: string, id = 'vd-hand0001') => ({ ...VOID, id, key });
+
+    it('is voided by a void naming site-<id>, and the same void again is replayed', async () => {
+      await hand('hand0001');
+      expect(statuses(await write([handVoid('site-hand0001')]))).toEqual(['voided']);
+      expect(await db.lootAward.findUniqueOrThrow({ where: { id: 'hand0001' } })).toMatchObject({ voidReason: 'wrong winner', voidedById: 'officer-1', requestKey: null });
+      expect(statuses(await write([handVoid('site-hand0001')]))).toEqual(['replayed']);
+      expect((await loadProblems(RAID)).pending).toEqual([]);
+    });
+
+    it('is replaced by a replace naming site-<id>: the original voided, the new award recorded', async () => {
+      await hand('hand0002');
+      expect(statuses(await write([{ ...REPLACE, key: 'site-hand0002' }]))).toEqual(['recorded']);
+      expect((await db.lootAward.findUniqueOrThrow({ where: { id: 'hand0002' } })).voidedAt).not.toBeNull();
+      expect(await db.lootAward.findUniqueOrThrow({ where: { requestKey: NEW_AWARD.id } })).toMatchObject({ characterName: 'Bo Marsh', voidedAt: null });
+    });
+
+    it('never reaches another raid\'s hand-recorded award: the void is held, that award untouched', async () => {
+      await hand('hand0003', 'other-raid');
+      expect(statuses(await write([handVoid('site-hand0003')]))).toEqual(['pending']);
+      expect((await db.lootAward.findUniqueOrThrow({ where: { id: 'hand0003' } })).voidedAt).toBeNull();
+    });
+
+    it('refuses a new award claiming a hand-recorded award\'s site-<id> as key-conflict', async () => {
+      await hand('hand0005');
+      expect(statuses(await write([{ ...AWARD, id: 'site-hand0005' }]))).toEqual(['key-conflict']);
+      expect(await db.lootAward.count()).toBe(1);
+    });
+
+    it('leaves an award stored with the key site-<id> to that key', async () => {
+      await hand('hand0004');
+      await db.lootAward.create({ data: { raidId: RAID, bossId: 'lb_lucifron', itemId: 16805, characterName: 'Bo Marsh', userId: 'u_bo', method: 'OPEN_ROLL', recordedById: 'u_rae', requestKey: 'site-hand0004' } });
+      expect(statuses(await write([handVoid('site-hand0004')]))).toEqual(['voided']);
+      expect((await db.lootAward.findUniqueOrThrow({ where: { requestKey: 'site-hand0004' } })).voidedAt).not.toBeNull();
+      expect((await db.lootAward.findUniqueOrThrow({ where: { id: 'hand0004' } })).voidedAt).toBeNull();
+    });
+  });
+
   it('reads an add-on award stored without a delivery way as unknown, not as either', async () => {
     await db.lootAward.create({ data: { id: 'legacy-1', raidId: RAID, itemId: 16805, characterName: 'Ana Vale', method: 'OPEN_ROLL', recordedById: 'officer-1', source: 'ADDON', handedOutByName: 'Rae Quill' } });
     expect(await db.lootAward.findUnique({ where: { id: 'legacy-1' }, select: { deliveredVia: true, recordedById: true } })).toEqual({ deliveredVia: null, recordedById: 'officer-1' });

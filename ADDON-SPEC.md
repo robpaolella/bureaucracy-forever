@@ -366,6 +366,9 @@ applies, `practice`.
 
 - **An award's `id` is its key.** The key is how every later operation names the award,
   and it is stored as the award's `requestKey`, so a retry can't record it twice.
+  An award recorded by hand on the site has the key the site made for it (`site-` and its
+  id, section 3.1); a `void`, `replace`, `confirm` or `not-confirmed` naming that key
+  applies to it, on its own raid only. A new award can't take such a key (`key-conflict`).
 - `method` is a `LootMethod`: `HR`, `SR`, `MAIN_SPEC`, `OFF_SPEC`, `OPEN_ROLL`,
   `DISENCHANT_BANK` (which has no `char`). `boss` is the snapshot's boss `id`; `item` is a
   WoW Forever game item id. An item in the raid's loot table is taken as it is. An item on

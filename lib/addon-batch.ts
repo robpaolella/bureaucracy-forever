@@ -192,18 +192,21 @@ async function lockRaid(tx: Tx, raidId: string) {
 async function loadState(tx: Tx, raidId: string, operations: Operation[]): Promise<LootState> {
   const ids = operations.flatMap((op) => (op.type === 'replace' ? [op.id, op.award.id] : [op.id]));
   const keys = [...new Set([...ids, ...operations.map(keyOf)])];
+  const siteIds = keys.flatMap((key) => siteAwardId(key) ?? []);
   const carrying = await tx.$queryRaw<{ opId: string }[]>`SELECT "opId" FROM "LootOperation" WHERE "type" = 'REPLACE' AND "payload"->'award'->>'id' = ANY(${ids})`;
-  const awards = await tx.lootAward.findMany({
-    where: { OR: [{ raidId, requestKey: { not: null } }, { requestKey: { in: keys } }] },
-    select: { requestKey: true, raidId: true, voidedAt: true, confirmation: true, confirmedAt: true },
+  const found = await tx.lootAward.findMany({
+    where: { OR: [{ raidId, requestKey: { not: null } }, { requestKey: { in: keys } }, { raidId, requestKey: null, id: { in: siteIds } }] },
+    select: { id: true, requestKey: true, raidId: true, voidedAt: true, confirmation: true, confirmedAt: true },
   });
+  // Hand-recorded awards first, so an award really keyed `site-…` wins the key.
+  const awards = [...found.filter((a) => a.requestKey === null), ...found.filter((a) => a.requestKey !== null)];
   const receipts = await tx.lootOperation.findMany({
     where: { OR: [{ raidId }, { opId: { in: [...ids, ...carrying.map((r) => r.opId)] } }] },
     select: { opId: true, payload: true, status: true, deliveredById: true, receivedAt: true },
   });
   return {
     raidId,
-    awards: new Map(awards.map((a) => [a.requestKey!, {
+    awards: new Map(awards.map((a) => [a.requestKey ?? `site-${a.id}`, {
       raidId: a.raidId, voided: a.voidedAt !== null, confirmation: a.confirmation,
       confirmedAt: a.confirmedAt && Math.floor(a.confirmedAt.getTime() / 1000),
     }])),
@@ -221,6 +224,19 @@ async function loadNames(tx: Tx, templateId: string | null, operations: Operatio
   const characters = found.map(({ user, ...c }) => ({ ...c, officer: user.role === 'OFFICER' }));
   const users = await tx.user.findMany({ where: { id: { in: awards.flatMap((a) => (a.user ? [a.user] : [])) } }, select: { id: true } });
   return { bosses: new Map(bosses.map((b) => [b.id, b.name])), characters: new Map(characters.map((c) => [c.name, c])), users: new Set(users.map((u) => u.id)) };
+}
+
+/**
+ * A hand-recorded award has no request key; the snapshot and catch-up name it `site-<award id>`
+ * (lib/addon-snapshot.ts), and the add-on may void it by that key. Only on the batch's own raid.
+ */
+const siteAwardId = (key: string) => /^site-(.+)$/.exec(key)?.[1];
+
+/** The award a key names: its request key, else the hand-recorded award of this raid it stands for. */
+async function awardByKey(tx: Tx, raidId: string, key: string): Promise<Prisma.LootAwardWhereInput> {
+  const id = siteAwardId(key);
+  if (!id || (await tx.lootAward.count({ where: { requestKey: key } })) > 0) return { requestKey: key };
+  return { id, raidId, requestKey: null };
 }
 
 /**
@@ -268,10 +284,10 @@ async function save(tx: Tx, raidId: string, change: Change, names: Names, now: D
     }
     case 'void':
       // voidedAt: null, so a void typed into the loot log meanwhile keeps its reason and time.
-      await tx.lootAward.updateMany({ where: { requestKey: change.key, voidedAt: null }, data: { voidedAt: change.voidedAt, voidedById: change.voidedById, voidReason: change.reason } });
+      await tx.lootAward.updateMany({ where: { ...(await awardByKey(tx, raidId, change.key)), voidedAt: null }, data: { voidedAt: change.voidedAt, voidedById: change.voidedById, voidReason: change.reason } });
       return;
     case 'confirmation':
-      await tx.lootAward.update({ where: { requestKey: change.key }, data: { confirmation: change.confirmation, confirmedAt: gameTime(change.confirmedAt) } });
+      await tx.lootAward.updateMany({ where: await awardByKey(tx, raidId, change.key), data: { confirmation: change.confirmation, confirmedAt: gameTime(change.confirmedAt) } });
   }
 }
 
