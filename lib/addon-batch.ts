@@ -43,6 +43,8 @@ export type BatchResult = { id: string } & Outcome;
 const ATTEMPTS = 3;
 /** Fresh Wowhead lookups per batch, about 1.1 s each; an award past them is told to try again. */
 export const LOOKUPS = 10;
+/** How long an item-not-forever refusal on the raid stands in for asking Wowhead about that item again. */
+export const NOT_FOREVER_REUSE_MS = 24 * 60 * 60 * 1000;
 const TYPES: Record<Operation['type'], LootOperationType> = { award: 'AWARD', confirm: 'CONFIRM', 'not-confirmed': 'NOT_CONFIRMED', void: 'VOID', replace: 'REPLACE' };
 const gameTime = (at: number) => new Date(at * 1000);
 const json = (op: Operation) => op as unknown as Prisma.InputJsonValue;
@@ -60,7 +62,7 @@ const awardsIn = (operations: Operation[]) => operations.flatMap((o) => (o.type 
  * on it, not cached, and not already received (a recorded award sent again is never checked).
  * The transaction checks everything again; this only decides what to ask.
  */
-async function lookUpUnlisted({ raidId, operations }: BatchInput): Promise<Looked> {
+async function lookUpUnlisted({ raidId, operations, receivedAt }: BatchInput): Promise<Looked> {
   const looked: Looked = new Map();
   const raid = await db.raid.findUnique({ where: { id: raidId }, select: { templateId: true, cancelledAt: true } });
   if (!raid || raid.cancelledAt) return looked;
@@ -70,9 +72,15 @@ async function lookUpUnlisted({ raidId, operations }: BatchInput): Promise<Looke
   const listed = raid.templateId ? await db.lootTableEntry.findMany({ where: { itemId: { in: wanted }, boss: { templateId: raid.templateId } }, select: { itemId: true } }) : [];
   const cached = await db.lootItem.findMany({ where: { id: { in: wanted } }, select: { id: true } });
   const known = new Set([...listed.map((e) => e.itemId), ...cached.map((i) => i.id)]);
+  // An item refused item-not-forever on this raid lately is taken as Wowhead's answer, so a paste
+  // full of unknown items can't spend every lookup on them again and keep the rest waiting.
+  const refused = await db.lootOperationRejection.findMany({ where: { raidId, code: 'item-not-forever', receivedAt: { gte: new Date(receivedAt.getTime() - NOT_FOREVER_REUSE_MS) } }, select: { payload: true } });
+  for (const op of refused.map((r) => r.payload as unknown as Operation)) {
+    for (const award of awardsIn([op])) if (wanted.includes(award.item) && !known.has(award.item)) looked.set(award.item, null);
+  }
   // Once Wowhead fails to answer, the rest aren't asked: each could wait out the timeout.
   let down = false;
-  await throttled(wanted.filter((id) => !known.has(id)).slice(0, LOOKUPS), async (id) => {
+  await throttled(wanted.filter((id) => !known.has(id) && !looked.has(id)).slice(0, LOOKUPS), async (id) => {
     if (down) return 'skip' as const;
     const res = await fetchItem(id, 'FOREVER');
     if (res.ok) looked.set(id, res.item);

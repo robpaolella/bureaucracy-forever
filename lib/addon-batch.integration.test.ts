@@ -16,7 +16,7 @@ vi.mock('@/lib/wowhead', async (importOriginal) => {
   const real = await importOriginal<typeof import('./wowhead')>();
   return { ...real, throttled: <T>(ids: readonly number[], fn: (id: number) => Promise<T | 'skip'>) => real.throttled(ids, fn, 0) };
 });
-import { LOOKUPS, writeOperationBatch } from './addon-batch';
+import { LOOKUPS, NOT_FOREVER_REUSE_MS, writeOperationBatch } from './addon-batch';
 import { parseOperation, type Operation } from './addon-operations';
 import { lockReserveTier } from './loot-blocks';
 import { hrAwardsFor } from './loot-data';
@@ -420,6 +420,36 @@ describe.skipIf(process.env.ADDON_BATCH_INTEGRATION !== '1')('writing add-on ope
       wowhead.asked = [];
       expect(statuses(await write(batch))).toEqual([...Array(LOOKUPS).fill('replayed'), 'recorded', 'recorded']);
       expect(wowhead.asked).toEqual([18100 + LOOKUPS, 18101 + LOOKUPS]);
+    });
+
+    it('takes a recent item-not-forever refusal as the answer, so unknown items past the cap can\'t keep a real one waiting', async () => {
+      const unknown = Array.from({ length: LOOKUPS + 1 }, (_, i) => ({ ...AWARD, id: `aw-unk${String(i).padStart(5, '0')}`, item: 18200 + i }));
+      unknown.forEach((a) => wowhead.answers.set(a.item, 'none'));
+      const real = { ...NEW_AWARD, item: 18001 };
+      wowhead.answers.set(18001, 'Sample Drop');
+      const batch = [...unknown, real];
+      expect(statuses(await write(batch))).toEqual([...Array(LOOKUPS).fill('item-not-forever'), 'item-lookup-failed', 'item-lookup-failed']);
+      wowhead.asked = [];
+      // The second paste asks only about what wasn't answered: the last unknown id and the real item.
+      expect(statuses(await write(batch))).toEqual([...Array(LOOKUPS + 1).fill('item-not-forever'), 'recorded']);
+      expect(wowhead.asked).toEqual([18200 + LOOKUPS, 18001]);
+      expect(await db.lootItem.count({ where: { id: { gte: 18200 } } })).toBe(0);
+      expect(await awards()).toMatchObject([{ requestKey: NEW_AWARD.id, itemId: 18001 }]);
+    });
+
+    it('asks Wowhead again about an item refused item-not-forever more than a day ago, or on another raid', async () => {
+      wowhead.answers.set(18001, 'none');
+      expect(statuses(await write([OFF]))).toEqual(['item-not-forever']);
+      await db.lootOperationRejection.updateMany({ data: { receivedAt: new Date(Date.now() - NOT_FOREVER_REUSE_MS - 60_000) } });
+      wowhead.answers.set(18001, 'Sample Drop');
+      expect(statuses(await write([OFF]))).toEqual(['recorded']);
+      wowhead.answers.set(18003, 'none');
+      expect(statuses(await write([{ ...NEW_AWARD, item: 18003 }]))).toEqual(['item-not-forever']);
+      await db.lootOperationRejection.updateMany({ where: { opId: NEW_AWARD.id }, data: { raidId: 'other-raid' } });
+      wowhead.asked = [];
+      wowhead.answers.set(18003, 'Third Drop');
+      expect(statuses(await write([{ ...NEW_AWARD, item: 18003 }]))).toEqual(['recorded']);
+      expect(wowhead.asked).toEqual([18003]);
     });
 
     it('answers a recorded one sent again replayed, with no second record and no Wowhead call', async () => {
