@@ -394,7 +394,14 @@ findings below are numbered as there).
   nothing: every existing sign-up starts on the default. Code from before 713 ignores the column,
   so the site can be rolled back without undoing the migration. After a rollback, chosen roles
   count as the character's own role again, so a role can show over its number until officers
-  sort it; the choices are kept and count again once the 713 code is back.
+  sort it.
+- **Coming back after a rollback.** Old code can switch a sign-up's character without clearing
+  `chosenRole`, which would then count on the wrong character. So the 713 code ignores a stored
+  choice the brought character's class can't play, and returning to it after a rollback during
+  which the old code ran clears `chosenRole` on every sign-up whose `updatedAt` is after the
+  rollback's deploy, in the deploy that brings 713 back, before it serves requests. Those
+  members choose again. S7's rollback notes
+  (https://github.com/robpaolella/bureaucracy-forever/issues/721) carry the step.
 
 ---
 
@@ -486,9 +493,10 @@ Discord's menu in §8. Roles on the wire are lowercase: `tank`, `healer`, `dps`.
   sends `role` changes a role only by switching character.
 - The same character and the same role it counts in now is a no-op: 200 with
   `removedReserves: []`, nothing queued and the slot, place and reserves untouched, even after
-  sign-ups close. The one write it can make: when that role is the character's own and a choice
-  is stored (the character's own role changed to match it), the choice is cleared, so the
-  sign-up follows the default again (decision 3). Any other
+  sign-ups close. The one write it can make: when the request **sends** `role` as `null` or as
+  the character's own role, and a choice is stored that equals it (the character's own role
+  changed to match it), the choice is cleared, so the sign-up follows the default again
+  (decision 3). An omitted `role` never clears a choice. Any other
   request is a change and follows `locksAt` and the go-ahead as a character switch does (§7):
   `409 { reason: "needs_confirm", error, needsConfirm: true }` with §8's warning text when it
   gives up the slot or a core slot. A role-only change never touches reserves.
@@ -1129,8 +1137,10 @@ https://github.com/robpaolella/bureaucracy-forever/issues/713.
   to the default, whenever the brought character changes for any reason: a switch by the member
   or an officer, an answer that brings another character (§4), a deletion that falls back to
   the main, or a class change that leaves the chosen role one the new class can't play (a class
-  change that still allows it keeps it). Clearing it on a deletion or class change is handled as
-  a character's role change is (When a slot opens). Choosing a role on a sign-up with no saved
+  change that still allows it keeps it). A deletion follows the deleted-character rule (When a
+  slot opens: the slot is lost and the sign-up goes on stand-by in the main's own role); a
+  choice cleared by a class change is handled as a character's role change is (the slot moves
+  without bumping anyone). Choosing a role on a sign-up with no saved
   character saves the main with it. A role-only change never touches loot reserves
   (decision 11); a character change follows the shared reserve rule, as before.
 - **A member's own change** (decisions 4, 6 and 7, finding 1). On the raid page and in Discord,
