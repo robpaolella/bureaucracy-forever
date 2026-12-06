@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server';
 import { guardHelperRequest, HELPER_NO_STORE, helperError, siteEnv } from '@/lib/helper-api';
 import { parseUpload, recordUpload } from '@/lib/helper-operations';
 
+/** Each batch may ask Wowhead about up to LOOKUPS unlisted items, about 1.1 s apart (lib/addon-batch.ts). */
+export const maxDuration = 60;
 /**
  * POST /api/helper/operations — the add-on's saved records, body `{ operations: [...] }` (ADDON-SPEC
  * 7.1). Answers 200 `{ results: [{ id, status, code? }] }` in the same order, recorded as the key's

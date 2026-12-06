@@ -8,6 +8,8 @@ import { ensureUser } from '@/lib/users';
 import { requireLootOfficer } from '../../../../_loot';
 import { NO_STORE } from '../../../../_officer';
 
+/** Each batch may ask Wowhead about up to LOOKUPS unlisted items, about 1.1 s apart (lib/addon-batch.ts). */
+export const maxDuration = 60;
 /** ADDON-SPEC 7.6: the text is at most 64 KiB, applied 100 operations at a time. */
 export const MAX_BYTES = 64 * 1024;
 const BATCH = 100;

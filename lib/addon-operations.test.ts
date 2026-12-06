@@ -308,13 +308,13 @@ describe('raid, site and practice records (ADDON-SPEC section 2)', () => {
 });
 
 describe('awards the site cannot record (ADDON-SPEC section 5)', () => {
-  const notInTable = (a: { item: number }) => (a.item === 16805 ? null : 'item-not-in-table' as const);
+  const notForever = (a: { item: number }) => (a.item === 16805 ? null : 'item-not-forever' as const);
   const runChecked = (state: LootState, input: Record<string, unknown>) =>
-    applyOperation(state, op(input), { env: 'staging', check: notInTable }, { officerId: 'officer-1', now: new Date(1_800_000_000_000 + clock++ * 1000) });
+    applyOperation(state, op(input), { env: 'staging', check: notForever }, { officerId: 'officer-1', now: new Date(1_800_000_000_000 + clock++ * 1000) });
 
   it('refuses the award with the check\'s code and changes nothing', () => {
     const state = fresh();
-    expect(runChecked(state, { ...AWARD, item: 1 })).toEqual({ outcome: { status: 'rejected', code: 'item-not-in-table' }, changes: [] });
+    expect(runChecked(state, { ...AWARD, item: 1 })).toEqual({ outcome: { status: 'rejected', code: 'item-not-forever' }, changes: [] });
     expect(state.receipts.size + state.awards.size).toBe(0);
   });
 
@@ -328,10 +328,10 @@ describe('awards the site cannot record (ADDON-SPEC section 5)', () => {
     const bad = { ...REPLACE, award: { ...NEW_AWARD, item: 1 } };
     const held = fresh();
     run(held, AWARD);
-    expect(runChecked(held, bad)).toEqual({ outcome: { status: 'rejected', code: 'item-not-in-table' }, changes: [] });
+    expect(runChecked(held, bad)).toEqual({ outcome: { status: 'rejected', code: 'item-not-forever' }, changes: [] });
     expect(award(held)?.voided).toBe(false);
     const empty = fresh();
-    expect(runChecked(empty, bad)).toEqual({ outcome: { status: 'rejected', code: 'item-not-in-table' }, changes: [] });
+    expect(runChecked(empty, bad)).toEqual({ outcome: { status: 'rejected', code: 'item-not-forever' }, changes: [] });
     expect(empty.receipts.size).toBe(0);
     expect(runChecked(empty, REPLACE).outcome).toEqual({ status: 'pending' });
   });
