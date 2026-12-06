@@ -34,8 +34,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ tem
     return NextResponse.json({ error: `This file isn't a loot list: ${(error as Error).message}` }, { status: 400, headers: NO_STORE });
   }
   const { templateId } = await params;
-  const state = await db.raidTemplate.findUnique({ where: { id: templateId }, select: { ...LOAD_TABLE_SELECT, instance: true } });
-  if (!state) return NextResponse.json({ error: 'No such raid tier.' }, { status: 404, headers: NO_STORE });
+  const template = await db.raidTemplate.findUnique({ where: { id: templateId }, select: { ...LOAD_TABLE_SELECT, instance: true } });
+  if (!template) return NextResponse.json({ error: 'No such raid tier.' }, { status: 404, headers: NO_STORE });
+  // The token must hash exactly what apply reads (LOAD_TABLE_SELECT), so the instance stays out of the state.
+  const { instance, ...state } = template;
   const ids = allItemIds(file);
   const cached = await db.lootItem.findMany({ where: { id: { in: ids } }, select: { id: true, source: true } });
   const conflicts = cached.filter((item) => item.source !== source).map((item) => item.id);
@@ -53,5 +55,5 @@ export async function POST(request: Request, { params }: { params: Promise<{ tem
   const items = await db.lootItem.findMany({
     where: { id: { in: preview.bosses.flatMap((boss) => [...boss.add, ...boss.remove, ...boss.kept.map((item) => item.id)]) } }, select: { id: true, name: true, quality: true, icon: true },
   });
-  return NextResponse.json({ remaining, skip: [...skip], failed: result.failed, preview, items, ...(body.checkNames === true && { bossCheck: checkBossNames(state.instance, file.bosses) }) }, { headers: NO_STORE });
+  return NextResponse.json({ remaining, skip: [...skip], failed: result.failed, preview, items, ...(body.checkNames === true && { bossCheck: checkBossNames(instance, file.bosses) }) }, { headers: NO_STORE });
 }
