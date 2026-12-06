@@ -292,7 +292,8 @@ async function placeSignup(tx: Tx, raidId: string, userId: string, before: SlotR
   }
   own.standing = standing;
   own.queuedAt = queuedAt;
-  const filled = await fillSlots(tx, raid, rows, [before?.role ?? null, role, freed], now, { ended: [ended] });
+  // A hold answered in another role leaves its core character's own role, held until now, to fill.
+  const filled = await fillSlots(tx, raid, rows, [before?.role ?? null, role, freed, hold && characterSlotRole(hold.role)], now, { ended: [ended] });
   return { standing, changed: standing !== before?.standing || filled > 0, ...placement(own, corePlace(hold, own)) };
 }
 

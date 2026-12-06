@@ -160,6 +160,15 @@ describe.skipIf(process.env.CHOSEN_ROLE_INTEGRATION !== '1')('the role a sign-up
     expect(await (await web(2, { response: 'accept' })).json()).toMatchObject({ place: 'roster' });
   });
 
+  it("answering a core hold in its chosen role fills the core character's own role, held until then", async () => {
+    await db.raidCore.create({ data: { raidId: 'raid', characterId: 'c1', userId: 'u1' } });
+    await seed(1, { response: null, chosenRole: 'TANK' });
+    await seed(3, { standing: 'BENCH', queuedAt: at(90) });
+    expect(await (await web(1, { response: 'accept' })).json()).toMatchObject({ place: 'roster', placement: "You're on the roster in your core slot with Sample Bark." });
+    expect(await standing(3)).toBe('ROSTER');
+    expect(await jobs('raid.slot.given')).toEqual([{ raidId: 'raid', discordId: id(3), characterName: 'Sample Three', role: 'healer', byOfficer: false }]);
+  });
+
   it("ignores a stored choice the character's class can't play", async () => {
     await seed(2, { standing: 'ROSTER', queuedAt: at(100), chosenRole: 'HEALER' });
     expect((await botRaid(2)).bars).toEqual({ tank: 1, healer: 0, dps: 0 });
