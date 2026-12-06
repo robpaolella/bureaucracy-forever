@@ -760,6 +760,19 @@ address gets `429` until the minute is up, valid keys included, so a guess can't
 confirmed. `rateLimited` is per server instance and best effort: the real guard
 against double recording is that every operation is idempotent (4.2).
 
+### 7.7 Links to the site
+
+The helper may link an officer to a raid's Loot log as
+`/members/calendar/<raid id>#loot-log-heading`, where `<raid id>` is the raid's `id`
+from the raids list (7.5). The site keeps the id `loot-log-heading` on the Loot log's
+heading (`components/loot/LootLog.tsx`) and a test pins it; the id never changes without
+this section changing in the same PR.
+
+## Contract follow-ups
+
+- Helper (`bureaucracy-forever-helper`): helper#131 builds the link from 7.7.
+- Add-on (`bureaucracy-forever-addon`): none; it doesn't link to the site.
+
 ## 8. Parsing
 
 **Every format is parsed as data and never executed.** No reader may hand text to
