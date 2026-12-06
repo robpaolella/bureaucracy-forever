@@ -826,10 +826,11 @@ any officer's helper, with no earlier state, records the award from `WoWChatLog.
 - `[Practice] ` (with its trailing space) opens the line only for a practice record
   (section 2). A practice line's machine part starts `BF1P` instead of `BF1`; the two
   must agree, or the line is malformed.
-- The **human part** is free text for people. No machine reads it, except that the item
-  link in it must match the machine part (9.4). The wording below is proposed; the
-  add-on's design (#9) decides the final words, and a wording change is not a format
-  change.
+- The **human part** is free text for people. No machine reads it: the machine part's
+  `item` is the only item source. The add-on posts the item as a game item link, and the
+  Forever client writes it to `WoWChatLog.txt` as the item's plain name (no `|Hitem:` code,
+  no brackets; 9.5). The wording in 9.2 is the add-on's, and a wording change is not a
+  format change.
 - The **machine part** is the last thing on the line: `<` `BF1` fields separated by `;`
   `>`. Fields are escaped by 9.3. `BF1` is the line format's version.
 - Chat sends the line as given. The game counts bytes, so the add-on counts **UTF-8
@@ -847,11 +848,12 @@ any officer's helper, with no earlier state, records the award from `WoWChatLog.
   24 and 11 characters, a 7-digit item, a 5-character boss code, a 15-character method,
   a roll and a winner of 12 + 1 + 12 two-byte letters): at most 150 bytes.
 - The **human part gives way**. If the line is over 255 bytes the add-on drops parts in
-  this order until it fits: ` not {oldwinner}`, then `({method}, roll {roll})`, then the
+  this order until it fits: `, not {oldwinner}`, then ` ({how})`, then the
   winner's name, then the label (`Correction:`, `Undo:`), leaving the link and the
   machine part.
 - The shortest line is `[Practice] ` (practice only, 11 bytes), the link, a space and the
-  machine part. With the worst machine part (at most 150 bytes) and an item link of up
+  machine part. This maths is for the line as the add-on **posts** it, with the item as a
+  game link; the plain name the log shows is shorter, and the helper never counts. With the worst machine part (at most 150 bytes) and an item link of up
   to **100 bytes** (an item name of about 50 characters), a non-practice line is at
   most 251 bytes and a practice line at most 262: so a non-practice line fits for every
   such link. A practice line can exceed 255 when a long link meets a long machine part.
@@ -864,12 +866,16 @@ any officer's helper, with no earlier state, records the award from `WoWChatLog.
 Every line is complete on its own. Fields are in this order; an empty field means
 "none".
 
-| Line | Machine part | Human part (proposed) |
+| Line | Machine part | Human part (the add-on's wording) |
 | --- | --- | --- |
-| Award | `<BF1;A;raid;key;item;boss;method;roll;winner>` | `{link} goes to {winner} ({method}, roll {roll})` |
-| Undo | `<BF1;V;raid;id;key>` | `Undo: {link} no longer goes to {winner}` |
-| Replacement | `<BF1;R;raid;id;key;newkey;item;boss;method;roll;winner>` | `Correction: {link} goes to {winner} ({method}, roll {roll}), not {oldwinner}` |
+| Award | `<BF1;A;raid;key;item;boss;method;roll;winner>` | `{link} → {winner} ({how})`; `{link} → disenchant/bank` for `DISENCHANT_BANK` |
+| Undo | `<BF1;V;raid;id;key>` | `Undo: {link} is no longer awarded to {winner}`; `Undo: {link} is no longer going to disenchant/bank` |
+| Replacement | `<BF1;R;raid;id;key;newkey;item;boss;method;roll;winner>` | `Correction: {link} → {winner} ({how}), not {oldwinner}`; `disenchant/bank` stands for an empty winner or old winner |
 
+- `{link}` is the game item link where the add-on posts it, and the item's plain name in
+  the chat log (9.5). `{how}` is `hard reserve` (`HR`), `soft reserve` (`SR`) or
+  `open roll, {roll}` (`OPEN_ROLL`). The item name for display (an officer's screen,
+  copy-out text) comes from the site's item data for `item`, never from the human part.
 - `raid` is the raid code (section 2). It also gives the environment (`P`/`S`).
 - `key` is the award's key (section 4). In an award line it is the new award's key; in
   an Undo it is the award being voided; in a replacement it is the award being voided,
@@ -915,7 +921,6 @@ nothing from it. It is malformed if any of these holds:
 - `item` not a positive integer of at most 7 digits, `roll` not 1–100 or empty,
   `method` not a `LootMethod`, `winner` empty where a character is required (or set for
   `DISENCHANT_BANK`);
-- the human part has no item link, or its `|Hitem:` number differs from `item`;
 - the `[Practice] ` prefix and the `BF1P` token disagree;
 - the boss code matches none, or more than one, of the raid's bosses.
 
@@ -926,7 +931,11 @@ non-officer sender) is handled by the site's rules (sections 4 and 5), not here.
 ### 9.5 What a helper does with a line
 
 `WoWChatLog.txt` lines look like
-`10/13 10:01:51.269  |Hchannel:RAID|h[Raid Leader]|h Zoé Brûlé: ...`. The helper accepts the
+`10/13 10:01:51.269  |Hchannel:RAID|h[Raid Leader]|h Zoé Brûlé: ...`. In Forever the
+client writes the item in the human part as its **plain name** (observed in a real raid
+log, 2026-12-05: `Waylaid Crate: Artisan Parts → disenchant/bank <BF1;...>`), with no
+`|Hitem:` code and no brackets. Nothing reads the human part: the helper takes the item
+from the machine part's `item` and never checks the human part. The helper accepts the
 `RAID`, `RAID_LEADER`, `PARTY` and `PARTY_LEADER` channels, takes the text after `: ` as the line, and the name
 before it as `sender`. A party line is expected to read
 `|Hchannel:PARTY|h[Party]|h Name: ...`; that has not yet been seen in the Forever client
@@ -948,31 +957,40 @@ and voids are the safeguard, as for any operation.
 ### 9.7 Worked examples
 
 Staging raid `SA0001`, boss `lb_lucifron` (code `ifron`), the winner has an accented
-name. The item link has the shape seen in the beta; only the number after `|Hitem:`
-matters, and the name in brackets is for people. Counts are UTF-8 bytes.
+name. Each line is the text after `: ` in `WoWChatLog.txt`, with the item as its plain name
+as Forever writes it. (In game the add-on posts a link such as
+`|cffa335ee|Hitem:16805::::::::60:::::::|h[Felheart Gloves]|h|r` in the name's place; the
+byte counts below are for the log text, and 9.1a's maths covers the posted line.) Counts
+are UTF-8 bytes.
 
-An award (155 bytes, 149 characters):
-
-```
-|cffa335ee|Hitem:16805::::::::60:::::::|h[Felheart Gloves]|h|r goes to Zoé Brûlé (HR, roll 91) <BF1;A;SA0001;aw-9d2f6h1j;16805;ifron;HR;91;Zoé Brûlé>
-```
-
-The same award as a practice line (167 bytes, 161 characters):
+An award (105 bytes, 97 characters):
 
 ```
-[Practice] |cffa335ee|Hitem:16805::::::::60:::::::|h[Felheart Gloves]|h|r goes to Zoé Brûlé (HR, roll 91) <BF1P;A;SA0001;aw-9d2f6h1j;16805;ifron;HR;91;Zoé Brûlé>
+Felheart Gloves → Zoé Brûlé (hard reserve) <BF1;A;SA0001;aw-9d2f6h1j;16805;ifron;HR;91;Zoé Brûlé>
 ```
 
-An Undo (138 bytes, 135 characters):
+The same award as a practice line (117 bytes, 109 characters):
 
 ```
-Undo: |cffa335ee|Hitem:16805::::::::60:::::::|h[Felheart Gloves]|h|r no longer goes to Zoé Brûlé <BF1;V;SA0001;vd-2s9t4w7y;aw-9d2f6h1j>
+[Practice] Felheart Gloves → Zoé Brûlé (hard reserve) <BF1P;A;SA0001;aw-9d2f6h1j;16805;ifron;HR;91;Zoé Brûlé>
 ```
 
-A replacement, with the new award in full (201 bytes, 198 characters):
+An Undo (97 bytes, 94 characters):
 
 ```
-Correction: |cffa335ee|Hitem:16805::::::::60:::::::|h[Felheart Gloves]|h|r goes to Bo Marsh (SR, roll 77), not Zoé Brûlé <BF1;R;SA0001;rp-3n7b5x0c;aw-9d2f6h1j;aw-6k1m4v8z;16805;ifron;SR;77;Bo Marsh>
+Undo: Felheart Gloves is no longer awarded to Zoé Brûlé <BF1;V;SA0001;vd-2s9t4w7y;aw-9d2f6h1j>
+```
+
+A replacement, with the new award in full (151 bytes, 146 characters):
+
+```
+Correction: Felheart Gloves → Bo Marsh (soft reserve), not Zoé Brûlé <BF1;R;SA0001;rp-3n7b5x0c;aw-9d2f6h1j;aw-6k1m4v8z;16805;ifron;SR;77;Bo Marsh>
+```
+
+An award with no winner (92 bytes, 90 characters):
+
+```
+Felheart Gloves → disenchant/bank <BF1;A;SA0001;aw-5q8r2t4v;16805;ifron;DISENCHANT_BANK;;>
 ```
 
 ## 10. Officer sync messages
