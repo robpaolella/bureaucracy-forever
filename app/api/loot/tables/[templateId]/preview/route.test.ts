@@ -6,6 +6,7 @@ vi.mock('@/lib/flags', () => ({ lootEnabled: () => mocks.enabled, openUntilStart
 vi.mock('@/lib/db', () => ({ db: { raidTemplate: { findUnique: mocks.template }, lootItem: { findMany: mocks.cached }, reserve: { findMany: mocks.reserves }, lootAward: { findMany: mocks.awards } } }));
 vi.mock('@/lib/loot-items', () => ({ refreshItems: mocks.refresh }));
 import { POST } from './route';
+import { tableStateToken } from '@/lib/loot-load';
 
 const file = (ids: number[]) => ({ bosses: [{ name: 'Ragnaros', items: ids }] });
 const call = (body: unknown) => POST(new Request('https://example.test/api/loot/tables/mc/preview', { method: 'POST', body: JSON.stringify(body) }), { params: Promise.resolve({ templateId: 'mc' }) });
@@ -115,5 +116,10 @@ describe('loot table preview route', () => {
     expect(body.bossCheck).toEqual({ kind: 'checked', flagged: ['Magmatus'], unmatched: ['Faldrim Anvilmar', 'Infurnus', 'Durgen Dirgehammer'] });
     mocks.template.mockResolvedValue({ id: 'mc', instance: null, lootBosses: [], reserveSettings: [] });
     expect((await (await call({ file: two, checkNames: true })).json()).bossCheck).toEqual({ kind: 'unchecked', reason: 'no-instance' });
+  });
+  it.each([3065, null])('returns the token apply recomputes from the table alone (instance %s)', async (instance) => {
+    const table = { id: 'mc', lootBosses: [], reserveSettings: [] };
+    mocks.template.mockResolvedValue({ ...table, instance });
+    expect((await (await call({ file: file([1]) })).json()).preview.token).toBe(tableStateToken(table));
   });
 });
