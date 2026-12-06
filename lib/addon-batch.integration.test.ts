@@ -245,7 +245,7 @@ describe.skipIf(process.env.ADDON_BATCH_INTEGRATION !== '1')('writing add-on ope
       expect(statuses(await write([handVoid('site-hand0001')]))).toEqual(['voided']);
       expect(await db.lootAward.findUniqueOrThrow({ where: { id: 'hand0001' } })).toMatchObject({ voidReason: 'wrong winner', voidedById: 'officer-1', requestKey: null });
       expect(statuses(await write([handVoid('site-hand0001')]))).toEqual(['replayed']);
-      expect((await loadProblems(RAID)).pending).toEqual([]);
+      expect((await loadProblems(RAID))?.pending).toEqual([]);
     });
 
     it('is replaced by a replace naming site-<id>: the original voided, the new award recorded', async () => {
