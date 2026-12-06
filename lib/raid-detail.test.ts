@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { attendanceCandidates, classCounts, groupByRole, overByRole, replacementChoices, signupsClosed, splitStanding, standbyByRole, takenSlots, viewerPlace, type DetailRow } from './raid-detail';
+import { signupRole } from './signup-slots';
 
 const row = (over: Partial<DetailRow>): DetailRow => ({
   userId: over.name ?? 'u',
@@ -19,9 +20,13 @@ const row = (over: Partial<DetailRow>): DetailRow => ({
   ...over,
 });
 
+// A melee and a ranged character's sign-up on the default role: both count as DPS (signupRole).
+const melee = signupRole(null, { class: 'ROGUE', raidRole: 'MELEE' });
+const ranged = signupRole(null, { class: 'MAGE', raidRole: 'RANGED' });
+
 describe('groupByRole', () => {
   it('orders tank, healer, DPS (melee and ranged together), then answered members without a main', () => {
-    const groups = groupByRole([row({ name: 'Rangy', role: 'ranged' }), row({ name: 'Stabby', role: 'melee' }), row({ name: 'Nomain', role: null, wowClass: null }), row({ name: 'Tanky', role: 'tank' }), row({ name: 'Healy', role: 'healer' })]);
+    const groups = groupByRole([row({ name: 'Rangy', role: ranged }), row({ name: 'Stabby', role: melee }), row({ name: 'Nomain', role: null, wowClass: null }), row({ name: 'Tanky', role: 'tank' }), row({ name: 'Healy', role: 'healer' })]);
     expect(groups.map((g) => g.role)).toEqual(['tank', 'healer', 'dps', 'none']);
     expect(groups[2].rows.map((r) => r.name).sort()).toEqual(['Rangy', 'Stabby']);
   });
@@ -128,7 +133,7 @@ describe('standbyByRole', () => {
     wait('Zoe', { role: 'healer', rank: 'RAIDER', queuedAt: '2026-11-19T01:00:00.000Z' }),
     wait('Amy', { role: 'healer', rank: 'RAIDER', response: 'tentative', queuedAt: '2026-11-19T00:00:00.000Z' }),
     wait('Bob', { role: 'healer', rank: 'RAIDER', queuedAt: '2026-11-19T02:00:00.000Z' }),
-    wait('Cy', { role: 'melee', rank: 'SOCIAL', queuedAt: '2026-11-19T00:30:00.000Z' }),
+    wait('Cy', { role: melee, rank: 'SOCIAL', queuedAt: '2026-11-19T00:30:00.000Z' }),
     wait('Nomain', { role: null, wowClass: null, rank: 'RAIDER', queuedAt: '2026-11-19T00:30:00.000Z' }),
   ];
 
@@ -188,7 +193,7 @@ describe('replacementChoices', () => {
 
 describe('takenSlots', () => {
   it('counts slot rows by role (melee and ranged as DPS) and adds the held slots; stand-by and no-character rows take none', () => {
-    const rows = [row({ role: 'tank' }), row({ role: 'ranged', response: 'tentative' }), row({ role: 'melee' }), row({ role: 'tank', standing: 'BENCH' }), row({ role: null }), row({ role: 'tank', response: 'absent' })];
+    const rows = [row({ role: 'tank' }), row({ role: ranged, response: 'tentative' }), row({ role: melee }), row({ role: 'tank', standing: 'BENCH' }), row({ role: null }), row({ role: 'tank', response: 'absent' })];
     expect(takenSlots({ tank: 0, healer: 2, dps: 1 }, rows)).toEqual({ tank: 1, healer: 2, dps: 3 });
   });
 });
@@ -214,7 +219,7 @@ describe('classCounts', () => {
   });
 
   it("adds up to the role bars' total when every counted row has a class and a role", () => {
-    const rows = [row({ role: 'tank' }), row({ role: 'healer', wowClass: 'priest', response: 'tentative' }), row({ role: 'melee', wowClass: 'rogue', response: null, held: true }), row({ role: 'ranged', wowClass: 'mage', standing: 'BENCH' })];
+    const rows = [row({ role: 'tank' }), row({ role: 'healer', wowClass: 'priest', response: 'tentative' }), row({ role: melee, wowClass: 'rogue', response: null, held: true }), row({ role: ranged, wowClass: 'mage', standing: 'BENCH' })];
     const total = Object.values(classCounts(rows)).reduce((a, b) => a + b, 0);
     const taken = takenSlots({ tank: 0, healer: 0, dps: 0 }, rows.filter((r) => !r.held));
     expect(total).toBe(Object.values(taken).reduce((a, b) => a + b, 0) + 1);

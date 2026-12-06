@@ -7,7 +7,7 @@
 import type { Role } from '@/lib/design/class-colors';
 import type { Composition, RaidResponse } from '@/lib/raids';
 import type { Standing } from '@/lib/signup-rules';
-import { slotRole } from '@/lib/signup-slots';
+import { characterSlotRole } from '@/lib/signup-slots';
 
 /** Why a hold ended; the `CoreRelease` enum in the schema. */
 export type CoreRelease = 'DECLINED' | 'SWITCHED' | 'NO_ANSWER' | 'NOT_BROUGHT' | 'OFFICER' | 'LEFT_GUILD';
@@ -42,7 +42,7 @@ export function heldSlots(holds: CoreHold[], signups: HoldSignup[], exceptUserId
   const out: Composition = { tank: 0, healer: 0, dps: 0 };
   const byUser = new Map(signups.map((s) => [s.userId, s]));
   for (const hold of holds) {
-    const role = slotRole(hold.role);
+    const role = characterSlotRole(hold.role);
     if (role && hold.userId !== exceptUserId && holdState(hold, byUser.get(hold.userId) ?? null) === 'unanswered') out[role] += 1;
   }
   return out;

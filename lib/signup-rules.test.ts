@@ -1,9 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { characterToBring, countsForBars, decideRespond, isFirstAnswer, raidClosed, REASONS, type RaidState } from './signup-rules';
+import { signupRole } from './signup-slots';
 
 const now = new Date('2026-10-15T20:00:00.000Z');
 const open: RaidState = { status: 'SCHEDULED', locksAt: new Date('2026-10-16T01:00:00.000Z') };
 const member = { role: 'member' as const };
+
+// A melee and a ranged character's sign-up on the default role: both count as DPS (signupRole).
+const melee = signupRole(null, { class: 'ROGUE', raidRole: 'MELEE' });
+const ranged = signupRole(null, { class: 'MAGE', raidRole: 'RANGED' });
 
 describe('sign-up rules', () => {
   it('refuses socials and closed raids with the reason the bot shows', () => {
@@ -50,11 +55,10 @@ describe('sign-up rules', () => {
   it('bars count melee and ranged roster acceptances as DPS, and never a tentative one', () => {
     expect(
       countsForBars([
-        { standing: 'ROSTER', response: 'accept', role: 'melee' },
-        { standing: 'ROSTER', response: 'accept', role: 'ranged' },
-        { standing: 'ROSTER', response: 'tentative', role: 'ranged' },
-        { standing: 'BENCH', response: 'accept', role: 'melee' },
-        { standing: 'ROSTER', response: 'accept', role: 'unknown' },
+        { standing: 'ROSTER', response: 'accept', role: melee },
+        { standing: 'ROSTER', response: 'accept', role: ranged },
+        { standing: 'ROSTER', response: 'tentative', role: ranged },
+        { standing: 'BENCH', response: 'accept', role: melee },
       ]),
     ).toEqual({ tank: 0, healer: 0, dps: 2 });
   });

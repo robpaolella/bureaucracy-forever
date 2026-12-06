@@ -5,11 +5,11 @@ import type { Role } from '@/lib/design/class-colors';
 import { heldSlots, holdState } from '@/lib/core-hold';
 import { signupsClosed, takenSlots, viewerPlace } from '@/lib/raid-detail';
 import { parseRequirements, type RaidCard, type RaidResponse, type RaidTemplateOption } from '@/lib/raids';
-import { freeSlots } from '@/lib/signup-slots';
+import { freeSlots, signupCountRole, signupRole } from '@/lib/signup-slots';
 
 /**
- * Raids from `since` onward as calendar cards, with the slots filled per role (each member's character
- * brought, and core slots held) and the viewer's own answer and place. Shared by the calendar page and GET /api/raids.
+ * Raids from `since` onward as calendar cards, with the slots filled per role (each sign-up in the role it
+ * counts in, and core slots held) and the viewer's own answer and place. Shared by the calendar page and GET /api/raids.
  */
 export async function loadRaidCards(since: Date, viewerDiscordId: string | null): Promise<RaidCard[]> {
   const raids = await db.raid.findMany({
@@ -27,7 +27,7 @@ export async function loadRaidCards(since: Date, viewerDiscordId: string | null)
       locksAt: true,
       template: { select: { short: true } },
       core: { select: { userId: true, characterId: true, releasedAt: true, character: { select: { name: true, raidRole: true } }, user: { select: { discordId: true } } } },
-      signups: { select: { userId: true, response: true, standing: true, movedOffAt: true, character: { select: MAIN_CHARACTER.select }, user: { select: { discordId: true, rank: true, characters: MAIN_CHARACTER } } } },
+      signups: { select: { userId: true, response: true, standing: true, movedOffAt: true, chosenRole: true, character: { select: MAIN_CHARACTER.select }, user: { select: { discordId: true, rank: true, characters: MAIN_CHARACTER } } } },
     },
   });
   const now = new Date();
@@ -39,7 +39,8 @@ export async function loadRaidCards(since: Date, viewerDiscordId: string | null)
         characterId: brought?.id ?? null,
         response: (s.response?.toLowerCase() as RaidResponse | undefined) ?? null,
         standing: s.standing,
-        role: (brought?.raidRole.toLowerCase() as Role | undefined) ?? null,
+        role: signupRole(s.chosenRole, brought),
+        countRole: signupCountRole(s.chosenRole, brought),
         rank: s.user.rank,
         movedOffAt: s.movedOffAt,
         mine: viewerDiscordId !== null && s.user.discordId === viewerDiscordId,
@@ -68,7 +69,7 @@ export async function loadRaidCards(since: Date, viewerDiscordId: string | null)
       // DPS rides in `melee`: the cards show three roles and read the pair as one (lib/raids.ts toComposition).
       counts: { tank: taken.tank, healer: taken.healer, melee: taken.dps, ranged: 0 },
       mine: me?.response ?? null,
-      signupRole: me?.role,
+      signupRole: me?.countRole,
       status: r.status,
       locksAt: card.locksAt,
       short: r.template?.short ?? null,

@@ -98,6 +98,14 @@ enum Standing {
   BENCH
 }
 
+/// The three roles a raid's slots count (SYNC-SPEC §3, 713). Never MELEE or RANGED, and never
+/// read as a character's RaidRole.
+enum SlotRole {
+  TANK
+  HEALER
+  DPS
+}
+
 /// Why a core hold ended (SYNC-SPEC §7, Core characters).
 enum CoreRelease {
   DECLINED
@@ -416,6 +424,8 @@ model Signup {
   queuedAt    DateTime?
   /// An officer moved them to stand-by: never moved back in automatically (SYNC-SPEC §7).
   movedOffAt  DateTime?
+  /// The role chosen for this raid; null is the default, the brought character's own role (SYNC-SPEC §3, 713).
+  chosenRole  SlotRole?
 
   @@unique([raidId, userId])
   @@index([characterId])

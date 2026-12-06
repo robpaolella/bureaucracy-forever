@@ -1,22 +1,27 @@
 import { describe, expect, it } from 'vitest';
 import { coreWarning, goAheadWarning, placeOf, placement, placementSentence, type Change, type Placed } from './signup-placement';
+import { signupRole } from './signup-slots';
 
 const row = (over: Partial<Placed> = {}): Placed => ({ standing: 'ROSTER', response: 'accept', role: 'healer', rank: 'RAIDER', movedOffAt: null, ...over });
+
+// A melee and a ranged character's sign-up on the default role: both count as DPS (signupRole).
+const melee = signupRole(null, { class: 'ROGUE', raidRole: 'MELEE' });
+const ranged = signupRole(null, { class: 'MAGE', raidRole: 'RANGED' });
 
 // Word for word from SYNC-SPEC §8, Placement sentences.
 describe('placement sentences', () => {
   it('names the role a slot is in, a Tank, a Healer or DPS', () => {
     expect(placementSentence(row())).toBe("You're on the roster as a Healer.");
     expect(placementSentence(row({ role: 'tank' }))).toBe("You're on the roster as a Tank.");
-    expect(placementSentence(row({ role: 'melee' }))).toBe("You're on the roster as DPS.");
-    expect(placementSentence(row({ role: 'ranged', response: 'tentative' }))).toBe("You're on the roster as DPS.");
+    expect(placementSentence(row({ role: melee }))).toBe("You're on the roster as DPS.");
+    expect(placementSentence(row({ role: ranged, response: 'tentative' }))).toBe("You're on the roster as DPS.");
     expect(placementSentence(row({ role: null }))).toBe("You're on the roster.");
   });
 
   it('says a raider\'s Accept waits because the role is full', () => {
     expect(placementSentence(row({ standing: 'BENCH' }))).toBe("Healers are full. You're on stand-by; we'll message you if a slot opens.");
     expect(placementSentence(row({ standing: 'BENCH', role: 'tank' }))).toBe("Tanks are full. You're on stand-by; we'll message you if a slot opens.");
-    expect(placementSentence(row({ standing: 'BENCH', role: 'ranged' }))).toBe("DPS are full. You're on stand-by; we'll message you if a slot opens.");
+    expect(placementSentence(row({ standing: 'BENCH', role: ranged }))).toBe("DPS are full. You're on stand-by; we'll message you if a slot opens.");
   });
 
   it('tells a Tentative on stand-by to switch to Accept', () => {
@@ -75,7 +80,7 @@ describe('go-ahead warnings', () => {
   });
 
   it('says DPS for melee and ranged, singular and plural', () => {
-    for (const role of ['melee', 'ranged'] as const) {
+    for (const role of [melee, ranged]) {
       expect(goAheadWarning(change({ before: { standing: 'ROSTER', response: 'accept', role } }))).toBe('Switching to Tentative gives up your DPS slot. It may go to someone on stand-by.');
       expect(goAheadWarning(change({ before: { standing: 'ROSTER', response: 'accept', role }, response: 'absent', standing: 'ROSTER' }))).toBe('Declining gives up your DPS slot. It may go to someone on stand-by.');
       expect(goAheadWarning(change({ before: { standing: 'ROSTER', response: 'accept', role: 'tank' }, response: 'accept', character: { name: 'Paper Trail', role } })))

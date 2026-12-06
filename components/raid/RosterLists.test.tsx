@@ -11,7 +11,7 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock('./AnswerFor', () => ({ AnswerFor: () => null }));
 
 const row = (name: string, over: Partial<DetailRow> = {}): DetailRow => ({
-  userId: name, name, character: `${name} Quill`, wowClass: 'mage', spec: 'Fire', role: 'ranged', level: null, standing: 'ROSTER',
+  userId: name, name, character: `${name} Quill`, wowClass: 'mage', spec: 'Fire', role: 'dps', level: null, standing: 'ROSTER',
   response: null, attended: null, source: 'web', reason: null, setBy: null, updatedAt: '2030-01-01T00:00:00Z', ...over,
 });
 const quiet = [row('Quiet'), row('Mum')];

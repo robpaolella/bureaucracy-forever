@@ -3,12 +3,12 @@
  * stand-by, the No response and Absent lists, and who can be marked attended. Pure, so the grouping
  * and the attendance defaults are unit-tested instead of improvised in the page.
  */
-import { CLASSES, compositionRole, COMPOSITION_ROLES, type CompositionRole, type Role, type WowClass } from '@/lib/design/class-colors';
+import { CLASSES, COMPOSITION_ROLES, type CompositionRole, type WowClass } from '@/lib/design/class-colors';
 import type { Composition, RaidResponse, SignupSource } from '@/lib/raids';
 import { NO_SLOTS_LINE, PLACE_PILL } from '@/content/raid';
 import type { HoldState } from '@/lib/core-hold';
 import { placementSentence, type Placed } from '@/lib/signup-placement';
-import { compareStandby, holdsSlot, isRaider, overBy, slotRole, type Rank } from '@/lib/signup-slots';
+import { compareStandby, holdsSlot, isRaider, overBy, type Rank } from '@/lib/signup-slots';
 
 export type Standing = 'ROSTER' | 'BENCH';
 
@@ -21,7 +21,8 @@ export type DetailRow = {
   character: string | null;
   wowClass: WowClass | null;
   spec: string | null;
-  role: Role | null;
+  /** The role the row counts in (lib/signup-slots.ts signupRole); a held core slot's is the core character's own. */
+  role: CompositionRole | null;
   /** The brought character's fresh level; null is unknown. Raid page rows show it only under 60. */
   level: number | null;
   standing: Standing;
@@ -65,8 +66,7 @@ function compareSlotRows(a: DetailRow, b: DetailRow): number {
 }
 
 /**
- * Slot holders (roster rows with Accept or Tentative, and held core slots) by the role of the character each brings (melee and
- * ranged together as DPS) in raid order. Tank, Healer and DPS always appear, even empty, so the page
+ * Slot holders (roster rows with Accept or Tentative, and held core slots) by the role each counts in, in raid order. Tank, Healer and DPS always appear, even empty, so the page
  * can say nobody has signed up; answered members without a character land last under `none`, which
  * appears only when someone is in it.
  */
@@ -74,7 +74,7 @@ export function groupByRole(rows: DetailRow[]): RoleGroup[] {
   const groups: RoleGroup[] = [...COMPOSITION_ROLES, 'none' as const].map((role) => ({ role, rows: [] }));
   for (const row of rows) {
     if (row.standing !== 'ROSTER' || (!row.held && row.response !== 'accept' && row.response !== 'tentative')) continue;
-    groups.find((g) => g.role === (row.role ? compositionRole(row.role) : 'none'))!.rows.push(row);
+    groups.find((g) => g.role === (row.role ?? 'none'))!.rows.push(row);
   }
   for (const g of groups) g.rows.sort(compareSlotRows);
   return groups.filter((g) => g.role !== 'none' || g.rows.length > 0);
@@ -105,7 +105,7 @@ export function splitStanding(rows: DetailRow[]): Split {
 export type StandbyGroup = { role: RoleGroupKey; rows: DetailRow[] };
 
 /**
- * Stand-by grouped by the role of the character each brings, in raid order (SYNC-SPEC §7): officers get each
+ * Stand-by grouped by the role each counts in, in raid order (SYNC-SPEC §7): officers get each
  * role's line in order, members the same names alphabetically so the order is never shown. Roles nobody
  * waits in are left out.
  */
@@ -113,7 +113,7 @@ export function standbyByRole(standby: DetailRow[], officer: boolean): StandbyGr
   const queue = (r: DetailRow) => ({ id: r.signupId ?? r.userId, standing: r.standing, response: r.response, role: r.role, rank: r.rank ?? null, queuedAt: r.queuedAt ? new Date(r.queuedAt) : null, movedOffAt: null, inGuild: true });
   const groups: StandbyGroup[] = [...COMPOSITION_ROLES, 'none' as const].map((role) => ({
     role,
-    rows: standby.filter((r) => (r.role ? compositionRole(r.role) : 'none') === role),
+    rows: standby.filter((r) => (r.role ?? 'none') === role),
   }));
   for (const g of groups) g.rows.sort(officer ? (a, b) => compareStandby(queue(a), queue(b)) : byName);
   return groups.filter((g) => g.rows.length > 0);
@@ -134,11 +134,10 @@ export function replacementChoices(standby: DetailRow[], role: CompositionRole):
  * Slots taken per role (SYNC-SPEC §3): the slot rows (Accept or Tentative on the roster) plus the slots held
  * for core characters who haven't answered (`held`, lib/core-hold.ts heldSlots). A row with no character takes none.
  */
-export function takenSlots(held: Composition, rows: { standing: Standing; response: RaidResponse | null; role: Role | null }[]): Composition {
+export function takenSlots(held: Composition, rows: { standing: Standing; response: RaidResponse | null; role: CompositionRole | null }[]): Composition {
   const out: Composition = { ...held };
   for (const row of rows) {
-    const role = slotRole(row.role);
-    if (role && holdsSlot(row)) out[role] += 1;
+    if (row.role && holdsSlot(row)) out[row.role] += 1;
   }
   return out;
 }

@@ -1,9 +1,63 @@
 import { describe, expect, it } from 'vitest';
-import { freeSlots, isRaider, nextInLine, nextQueuedAt, overBy, placeAnswer, raisedRoles, settleRow, slotsFor, standbyLine, type Answering, type QueueRow } from './signup-slots';
+import { characterSlotRole, classCanPlay, freeSlots, isRaider, nextInLine, nextQueuedAt, overBy, placeAnswer, raisedRoles, settleRow, signupCountRole, signupRole, slotsFor, standbyLine, type Answering, type QueueRow } from './signup-slots';
 
 const none = { tank: 0, healer: 0, dps: 0 };
 const answer = (over: Partial<Answering>): Answering => ({ response: 'accept', rank: 'RAIDER', role: 'tank', current: null, free: 1, ...over });
 const t = (minute: number) => new Date(Date.UTC(2026, 11, 1, 20, minute));
+
+// A melee and a ranged character's sign-up on the default role: both count as DPS (signupRole).
+const melee = signupRole(null, { class: 'ROGUE', raidRole: 'MELEE' });
+const ranged = signupRole(null, { class: 'MAGE', raidRole: 'RANGED' });
+
+describe('the role a sign-up counts in (#716)', () => {
+  const druidHealer = { class: 'DRUID', raidRole: 'HEALER' };
+
+  it('is the brought character\'s own role on the default, melee and ranged as DPS, and none without a character', () => {
+    expect(signupRole(null, druidHealer)).toBe('healer');
+    expect(signupRole(null, { class: 'WARRIOR', raidRole: 'TANK' })).toBe('tank');
+    expect(melee).toBe('dps');
+    expect(ranged).toBe('dps');
+    expect(signupRole(null, null)).toBeNull();
+    expect(signupRole('TANK', null)).toBeNull();
+  });
+
+  it('is the chosen role when one is stored, as a Druid healer counted as a Tank', () => {
+    expect(signupRole('TANK', druidHealer)).toBe('tank');
+    expect(signupRole('DPS', druidHealer)).toBe('dps');
+    expect(signupRole('HEALER', { class: 'PALADIN', raidRole: 'TANK' })).toBe('healer');
+    expect(signupRole('DPS', { class: 'MAGE', raidRole: 'RANGED' })).toBe('dps');
+  });
+
+  it("ignores a stored choice the character's class can't play (left by older code), counting its own role", () => {
+    expect(signupRole('TANK', { class: 'MAGE', raidRole: 'RANGED' })).toBe('dps');
+    expect(signupRole('HEALER', { class: 'WARRIOR', raidRole: 'TANK' })).toBe('tank');
+  });
+
+  it('knows the roles each class can play (SYNC-SPEC §7, Chosen role)', () => {
+    const plays = (c: Parameters<typeof classCanPlay>[0]) => (['tank', 'healer', 'dps'] as const).filter((r) => classCanPlay(c, r));
+    expect(plays('warrior')).toEqual(['tank', 'dps']);
+    expect(plays('paladin')).toEqual(['tank', 'healer', 'dps']);
+    expect(plays('druid')).toEqual(['tank', 'healer', 'dps']);
+    expect(plays('priest')).toEqual(['healer', 'dps']);
+    expect(plays('shaman')).toEqual(['healer', 'dps']);
+    for (const c of ['hunter', 'mage', 'rogue', 'warlock'] as const) expect(plays(c)).toEqual(['dps']);
+  });
+
+  it("keeps the character's own four-value role for the web's count buckets while the sign-up counts in it", () => {
+    expect(signupCountRole(null, { class: 'MAGE', raidRole: 'RANGED' })).toBe('ranged');
+    expect(signupCountRole('DPS', { class: 'ROGUE', raidRole: 'MELEE' })).toBe('melee');
+    expect(signupCountRole('TANK', druidHealer)).toBe('tank');
+    expect(signupCountRole('DPS', druidHealer)).toBe('dps');
+    expect(signupCountRole('TANK', { class: 'MAGE', raidRole: 'RANGED' })).toBe('ranged');
+    expect(signupCountRole(null, null)).toBeNull();
+  });
+
+  it('converts a character\'s own role for holds and the core list', () => {
+    expect(characterSlotRole('melee')).toBe('dps');
+    expect(characterSlotRole('healer')).toBe('healer');
+    expect(characterSlotRole(null)).toBeNull();
+  });
+});
 
 describe('isRaider', () => {
   it('counts Raider, Trial and Officer ranks as raiders and everyone else as a social', () => {
@@ -18,8 +72,8 @@ describe('slots', () => {
 
   it('counts slot rows in the brought role, melee and ranged together as DPS, and ignores stand-by, unanswered and declined rows', () => {
     const free = freeSlots({ tank: 2, healer: 2, dps: 3 }, { tank: 1, healer: 0, dps: 0 }, [
-      { standing: 'ROSTER', response: 'accept', role: 'melee' },
-      { standing: 'ROSTER', response: 'tentative', role: 'ranged' },
+      { standing: 'ROSTER', response: 'accept', role: melee },
+      { standing: 'ROSTER', response: 'tentative', role: ranged },
       { standing: 'ROSTER', response: 'accept', role: 'tank' },
       { standing: 'BENCH', response: 'accept', role: 'healer' },
       { standing: 'ROSTER', response: null, role: 'healer' },
@@ -38,7 +92,7 @@ describe('slots', () => {
       { standing: 'ROSTER', response: 'accept', role: 'tank' },
       { standing: 'ROSTER', response: 'tentative', role: 'tank' },
       { standing: 'ROSTER', response: 'accept', role: 'healer' },
-      { standing: 'ROSTER', response: 'accept', role: 'melee' },
+      { standing: 'ROSTER', response: 'accept', role: melee },
       { standing: 'BENCH', response: 'accept', role: 'tank' },
       { standing: 'ROSTER', response: 'accept', role: null },
     ]);
@@ -76,8 +130,8 @@ describe('placeAnswer', () => {
   });
 
   it('lets an Accept fill a melee or ranged slot alike, since both count as DPS', () => {
-    expect(placeAnswer(answer({ role: 'melee' }))).toBe('ROSTER');
-    expect(placeAnswer(answer({ role: 'ranged' }))).toBe('ROSTER');
+    expect(placeAnswer(answer({ role: melee }))).toBe('ROSTER');
+    expect(placeAnswer(answer({ role: ranged }))).toBe('ROSTER');
   });
 
   it('keeps a slot on the same answer, or Tentative to Accept, even when the role is full', () => {
@@ -114,7 +168,7 @@ describe('nextQueuedAt', () => {
 
   it('keeps the place on the same answer again, and on a switch within the same role (melee to ranged is DPS to DPS)', () => {
     expect(nextQueuedAt({ response: 'accept', role: 'tank', queuedAt: t(1) }, { response: 'accept', role: 'tank' }, now)).toEqual(t(1));
-    expect(nextQueuedAt({ response: 'accept', role: 'melee', queuedAt: t(1) }, { response: 'accept', role: 'ranged' }, now)).toEqual(t(1));
+    expect(nextQueuedAt({ response: 'accept', role: melee, queuedAt: t(1) }, { response: 'accept', role: ranged }, now)).toEqual(t(1));
   });
 
   it('sets the place on a switch to a character with a different role', () => {
@@ -153,7 +207,7 @@ describe('standbyLine', () => {
   });
 
   it('keeps each role to its own line, melee and ranged in DPS, and sign-ups without a character apart', () => {
-    const rows = [q('melee', { role: 'melee' }), q('ranged', { role: 'ranged', queuedAt: t(1) }), q('tank', {}), q('nochar', { role: null }), q('slot', { standing: 'ROSTER' })];
+    const rows = [q('melee', { role: melee }), q('ranged', { role: ranged, queuedAt: t(1) }), q('tank', {}), q('nochar', { role: null }), q('slot', { standing: 'ROSTER' })];
     expect(standbyLine(rows, 'dps').map((r) => r.id)).toEqual(['melee', 'ranged']);
     expect(standbyLine(rows, null).map((r) => r.id)).toEqual(['nochar']);
     expect(standbyLine(rows, 'tank').map((r) => r.id)).toEqual(['tank']);

@@ -2,7 +2,7 @@
  * Sign-up rules (SYNC-SPEC §7). The site enforces them for both surfaces; the bot only
  * shows the `reason` it is given. Pure, so every branch is unit-tested.
  */
-import { compositionRole, ROLES, type Role } from '@/lib/design/class-colors';
+import type { CompositionRole } from '@/lib/design/class-colors';
 import type { Composition, RaidResponse } from '@/lib/raids';
 
 export type Standing = 'ROSTER' | 'BENCH';
@@ -57,12 +57,11 @@ export function characterToBring(previous: RaidResponse | null, next: RaidRespon
   return isFirstAnswer(previous, next) ? defaultId : null;
 }
 
-/** Composition bars count roster acceptances only (§7). */
-export function countsForBars(rows: { standing: Standing; response: RaidResponse | null; role: string | null }[]): Composition {
+/** Composition bars count roster acceptances only (§7), each in the role its sign-up counts in (lib/signup-slots.ts signupRole). */
+export function countsForBars(rows: { standing: Standing; response: RaidResponse | null; role: CompositionRole | null }[]): Composition {
   const out: Composition = { tank: 0, healer: 0, dps: 0 };
   for (const r of rows) {
-    if (r.standing !== 'ROSTER' || r.response !== 'accept' || !r.role || !(ROLES as readonly string[]).includes(r.role)) continue;
-    out[compositionRole(r.role as Role)] += 1;
+    if (r.standing === 'ROSTER' && r.response === 'accept' && r.role) out[r.role] += 1;
   }
   return out;
 }
