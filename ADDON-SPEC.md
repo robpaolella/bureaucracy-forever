@@ -925,8 +925,9 @@ nothing from it. It is malformed if any of these holds:
 - the `[Practice] ` prefix and the `BF1P` token disagree;
 - the boss code matches none, or more than one, of the raid's bosses.
 
-Everything before the `<BF1` tag is free text for people: it is never parsed and never
-required to hold an item link or any wording. A reader relies only on the machine part.
+Apart from the `[Practice] ` prefix (checked against the token above), everything before
+the `<BF1` tag is free text for people: it is never parsed and never required to hold an
+item link or any wording. A reader relies only on the machine part.
 
 A malformed line is shown to the officer by the helper as a problem; it never stops
 other lines. A line that is well formed but wrong in substance (an unknown item, a
