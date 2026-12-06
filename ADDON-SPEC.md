@@ -432,8 +432,12 @@ inside a `replace`, may instead be `rejected` by section 5's checks (such as
 | `replace` | nothing | Kept pending like a void (`pending`); the new award is recorded when the original arrives. |
 
 "The same payload" compares the operation's fields except `at`-style times that the
-site only stores. Pending records are kept per raid; a pending record that never finds
-its award shows in the raid's problems list (section 7.4) rather than disappearing.
+site only stores, and an award's `user` and `note` when either copy lacks them (a chat
+line never carries them, 9.2, so the same award by chat line and by upload matches, 9.5).
+A replacement held pending keeps the winner's account checked on arrival, so a later
+rename can't move the award. Records held for one award apply in the order they arrived.
+Pending records are kept per raid; a pending record that never finds its award shows in
+the raid's problems list (section 7.4) rather than disappearing.
 
 ### 4.3 Worked examples
 
