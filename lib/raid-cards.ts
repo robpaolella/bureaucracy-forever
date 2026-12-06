@@ -8,8 +8,8 @@ import { parseRequirements, type RaidCard, type RaidResponse, type RaidTemplateO
 import { freeSlots, signupCountRole, signupRole } from '@/lib/signup-slots';
 
 /**
- * Raids from `since` onward as calendar cards, with the slots filled per role (each member's character
- * brought, and core slots held) and the viewer's own answer and place. Shared by the calendar page and GET /api/raids.
+ * Raids from `since` onward as calendar cards, with the slots filled per role (each sign-up in the role it
+ * counts in, and core slots held) and the viewer's own answer and place. Shared by the calendar page and GET /api/raids.
  */
 export async function loadRaidCards(since: Date, viewerDiscordId: string | null): Promise<RaidCard[]> {
   const raids = await db.raid.findMany({
