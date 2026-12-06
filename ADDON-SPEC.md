@@ -376,7 +376,9 @@ applies, `practice`.
   as a Classic item) or `item-lookup-failed` (Wowhead couldn't be asked; send it again
   later). The site asks Wowhead before it stores the batch, only about items not cached
   whose operation it hasn't received before, and at most 10 a batch: an award past that,
-  or after Wowhead failed to answer, is refused `item-lookup-failed`. A refused operation
+  or after Wowhead failed to answer, is refused `item-lookup-failed`. An item the site refused
+  `item-not-forever` for the same raid in the last 24 hours is refused again without asking,
+  so repeated unknown items can't use up the 10 and keep a real one waiting. A refused operation
   leaves no receipt, so sending it again records it. `char` is looked up by name; `user`
   is optional and checked against it if given.
 - `sender` is the officer character the add-on says made the hand-out. See section 7.2.
