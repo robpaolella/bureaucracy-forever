@@ -463,6 +463,24 @@ describe.skipIf(process.env.ADDON_BATCH_INTEGRATION !== '1')('writing add-on ope
       expect(await db.lootOperationRejection.findMany({ select: { receivedAt: true } })).toEqual([{ receivedAt: stamp }]);
     });
 
+    it('gives another award refused on a reused answer the answer\'s time, so the day still counts from Wowhead', async () => {
+      wowhead.answers.set(18001, 'none');
+      expect(statuses(await write([OFF]))).toEqual(['item-not-forever']);
+      const answered = new Date(Date.now() - NOT_FOREVER_REUSE_MS + 60 * 60_000);
+      await db.lootOperationRejection.updateMany({ data: { receivedAt: answered } });
+      // An hour before the day is up, a second award for the item is refused on the reused answer.
+      expect(statuses(await write([{ ...NEW_AWARD, item: 18001 }]))).toEqual(['item-not-forever']);
+      expect(await db.lootOperationRejection.findMany({ select: { opId: true, receivedAt: true }, orderBy: { opId: 'asc' } })).toEqual([
+        { opId: NEW_AWARD.id, receivedAt: answered }, { opId: AWARD.id, receivedAt: answered },
+      ]);
+      // Once that day is up, Wowhead is asked again and now knows the item.
+      await db.lootOperationRejection.updateMany({ data: { receivedAt: new Date(answered.getTime() - 2 * 60 * 60_000) } });
+      wowhead.answers.set(18001, 'Sample Drop');
+      wowhead.asked = [];
+      expect(statuses(await write([{ ...NEW_AWARD, item: 18001 }]))).toEqual(['recorded']);
+      expect(wowhead.asked).toEqual([18001]);
+    });
+
     it('asks Wowhead again about an item refused item-not-forever more than a day ago, or on another raid', async () => {
       wowhead.answers.set(18001, 'none');
       expect(statuses(await write([OFF]))).toEqual(['item-not-forever']);

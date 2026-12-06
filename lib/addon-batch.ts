@@ -53,10 +53,12 @@ const json = (op: Operation) => op as unknown as Prisma.InputJsonValue;
 class RaidChanged extends Error {}
 
 /**
- * Wowhead's answer by item id: the item; `none` when it just said Forever has no such item;
- * `refused` when a recent item-not-forever refusal stood in for asking. An id not answered is absent.
+ * Wowhead's answer by item id: the item; `none` when it just said Forever has no such item; or,
+ * when a recent item-not-forever refusal stood in for asking, the time Wowhead last said so.
+ * An id not answered is absent.
  */
-type Looked = Map<number, WowheadItem | 'none' | 'refused'>;
+type Looked = Map<number, WowheadItem | 'none' | Date>;
+const found = (answer: WowheadItem | 'none' | Date | undefined) => (answer === undefined || answer === 'none' || answer instanceof Date ? null : answer);
 
 const awardsIn = (operations: Operation[]) => operations.flatMap((o) => (o.type === 'award' ? [o] : o.type === 'replace' ? [o.award] : []));
 
@@ -77,9 +79,12 @@ async function lookUpUnlisted({ raidId, operations, receivedAt }: BatchInput): P
   const known = new Set([...listed.map((e) => e.itemId), ...cached.map((i) => i.id)]);
   // An item refused item-not-forever on this raid lately is taken as Wowhead's answer, so a paste
   // full of unknown items can't spend every lookup on them again and keep the rest waiting.
-  const refused = await db.lootOperationRejection.findMany({ where: { raidId, code: 'item-not-forever', receivedAt: { gte: new Date(receivedAt.getTime() - NOT_FOREVER_REUSE_MS) } }, select: { payload: true } });
-  for (const op of refused.map((r) => r.payload as unknown as Operation)) {
-    for (const award of awardsIn([op])) if (wanted.includes(award.item) && !known.has(award.item)) looked.set(award.item, 'refused');
+  const refused = await db.lootOperationRejection.findMany({ where: { raidId, code: 'item-not-forever', receivedAt: { gte: new Date(receivedAt.getTime() - NOT_FOREVER_REUSE_MS) } }, select: { payload: true, receivedAt: true } });
+  for (const r of refused) {
+    for (const { item } of awardsIn([r.payload as unknown as Operation])) {
+      const last = looked.get(item);
+      if (wanted.includes(item) && !known.has(item) && !(last instanceof Date && last >= r.receivedAt)) looked.set(item, r.receivedAt);
+    }
   }
   // Once Wowhead fails to answer, the rest aren't asked: each could wait out the timeout.
   let down = false;
@@ -122,7 +127,7 @@ async function writeBatch(tx: Tx, { raidId, operations, env, officerId, received
     if (items.has(id) || cache.get(id) === 'FOREVER') return null;
     if (cache.has(id)) return 'item-not-forever';
     if (!looked.has(id)) return 'item-lookup-failed';
-    return typeof looked.get(id) === 'object' ? null : 'item-not-forever';
+    return found(looked.get(id)) ? null : 'item-not-forever';
   };
   // Resolved the way the loot log does; the winner is not checked against sign-ups or reserves.
   const check = (award: AwardOperation): RejectCode | null => {
@@ -145,9 +150,11 @@ async function writeBatch(tx: Tx, { raidId, operations, env, officerId, received
   for (const op of operations) {
     const { outcome, changes } = applyOperation(state, op, { env, check }, { officerId, now: receivedAt });
     if (outcome.status === 'rejected') {
-      // Wowhead said so again just now, so the refusal's time moves on and keeps standing in for asking.
-      const renew = outcome.code === 'item-not-forever' && awardsIn([op]).some((a) => looked.get(a.item) === 'none');
-      await keepRejection(tx, op, outcome.code, officerId, receivedAt, renew);
+      // A refusal's time is when Wowhead last said the item isn't Forever's: now when it just said so
+      // (moving an earlier listing on), or the reused refusal's, so reusing one never extends its day.
+      const answer = outcome.code === 'item-not-forever' ? awardsIn([op]).map((a) => looked.get(a.item))[0] : undefined;
+      const at = answer instanceof Date ? answer : receivedAt;
+      await keepRejection(tx, op, outcome.code, officerId, at, answer === 'none');
     }
     // Cached before the award that references it, even for a replacement held pending; never for a refused one.
     else if (op.type === 'award' || op.type === 'replace') await cacheItem(tx, op.type === 'award' ? op.item : op.award.item, items, cache, looked);
@@ -159,9 +166,9 @@ async function writeBatch(tx: Tx, { raidId, operations, env, officerId, received
 
 /** Saves an item Wowhead answered for, as the loot log does for an unlisted drop. */
 async function cacheItem(tx: Tx, id: number, listed: Set<number>, cache: Map<number, ItemSource>, looked: Looked) {
-  const found = looked.get(id);
-  if (listed.has(id) || cache.has(id) || typeof found !== 'object') return;
-  const data = { name: found.name, quality: found.quality, icon: found.icon, tooltipHtml: sanitizeTooltip(found.tooltip), fetchedAt: new Date() };
+  const item = found(looked.get(id));
+  if (listed.has(id) || cache.has(id) || !item) return;
+  const data = { name: item.name, quality: item.quality, icon: item.icon, tooltipHtml: sanitizeTooltip(item.tooltip), fetchedAt: new Date() };
   // The source predicate keeps a Classic row saved meanwhile from being overwritten; the batch then runs again and refuses it.
   const saved = await tx.lootItem.upsert({ where: { id, source: 'FOREVER' }, create: { id, source: 'FOREVER', ...data }, update: data });
   if (!saved) throw new RaidChanged();
