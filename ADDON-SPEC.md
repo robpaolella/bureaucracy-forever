@@ -853,8 +853,8 @@ any officer's helper, with no earlier state, records the award from `WoWChatLog.
   machine part.
 - The shortest line is `[Practice] ` (practice only, 11 bytes), the link, a space and the
   machine part. This maths is for the line as the add-on **posts** it, with the item as a
-  game link; the plain name the log shows is shorter, and the helper never counts. With the worst machine part (at most 150 bytes) and an item link of up
-  to **100 bytes** (an item name of about 50 characters), a non-practice line is at
+  game link; the plain name the log shows is shorter, and the helper never counts.
+  With the worst machine part (at most 150 bytes) and an item link of up to **100 bytes** (an item name of about 50 characters), a non-practice line is at
   most 251 bytes and a practice line at most 262: so a non-practice line fits for every
   such link. A practice line can exceed 255 when a long link meets a long machine part.
   A line that still cannot fit is **not posted** and the add-on
