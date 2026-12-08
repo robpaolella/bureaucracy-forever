@@ -46,7 +46,7 @@ describe('useSignup character switches', () => {
     expect(fetcher).toHaveBeenCalledWith('/api/raids/raid/signup/character', expect.objectContaining({
       method: 'PUT', body: JSON.stringify({ characterId: 'alt' }), credentials: 'same-origin',
     }));
-    await act(async () => { request.resolve(response()); expect(await switched).toEqual({ ok: true, character, removed }); });
+    await act(async () => { request.resolve(response()); expect(await switched).toEqual({ ok: true, character, removed, role: 'dps' }); });
     expect(hook.pending.size).toBe(0);
     await render(); // An old server response must not discard the switched role.
     expect(hook.raids[0].counts).toEqual({ ...ZERO_COUNTS, healer: 1, ranged: 1 });
@@ -54,6 +54,23 @@ describe('useSignup character switches', () => {
     await render([fresh]);
     expect(hook.raids[0]).toBe(fresh);
     expect(onResult).not.toHaveBeenCalled();
+  });
+
+  it('sends a chosen role with the character and takes the role from the reply', async () => {
+    fetcher.mockResolvedValue(response(200, { character: { ...character, id: 'main', class: 'DRUID', raidRole: 'MELEE' }, removed: [], role: 'healer' }));
+    await render();
+    let switched!: CharacterSwitchResult;
+    await act(async () => { switched = await hook.switchCharacter('raid', 'main', 'healer', false, 'healer'); });
+    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({ characterId: 'main', role: 'healer' });
+    expect(switched).toMatchObject({ ok: true, role: 'healer' });
+    expect(hook.raids[0]).toMatchObject({ signupRole: 'healer', counts: { healer: 2 } });
+  });
+
+  it('sends a character with no role when none is given, and confirm on the second try', async () => {
+    fetcher.mockResolvedValue(response());
+    await render();
+    await act(async () => { await hook.switchCharacter('raid', 'alt', 'ranged', true); });
+    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({ characterId: 'alt', confirm: true });
   });
 
   it.each([403, 409])('reverts counts and returns a %s server refusal', async (status) => {
