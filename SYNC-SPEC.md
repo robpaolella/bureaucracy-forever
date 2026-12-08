@@ -389,7 +389,8 @@ findings below are numbered as there).
   character's own role later changes, even if it comes to match the choice (critique finding 2).
   Choosing the entry marked default stores null, never the matching value.
 - A choice is always one the brought character's class can play (§7, Chosen role); the site
-  checks it on every write and clears it whenever the brought character changes.
+  checks it on every write and clears it whenever the brought character changes (except a
+  member's own switch that keeps the held role, §7, Chosen role, Switching character).
 - **Compatibility.** The migration adds one nullable column and one new enum, and converts
   nothing: every existing sign-up starts on the default. Code from before 713 ignores the column,
   so the site can be rolled back without undoing the migration. After a rollback, chosen roles
