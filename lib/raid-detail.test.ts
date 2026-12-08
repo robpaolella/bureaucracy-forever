@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { attendanceCandidates, classCounts, groupByRole, overByRole, replacementChoices, signupsClosed, splitStanding, standbyByRole, takenSlots, viewerPlace, type DetailRow } from './raid-detail';
+import { attendanceCandidates, chosenRole, classCounts, groupByRole, overByRole, replacementChoices, signupsClosed, splitStanding, standbyByRole, takenSlots, viewerPlace, type DetailRow } from './raid-detail';
 import { signupRole } from './signup-slots';
 
 const row = (over: Partial<DetailRow>): DetailRow => ({
@@ -262,5 +262,17 @@ describe('viewerPlace', () => {
 
   it('says nothing after a decline, even with no slots left', () => {
     expect(viewerPlace(placed({ response: 'absent' }), null, true, false)).toBeNull();
+  });
+});
+
+describe('chosenRole', () => {
+  it('is the counted role when it is not the brought character\'s own', () => {
+    expect(chosenRole({ role: 'healer', ownRole: 'dps' })).toBe('healer');
+  });
+  it('is null on the character\'s own role, with no own role, with no role, and on a held core row', () => {
+    expect(chosenRole({ role: 'dps', ownRole: 'dps' })).toBeNull();
+    expect(chosenRole({ role: 'dps' })).toBeNull();
+    expect(chosenRole({ role: null, ownRole: 'dps' })).toBeNull();
+    expect(chosenRole({ role: 'healer', ownRole: 'dps', held: true })).toBeNull();
   });
 });

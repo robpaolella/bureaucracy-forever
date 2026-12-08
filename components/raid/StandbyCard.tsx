@@ -5,12 +5,12 @@ import { useState } from 'react';
 import { Button, ClassAvatar, useToast } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { CLASS_COLORS, COMPOSITION_LABELS } from '@/lib/design/class-colors';
-import { raidRowMeta } from '@/lib/roster-level';
 import { standbyByRole, type DetailRow } from '@/lib/raid-detail';
 import { SAVE_FAILED } from '@/content/calendar';
-import { ANSWER_LABEL, ROSTER, STANDBY, UNKNOWN_MAIN } from '@/content/raid';
+import { ANSWER_LABEL, ROSTER, STANDBY } from '@/content/raid';
 import { AnswerFor } from './AnswerFor';
 import { useManageSignups } from './ManageSignups';
+import { RowMeta } from './RosterByRole';
 
 type Props = {
   raidId: string;
@@ -77,7 +77,6 @@ export function StandbyCard({ raidId, rows, showOrder, officer, me }: Props) {
             <List className="divide-y divide-line-faint">
               {group.rows.map((row, index) => {
                 const color = row.wowClass ? CLASS_COLORS[row.wowClass].onInk : undefined;
-                const meta = row.wowClass ? raidRowMeta([row.character, CLASS_COLORS[row.wowClass].label, row.spec], row.level) : UNKNOWN_MAIN;
                 const facts = [row.response ? ANSWER_LABEL[row.response] : '', row.rank === 'SOCIAL' ? STANDBY.social : ''].filter(Boolean).join(' · ');
                 return (
                   <li key={row.userId} className={cn('flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 py-2', row.userId === me && 'bg-teal-wash')}>
@@ -93,7 +92,7 @@ export function StandbyCard({ raidId, rows, showOrder, officer, me }: Props) {
                         <span className="text-[15px] font-semibold [overflow-wrap:anywhere]" style={{ color }}>{row.name}</span>
                         {row.userId === me && <span className="text-small text-fg-3">{ROSTER.you}</span>}
                       </span>
-                      <span className="text-small text-fg-3 [overflow-wrap:anywhere]">{meta}</span>
+                      <span className="text-small text-fg-3 [overflow-wrap:anywhere]"><RowMeta row={row} /></span>
                       <span className={cn('text-small font-semibold', row.response ? ANSWER_TONE[row.response] : '')}>{facts}</span>
                     </div>
                     {manage && (

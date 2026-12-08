@@ -23,6 +23,8 @@ export type DetailRow = {
   spec: string | null;
   /** The role the row counts in (lib/signup-slots.ts signupRole); a held core slot's is the core character's own. */
   role: CompositionRole | null;
+  /** The brought character's own role as a slot role; a held core row has none. `role` differing from it means the member chose the role (`chosenRole`). */
+  ownRole?: CompositionRole | null;
   /** The brought character's fresh level; null is unknown. Raid page rows show it only under 60. */
   level: number | null;
   standing: Standing;
@@ -46,6 +48,11 @@ export type DetailRow = {
   /** An active core hold with no answer: the row holds a slot in its role and reads "Not answered". */
   held?: boolean;
 };
+
+/** The role a member chose for this raid when it isn't their character's own, else null. */
+export function chosenRole(row: Pick<DetailRow, 'role' | 'ownRole' | 'held'>): CompositionRole | null {
+  return !row.held && row.role && row.ownRole && row.role !== row.ownRole ? row.role : null;
+}
 
 export type RoleGroupKey = CompositionRole | 'none';
 export type RoleGroup = { role: RoleGroupKey; rows: DetailRow[] };
