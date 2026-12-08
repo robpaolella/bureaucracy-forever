@@ -24,8 +24,9 @@ import { toComposition, type Composition, type RaidResponse } from '@/lib/raids'
 export type GoAhead = { confirmed: boolean };
 /**
  * `role`: the role to bring (SYNC-SPEC §4 and §7, Chosen role). Null, or the character's own role,
- * is the default and stores no choice. Omitted: another character brings its own role; the
- * character already brought keeps the role it has.
+ * is the default and stores no choice. Omitted: another character brings its own role (on a
+ * member's own switch, the held role when the own role is full, heldRoleKept); the character
+ * already brought keeps the role it has.
  */
 type SwitchInput = { raidId: string; userId: string; characterId: string; actor: Actor; officerOverride?: boolean; goAhead?: GoAhead; role?: CompositionRole | null };
 /** A change refused for want of the go-ahead; `reason` is the warning text (§8). */
@@ -279,6 +280,22 @@ async function needsGoAhead(tx: Tx, raidId: string, before: SlotRow | null, hold
   return reason ? { ok: false, status: 409, reason, needsConfirm: true } : null;
 }
 
+/**
+ * A member's own switch to another character with no role asked for (SYNC-SPEC §4 and §7, Chosen
+ * role): the role the sign-up counts in now, when the new character's own role is full so the
+ * switch would give up the slot `before` holds, and the new character can play it. Otherwise null,
+ * and the switch brings the character's own role. Call under the raid slot lock, before any write.
+ */
+async function heldRoleKept(tx: Tx, raidId: string, before: SlotRow | null, hold: OwnHold | null, character: { id: string; name: string; class: string; raidRole: string }): Promise<CompositionRole | null> {
+  const held = before?.response && holdsSlot(before) ? before.role : null;
+  const own = characterSlotRole(character.raidRole.toLowerCase() as Role);
+  if (!before?.response || !held || held === own || cantPlay(character, held)) return null;
+  const free = await freeFor(tx, raidId, before.userId, own);
+  const standing = (hold && placeCoreAnswer(hold, { response: before.response, characterId: character.id }))
+    ?? placeAnswer({ response: before.response, rank: before.rank, role: own, current: before, free });
+  return standing === 'BENCH' ? held : null;
+}
+
 /** The character a change brings, as the go-ahead sees it: the role it counts in, and whether that is a role-only change or a chosen role (goAheadWarning). */
 type Brought = { id: string | null; name: string; role: CompositionRole | null; roleOnly?: boolean; chosen?: boolean };
 
@@ -390,10 +407,10 @@ async function bringCharacter(tx: Tx, input: SwitchInput, place: boolean) {
   // The choice belongs to the brought character (SYNC-SPEC §7, Chosen role): another character
   // starts on its own role unless one is asked for, and the character's own role stores no choice.
   const own = characterSlotRole(character.raidRole.toLowerCase() as Role);
-  const chosen: ChosenRole | null = input.role === undefined ? (same ? signup.chosenRole : null)
+  let chosen: ChosenRole | null = input.role === undefined ? (same ? signup.chosenRole : null)
     : input.role === null || input.role === own ? null : (input.role.toUpperCase() as ChosenRole);
-  const role = signupRole(chosen, character);
-  const roleChosen = chosen !== null && cantPlay(character, chosen.toLowerCase() as CompositionRole) === null;
+  let role = signupRole(chosen, character);
+  let roleChosen = chosen !== null && cantPlay(character, chosen.toLowerCase() as CompositionRole) === null;
   // The same character in the role it counts in now changes nothing, even after the lock (a legacy
   // null already bringing the main included). Choosing the default entry clears a stored choice.
   if (same && role === signupRole(signup.chosenRole, previous)) {
@@ -411,6 +428,13 @@ async function bringCharacter(tx: Tx, input: SwitchInput, place: boolean) {
   if (byOfficer && now.getTime() >= raid.startsAt.getTime()) return refuse(409, SIGNUP_REASONS.started);
 
   const before = place ? await ownRow(tx, raid.id, input.userId) : null;
+  // A member's own switch keeps the held role rather than give up the slot for the own role.
+  const kept = !same && input.role === undefined && !byOfficer ? await heldRoleKept(tx, raid.id, before, hold, character) : null;
+  if (kept) {
+    chosen = kept.toUpperCase() as ChosenRole;
+    role = kept;
+    roleChosen = true;
+  }
   if (place && before?.response && input.goAhead && !input.goAhead.confirmed) {
     const refused = await needsGoAhead(tx, raid.id, before, hold, before.response, { id: character.id, name: character.name, role, roleOnly: same, chosen: !same && roleChosen });
     if (refused) return refused;

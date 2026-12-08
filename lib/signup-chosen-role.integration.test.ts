@@ -440,6 +440,71 @@ describe.skipIf(process.env.CHOSEN_ROLE_INTEGRATION !== '1')('the role a sign-up
     });
   });
 
+  // Sample Two (Warrior, Tank slot) switches with no role sent; DPS is full (Sample Five) and so is
+  // Healers (Sample Three). Sample Claw (Druid, own role DPS) can tank; Sample Reed (Shaman healer) can't.
+  describe('switching character with no role sent (#728; SYNC-SPEC §4 and §7, Chosen role)', () => {
+    beforeEach(async () => {
+      await db.character.create({ data: { id: 'c2-druid', userId: 'u2', name: 'Sample Claw', class: 'DRUID', spec: 'Feral', raidRole: 'MELEE', isMain: false, rank: 'RAIDER' } });
+      await db.character.create({ data: { id: 'c2-shaman', userId: 'u2', name: 'Sample Reed', class: 'SHAMAN', spec: 'Restoration', raidRole: 'HEALER', isMain: false, rank: 'RAIDER' } });
+      await seed(2, { standing: 'ROSTER', queuedAt: at(100) });
+      await seed(3, { standing: 'ROSTER', queuedAt: at(100) });
+      await seed(5, { standing: 'ROSTER', queuedAt: at(100) });
+    });
+    const bot = (body: Record<string, unknown>) => BOT_CHARACTER(new Request('http://localhost/api/bot/raids/raid/character', {
+      method: 'PUT', headers: { authorization: `Bearer ${SECRET}` }, body: JSON.stringify({ discordId: id(2), ...body }),
+    }), params);
+
+    it('own role full and the held role playable: keeps the held role as a choice and the slot, with no warning', async () => {
+      const res = await choose(2, { characterId: 'c2-druid' });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ character: { id: 'c2-druid' }, role: 'tank', roleChosen: true, place: 'roster', placement: "You're on the roster as a Tank." });
+      expect(await row(2)).toMatchObject({ characterId: 'c2-druid', chosenRole: 'TANK', standing: 'ROSTER' });
+      expect(await standing(5)).toBe('ROSTER');
+    });
+
+    it("the bot's route keeps it the same way", async () => {
+      expect(await (await bot({ characterId: 'c2-druid' })).json()).toMatchObject({ role: 'tank', roleChosen: true, place: 'roster' });
+      expect(await row(2)).toMatchObject({ characterId: 'c2-druid', chosenRole: 'TANK', standing: 'ROSTER' });
+    });
+
+    it("own role full and the held role not playable: the go-ahead warning, then the character's own role", async () => {
+      const refused = await choose(2, { characterId: 'c2-shaman' });
+      expect(refused.status).toBe(409);
+      expect(await refused.json()).toEqual({ error: "Healers are full. Bringing Sample Reed gives up your Tank slot, and you'll go on stand-by for Healers.", needsConfirm: true });
+      expect(await row(2)).toMatchObject({ characterId: 'c2', chosenRole: null, standing: 'ROSTER' });
+      expect(await (await choose(2, { characterId: 'c2-shaman', confirm: true })).json()).toMatchObject({ role: 'healer', roleChosen: false, place: 'standby' });
+    });
+
+    it('own role free: the switch brings the own role, giving the held slot up freely', async () => {
+      await db.raid.update({ where: { id: 'raid' }, data: { requirements: { tank: 1, healer: 1, dps: 2 } } });
+      expect(await (await choose(2, { characterId: 'c2-druid' })).json()).toMatchObject({ role: 'dps', roleChosen: false, place: 'roster' });
+      expect(await row(2)).toMatchObject({ characterId: 'c2-druid', chosenRole: null });
+    });
+
+    it('a role sent is taken as sent: the own role, full, asks first', async () => {
+      const refused = await choose(2, { characterId: 'c2-druid', role: 'dps' });
+      expect(await refused.json()).toEqual({ error: "DPS are full. Bringing Sample Claw gives up your Tank slot, and you'll go on stand-by for DPS.", needsConfirm: true });
+      expect(await (await bot({ characterId: 'c2-druid', role: null, confirm: true })).json()).toMatchObject({ role: 'dps', roleChosen: false, place: 'standby' });
+      expect(await row(2)).toMatchObject({ characterId: 'c2-druid', chosenRole: null, standing: 'BENCH' });
+    });
+
+    it("an officer's change for someone else brings the character's own role, keeping the slot past the number", async () => {
+      as(9);
+      const res = await CHARACTER(new Request('http://localhost', { method: 'PUT', body: JSON.stringify({ characterId: 'c2-druid', forUserId: 'u2' }) }), params);
+      expect(await res.json()).toMatchObject({ role: 'dps', roleChosen: false, place: 'roster' });
+      expect(await row(2)).toMatchObject({ characterId: 'c2-druid', chosenRole: null, standing: 'ROSTER' });
+    });
+
+    it('leaving the core character still asks first with its own sentence; confirmed, the held role is kept', async () => {
+      await db.raidCore.create({ data: { raidId: 'raid', characterId: 'c2', userId: 'u2' } });
+      const refused = await choose(2, { characterId: 'c2-druid' });
+      expect(await refused.json()).toEqual({ needsConfirm: true,
+        error: "Bringing Sample Claw gives up your core slot with Sample Two. Sample Claw signs up like anyone else, and the core slot won't come back if you change your mind." });
+      expect(await (await choose(2, { characterId: 'c2-druid', confirm: true })).json()).toMatchObject({ role: 'tank', roleChosen: true, place: 'roster' });
+      expect(await db.raidCore.findFirstOrThrow()).toMatchObject({ releaseReason: 'SWITCHED' });
+    });
+  });
+
   describe("the bot's viewer block carries each choice (#722)", () => {
     it('a lone Druid gets its character with every role it can play; a lone Mage gets none', async () => {
       await seed(1, { standing: 'ROSTER', queuedAt: at(100) });
