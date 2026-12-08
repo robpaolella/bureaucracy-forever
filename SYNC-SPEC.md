@@ -428,7 +428,7 @@ Any route that takes `Idempotency-Key` may also answer `409 { reason: "in_progre
 | GET | `/raids/:id` | Raid + template + counts + `requirements` and `bars` + `viewer` block when `?discordId=` is given. `requirements` (needed) and `bars` (roster acceptances) are `{ tank, healer, dps }`; `bars` counts ROSTER + ACCEPT by the brought character's role, with melee and ranged counted as DPS (**changed (713):** by the role the sign-up counts in, §3). A site from before this change sends `{ tank, healer, melee, ranged }` instead, and the bot must accept both: it draws three lines (Tanks, Healers, DPS) when `requirements` has a `dps` key, otherwise four. A missing `bars` key counts as 0. Stored values in the older shape are read by the site as DPS = melee + ranged. A character's `raidRole` stays tank, healer, melee or ranged. The `viewer` block is `{ standing, response, character, characters?, lootTable, reservesLocked, reservesComplete, reservesUrl }`, or `null` when that member has no sign-up (so cannot reserve). `lootTable` is true when loot is on, the raid allows reserves (officers can switch reserves off for one raid), the raid's template has at least one loot-table item and the member can reserve; it is false for a member on the Trial rank, who can't set reserves, so the bot shows them no reserve prompt; `reservesLocked` is true from `startsAt − 120 min` (the reserve lock, not the sign-up lock; with `OPEN_UNTIL_START` on, which only staging sets, the reserve lock is the start, and the bot keeps using the lock times and flags the site sends); `reservesComplete` is true only when the member has both a hard and a soft reserve on the raid, as for `raid.reserves.remind`; `reservesUrl` is `<site>/members/calendar/<raidId>?reserves=1`, which opens that member's own reserves window after sign-in when they are Accept or Tentative with a character, the raid is not cancelled and reserves aren't locked, and otherwise just shows the raid page. `character` is the brought character `{ id, name, wowClass, spec, raidRole, level, underRaidLevel }` (the sign-up's saved character, otherwise the main), or `null`; `level` is the character's level from Blizzard's WoW Forever profile, or `null` when unknown (never looked up, not found, or last confirmed over 30 days ago), and `underRaidLevel` is true only when `level` is known and under 60 (the site decides the threshold; the bot shows it, never compares levels itself); the bot must tolerate both fields missing on older sites; a first Accept or Tentative saves the member's default character when they have set one (see `/respond`); `wowClass` and `raidRole` are lowercase. `characters` is the member's list in the `/members/:discordId` format, main first then alts by name, sent only when the member has alts (**changed (713):** whenever the member has more than one choice, each character with its `roles`; see [Chosen role](#chosen-role-new-713)). `POST /raids/:id/respond` answers with the same `viewer` block. The bot must tolerate a missing `character` on older sites and show no character menu without `characters`. Character names are private to this viewer block, never added to the embed (§8). **New (609)**, all of which a site from before 609 doesn't send (the bot then keeps today's behaviour, §8): `counts.standby`, the stand-by count (`BENCH` rows, §3), with `counts.bench` kept as a copy of it; `slotsLeft`, true while at least one role has a free slot for a member who isn't core (§3), which the post uses for the invite line (§8); `lockInAt` (ISO, `startsAt − lockInHours`) and `lockedInAt` (ISO or `null`); `officerThreadId` (`null` until the officers' thread exists, §8); and in the `viewer` block `place` (`"roster"` when the sign-up holds a slot, `"standby"` when it is on stand-by, `null` when unanswered or declined), `core` (`{ characterId, characterName, held }` when one of the viewer's characters is on this raid's core list, `held` true while the hold is active; otherwise `null`) and `placement` (the placement sentence, §8, or `null` when unanswered or declined, except a held core slot, which has its own sentence). The bot shows `placement` as the site sends it and never builds one. **New (713):** the `viewer` block adds `role` and `roleChosen` ([Chosen role](#chosen-role-new-713)). |
 | GET | `/raids?byDiscordId=` | For `/broadcast` (§14). Officers only. `{ raids: [{ id, name, startsAt, status }] }`: every raid whose `startsAt` is at or after now minus 7 days, any `status` (including `CANCELLED` and `DONE`), earliest first, at most 25 (the furthest-future drop off). `name` is the stored raid name (`Template — Ddd Mon D`, or `Template: <addition> — Ddd Mon D` when officers added words to the title, such as "Upper Blackrock Spire: Key Run — Tue Nov 24"; at most 100 characters); `startsAt` is ISO; `status` is the `RaidStatus`. None: `{ raids: [] }`. Read-only. |
 | GET | `/raids/:id/signups?byDiscordId=` | For `/broadcast` (§14). Officers only. `{ raid: { id, name, startsAt, status }, signups: [{ discordId, response, standing }] }`, one entry per sign-up row: `response` is `ACCEPT`, `TENTATIVE`, `ABSENT` or `null`; `standing` is `ROSTER` or `BENCH`. From 609 `BENCH` means on stand-by (§3), so the shape is unchanged and `/broadcast` reads stand-by from it (§14). Checks run in this order: bad bearer 401; missing or malformed `byDiscordId` 400 `{ reason: "invalid", error }`; not an officer (or unknown id) 403 `{ reason: "forbidden", error: "Only officers can send broadcasts." }`; unknown raid 404 `{ error }`. Both routes share the 400 and 403 rules. Read-only. |
-| POST | `/raids/:id/respond` | `{ discordId, response: ACCEPT\|TENTATIVE\|ABSENT, reason?, characterId? }`. Optional `characterId` must belong to the member; invalid/not theirs, or any character with ABSENT, returns 400. Omitted: on a first Accept or Tentative (the sign-up had no answer, was withdrawn, or was ABSENT) bring the member's default character, which they set on the site; without a default, or on any other answer, preserve the saved choice, or use the main for a new sign-up. Changing the default later never changes existing sign-ups, and a deleted default means none. `/bench` follows the same rule. A new sign-up can choose an alt directly. For a chosen or default character that differs from the saved one, write the answer then switch character in the same transaction using the shared reserve rule; a switch refusal rolls back the entire answer and returns its status and `{ reason }`. Success includes `removedReserves: [{ kind, itemName, reason }]` (no item ids; `[]` when none or no switch), so the bot can explain reserves the new character cannot take. Uses `Idempotency-Key`, replaying the original status and body except `viewer.character.level` and `viewer.character.underRaidLevel`, which are omitted. Rules in §7, including the sign-up lock. `/bench` does not accept character choice. **New (609):** an optional `confirm` (boolean; anything else is 400) is the member's go-ahead. A change that would give up the member's slot or core slot (§7, Go-ahead) is refused unless `confirm` is `true`, with `409 { reason, needsConfirm: true }` where `reason` is the warning text (§8) the bot shows above **Confirm** / **Keep my slot**; nothing is changed. Confirm sends the same request again with `confirm: true` under the Confirm click's own `Idempotency-Key`. A `confirm` on a change that needs none is ignored. Success echoes the `viewer` block with its new `place`, `core` and `placement`. With no `characterId`, an answer from a member with an active core hold brings the core character, ahead of the default (§7). **New (713):** an answer keeps a chosen role unless it changes the character ([Chosen role](#chosen-role-new-713)); `/respond` takes no `role`. |
+| POST | `/raids/:id/respond` | `{ discordId, response: ACCEPT\|TENTATIVE\|ABSENT, reason?, characterId? }`. Optional `characterId` must belong to the member; invalid/not theirs, or any character with ABSENT, returns 400. Omitted: on a first Accept or Tentative (the sign-up had no answer, was withdrawn, or was ABSENT) bring the member's default character, which they set on the site; without a default, or on any other answer, preserve the saved choice, or use the main for a new sign-up. Changing the default later never changes existing sign-ups, and a deleted default means none. `/bench` follows the same rule. A new sign-up can choose an alt directly. For a chosen or default character that differs from the saved one, write the answer then switch character in the same transaction using the shared reserve rule; a switch refusal rolls back the entire answer and returns its status and `{ reason }`. Success includes `removedReserves: [{ kind, itemName, reason }]` (no item ids; `[]` when none or no switch), so the bot can explain reserves the new character cannot take. Uses `Idempotency-Key`, replaying the original status and body except `viewer.character.level` and `viewer.character.underRaidLevel`, which are omitted (**changed (728):** and the same two fields on each `viewer.characters` item). Rules in §7, including the sign-up lock. `/bench` does not accept character choice. **New (609):** an optional `confirm` (boolean; anything else is 400) is the member's go-ahead. A change that would give up the member's slot or core slot (§7, Go-ahead) is refused unless `confirm` is `true`, with `409 { reason, needsConfirm: true }` where `reason` is the warning text (§8) the bot shows above **Confirm** / **Keep my slot**; nothing is changed. Confirm sends the same request again with `confirm: true` under the Confirm click's own `Idempotency-Key`. A `confirm` on a change that needs none is ignored. Success echoes the `viewer` block with its new `place`, `core` and `placement`. With no `characterId`, an answer from a member with an active core hold brings the core character, ahead of the default (§7). **New (713):** an answer keeps a chosen role unless it changes the character ([Chosen role](#chosen-role-new-713)); `/respond` takes no `role`. |
 | POST | `/raids/:id/bench` | `{ discordId }`. Before 609: opt onto the bench, 409 if already on roster. **Changed (609):** kept only for a click on an old **Join bench** button; it answers exactly as `/respond` with `response: ACCEPT` and no `characterId`, including its reply body (`removedReserves` too). An Accept never needs the go-ahead, so it is never refused for one. |
 | POST | `/raids/:id/attendance` | `{ byDiscordId, attended: [discordId], absent: [discordId] }`. Officers only, after `startsAt + durationMin`. |
 | PUT | `/raids/:id/character` | `{ discordId, characterId }` changes the character on an Accept/Tentative sign-up using the shared switch/reserve rule. 200 `{ character: { id, name, wowClass, spec, raidRole, level, underRaidLevel }, removedReserves: [{ kind, itemName, reason }] }`; class and role are lowercase, removed reserves omit item ids; `level` and `underRaidLevel` are as in the `GET /raids/:id` viewer block, and the bot must tolerate both missing. Choosing the character already brought returns 200 with `removedReserves: []`, even after the sign-up lock. Otherwise `locksAt` governs (not the reserve lock); no officer override. 400 `{ reason: "invalid", error }` for a malformed body or a character not owned by the member; 409 `{ reason: "no_signup"\|"cancelled"\|"done"\|"locked", error }` for no Accept/Tentative sign-up or a closed raid; 403 `{ reason: "forbidden", error }` for a social member. `error` is the site's refusal message, including the sign-up lock message for `locked`. Unknown member or raid: 404 `{ error }`; oversized body: 413 `{ error }`. Uses `Idempotency-Key`, replaying the original status and body (including removed reserves) except `character.level` and `character.underRaidLevel`, which are omitted. **New (609):** the same optional `confirm` as `/respond`. A switch that gives up the slot or core slot without it is `409 { reason: "needs_confirm", error, needsConfirm: true }`, `error` being the warning text (§8), and changes nothing; the "Which character?" menu then shows **Confirm** / **Keep my slot**. The 200 reply adds `place` and `placement`, as in the viewer block. **New (713):** an optional `role`, and the reply adds `role` and `roleChosen` ([Chosen role](#chosen-role-new-713)). |
@@ -478,7 +478,9 @@ Discord's menu in §8. Roles on the wire are lowercase: `tank`, `healer`, `dps`.
   Mage still doesn't. Each item adds `roles`: the roles that character can play (§7), its own
   role (converted) first, then the others in the order Tank, Healer, DPS. A Mage has `["dps"]`,
   a healer Druid `["healer", "tank", "dps"]`, a melee Warrior `["dps", "tank"]`. At most
-  8 characters × 3 roles = 24 choices.
+  8 characters × 3 roles = 24 choices. **Changed (728):** each item also carries `level` and
+  `underRaidLevel`, as `character` does, for §8's character menu; a site from before 728 sends
+  neither, which the bot reads as unknown.
 
 **`PUT /raids/:id/character`** takes `{ discordId, characterId, role?, confirm? }`:
 - `role` is `tank`, `healer`, `dps` or `null`. Anything else (`melee`, another string, a number)
@@ -490,8 +492,10 @@ Discord's menu in §8. Roles on the wire are lowercase: `tank`, `healer`, `dps`.
 - `null` means the character's own role (the default). A role equal to the character's own role
   (converted) is the default entry too, and stores no choice.
 - Omitted: with a different character, that character's own role (decision 5: a switch resets
-  the role); with the character already brought, the role stays as it is. So a bot that never
-  sends `role` changes a role only by switching character.
+  the role), except on a member's own change when that role is full: the switch then keeps the
+  role the sign-up counts in now, if the new character can play it (§7, Chosen role, Switching
+  character; changed in 728). With the character already brought, the role stays as it is. So
+  a bot that never sends `role` changes a role only by switching character.
 - The same character and the same role it counts in now is a no-op: 200 with
   `removedReserves: []`, nothing queued and the slot, place and reserves untouched, even after
   sign-ups close. The one write it can make: when the request **sends** `role` as `null` or as
@@ -514,9 +518,9 @@ site's.
 - New bot, site from before 713: the viewer has no `role`, and `characters` items have no
   `roles`. The bot shows today's "Which character?" menu and never sends `role`.
 - Bot from before 713, new site: it never sends `role`, so it never changes a role except by
-  switching character, which resets it. It ignores `role`, `roleChosen` and `roles`; a member
-  with one character that plays several roles now gets a one-item `characters`, so that bot
-  shows a one-option "Which character?" menu whose only option changes nothing. It fails the new
+  switching character, which brings the new character's own role or keeps the held one (§7).
+  It ignores `role`, `roleChosen` and `roles`; a member with one character that plays several
+  roles now gets a one-item `characters`, so that bot shows a one-option "Which character?" menu whose only option changes nothing. It fails the new
   `raid.signup.changed` job (§5) as "unknown type", which is why the bot goes first.
 
 Officers change someone else's character or role on the site's raid page only (§9.5); the
@@ -1135,7 +1139,8 @@ https://github.com/robpaolella/bureaucracy-forever/issues/713.
   no choice (§3). A chosen role stays when the character's own role later changes (decision 8);
   a sign-up on the default follows it, as before (When a slot opens).
 - **The choice belongs to the brought character** (decision 5, finding 7). It is cleared, back
-  to the default, whenever the brought character changes for any reason: a switch by the member
+  to the default, whenever the brought character changes for any reason (except a member's own
+  switch that keeps the held role, Switching character below): a switch by the member
   or an officer, an answer that brings another character (§4), a deletion that falls back to
   the main, or a class change that leaves the chosen role one the new class can't play (a class
   change that still allows it keeps it). A deletion follows the deleted-character rule (When a
@@ -1163,10 +1168,22 @@ https://github.com/robpaolella/bureaucracy-forever/issues/713.
     stand-by).
   - An officer changing their **own** sign-up follows these member rules, go-ahead and
     sign-up close included (finding 3).
+  - **Switching character** (changed in 728; design 714 decision D). A switch to another
+    character starts on that character's own role. Second priority, for a member's own change
+    only: when that own role is full, so the switch would give up the slot the member holds,
+    and the new character can play the role the sign-up counts in now, the switch keeps that
+    role instead (stored as a chosen role, since it isn't the new character's own), with no
+    go-ahead for the role. The member can then choose the full role deliberately, with its
+    warning. The site applies this when `PUT /raids/:id/character` omits `role` (§4), from the
+    raid page and the bot alike; a `role` sent is always taken as sent. Other go-aheads still
+    apply: leaving the core character still asks first, with its own sentence (§8). An
+    officer's change to someone else's sign-up gives up no slot, so there an omitted `role` is
+    always the new character's own role. `/respond` is unchanged: an answer that brings another
+    character clears the choice (§4).
 - **An officer's change to someone else's sign-up** (decision 9, Q2, findings 3, 6 and 8).
   With Manage sign-ups on, on another member's Accept or Tentative row, on the roster or on
-  stand-by: the character and the role, from the same menu, until the raid starts
-  (`startsAt`), after sign-ups close too; never on a `CANCELLED` or `DONE` raid. No go-ahead,
+  stand-by: the character and the role, from the row's **Change** window (§9.5), until the raid
+  starts (`startsAt`), after sign-ups close too; never on a `CANCELLED` or `DONE` raid. No go-ahead,
   and nobody is bumped:
   - A slot holder keeps the slot in the new role, even past its number (officers see "Over by
     N"). The old role's slot fills.
@@ -1196,18 +1213,19 @@ https://github.com/robpaolella/bureaucracy-forever/issues/713.
   calendar counts. Discord roles don't: the main's group-finder role comes from the main's own
   role (§5, `member.classes.sync`).
 
-**Worked examples** (sample names; a Hyjal Summit 20 with 2 Tanks, 3 Healers and 15 DPS;
-menu entries are written as §8 labels them):
+**Worked examples** (sample names; a Hyjal Summit 20 with 2 Tanks, 3 Healers and 15 DPS):
 
 | Case | Before | Change | Result |
 |---|---|---|---|
-| A Druid healer chooses Tank, Tanks full | Red Tape (Druid, Healer) holds a Healer slot; Tanks 2/2; Ink Well, a raider's Accept, is first on the Healer line | Red Tape picks "Red Tape · Druid · Tank" | Warning: "Tanks are full. Switching to Tank gives up your Healer slot, and you'll go on stand-by for Tanks." **Keep my slot**: nothing changes. **Confirm**: chosen role Tank, stand-by on the Tank line with `queuedAt` now; the Healer slot goes to Ink Well (`raid.slot.given`). |
+| A Druid healer chooses Tank, Tanks full | Red Tape (Druid, Healer) holds a Healer slot; Tanks 2/2; Ink Well, a raider's Accept, is first on the Healer line | Red Tape chooses Tank | Warning: "Tanks are full. Switching to Tank gives up your Healer slot, and you'll go on stand-by for Tanks." **Keep my slot**: nothing changes. **Confirm**: chosen role Tank, stand-by on the Tank line with `queuedAt` now; the Healer slot goes to Ink Well (`raid.slot.given`). |
 | The same with one Tank slot free | Tanks 1/2 | The same pick | No warning. The slot moves: Red Tape is on the roster as a Tank, `queuedAt` now, placement "You're on the roster as a Tank."; Ink Well gets the Healer slot. |
-| Back to the default | Red Tape on a Tank slot by choice | Picks "Red Tape · Druid · Healer (default)" | No choice stored; a switch into Healers, by the rules above (the slot moves if one is free, otherwise the warning). |
-| A core Paladin, a free slot | Rubber Stamp (Paladin, Tank) is core and Accepted, holding a Tank slot; Healers 2/3 | Picks "Rubber Stamp · Paladin · Healer" | No warning. The hold stays, now in a Healer slot; the Tank slot fills from the Tank line. |
+| Back to the default | Red Tape on a Tank slot by choice | Chooses Healer, the Druid's own role | No choice stored; a switch into Healers, by the rules above (the slot moves if one is free, otherwise the warning). |
+| A core Paladin, a free slot | Rubber Stamp (Paladin, Tank) is core and Accepted, holding a Tank slot; Healers 2/3 | Chooses Healer | No warning. The hold stays, now in a Healer slot; the Tank slot fills from the Tank line. |
 | A core Paladin, role full | The same, Healers 3/3 | The same pick | Warning: "Switching to Healer gives up your core slot with Rubber Stamp. Healers are full, so you'll go on stand-by for Healers, and the core slot won't come back if you change your mind." **Confirm**: the hold ends (`SWITCHED`), Rubber Stamp goes on the Healer line, the Tank slot fills, and officers get "Core slot given up: Rubber Stamp (Tank) chose to play Healer instead. …". Picking Tank again later is an ordinary change. |
-| An officer moves a Shaman healer to DPS, DPS full | Ink Well (Shaman, Healer) holds a Healer slot; DPS 15/15; Paper Trail, a raider's Accept, is first on the Healer line | An officer picks "Ink Well · Shaman · DPS" on Ink Well's row | No warning. Ink Well keeps a slot, now DPS: 16/15, "Over by 1" for officers. Paper Trail gets the Healer slot (`raid.slot.given`). Ink Well gets `raid.signup.changed`: "An officer changed your sign-up for **Hyjal Summit — Tue Nov 24**: you're bringing Ink Well as DPS. You're on the roster. …" |
-| The same, Ink Well on stand-by | Ink Well on the Healer line | The same pick | Ink Well moves to the DPS line, `queuedAt` now. DPS is full, so they stay on stand-by: "… You're on stand-by; we'll message you if you get a slot. …". With a DPS slot free and Ink Well a raider's Accept, the fill gives them the slot and the one DM says "That gave you a slot on the roster." |
+| An officer moves a Shaman healer to DPS, DPS full | Ink Well (Shaman, Healer) holds a Healer slot; DPS 15/15; Paper Trail, a raider's Accept, is first on the Healer line | An officer chooses DPS for Ink Well in the row's Change window | No warning. Ink Well keeps a slot, now DPS: 16/15, "Over by 1" for officers. Paper Trail gets the Healer slot (`raid.slot.given`). Ink Well gets `raid.signup.changed`: "An officer changed your sign-up for **Hyjal Summit — Tue Nov 24**: you're bringing Ink Well as DPS. You're on the roster. …" |
+| The same, Ink Well on stand-by | Ink Well on the Healer line | The same change | Ink Well moves to the DPS line, `queuedAt` now. DPS is full, so they stay on stand-by: "… You're on stand-by; we'll message you if you get a slot. …". With a DPS slot free and Ink Well a raider's Accept, the fill gives them the slot and the one DM says "That gave you a slot on the roster." |
+| Switching character, its own role full | Wax Seal (Warrior, Tank) holds a Tank slot; DPS 15/15 | The member brings their alt Quill Case (Druid, own role DPS) | No warning. Quill Case comes as a Tank by choice and keeps the Tank slot. Choosing DPS afterwards is a change into a full role, with its warning. |
+| The same, the new character can't play the held role | The same; Healers 3/3 | Brings Ink Tray (Shaman, own role Healer) | Warning: "Healers are full. Bringing Ink Tray gives up your Tank slot, and you'll go on stand-by for Healers." **Confirm**: Ink Tray goes on the Healer line in its own role; the Tank slot fills. |
 | A deleted character | A member's main is Wax Seal (Warrior, Tank); their sign-up brings the alt Blot Paper (Priest, Healer) as DPS by choice, holding a DPS slot | Blot Paper is deleted | The sign-up falls back to the main and the choice is cleared, so it counts as Tank. As for any deleted character it loses its slot and goes on the Tank line (`queuedAt` now); the DPS slot fills, and the ordinary fill gives Wax Seal a free Tank slot if there is one. |
 | A class change | Paper Clip (Druid) brings a chosen Healer | The member makes Paper Clip a Warrior | Warriors can't play Healer, so the choice is cleared and the sign-up follows the Warrior's own role, moving its slot without bumping anyone, as a role change does. A change to Paladin would keep it. |
 
@@ -1357,32 +1375,41 @@ accepted, roster or stand-by).
   stored draft, and it survives a restart. The same applies in the "Which character?" menu:
   picking a character that gives up the slot or core slot shows the warning and the two
   buttons before anything changes.
-- **Bringing menu (new, 713).** It replaces the "Which character?" menu when the site sends
-  `roles` on `viewer.characters` (§4, Chosen role); without them the bot shows today's menu.
-  Like that menu it appears in the ephemeral reply to Accept or Tentative, whenever
-  `characters` is sent (more than one choice).
-  - One select menu. Placeholder: the current choice, "Bringing: <character> · <Role>", from
-    `viewer.character` and `viewer.role`.
-  - One option per choice: characters in `characters` order (main first, then alts by name),
-    each with its `roles` in order (its own role first). Label "<character> · <Class> · <Role>",
-    with " (default)" after the character's own role. Role words: Tank, Healer, DPS. Example
-    for a member with a Druid main and a Mage alt: "Red Tape · Druid · Healer (default)", "Red
-    Tape · Druid · Tank", "Red Tape · Druid · DPS", "Paper Trail · Mage · DPS (default)".
-  - Option description, when one applies: "Bringing now" on the current choice (the brought
-    character with `viewer.role`), and "Core for this raid" on each option of the core
-    character while `viewer.core.held` is true; both together are joined by " · ". The current
-    choice is marked, not pre-selected: Discord sends nothing when a pre-selected option is
-    picked again.
-  - At most 25 options, Discord's limit. The site never sends more than 24 choices
-    (8 characters × 3 roles); should a list ever be longer, the bot shows the first 25 and logs a
-    warning.
-  - Each option's value carries its character id and role, so a pick survives a restart. A pick
-    sends `PUT /raids/:id/character` `{ discordId, characterId, role }` under the interaction
-    id. A go-ahead refusal shows the warning with **Confirm** / **Keep my slot** as above;
-    Confirm sends the same character and role again with `confirm: true`. Success replies
-    "You're bringing <character> as <a Role>." ("as a Tank", "as a Healer", "as DPS"), with the
-    placement sentence on its own line and any removed reserves explained as today; picking the
-    current choice again replies the same way. A 400 or 409 shows `error`.
+- **Bringing (new, 713; reworked in 728).** A character menu and role buttons replace the
+  "Which character?" menu when the site sends `roles` on `viewer.characters` (§4, Chosen role);
+  without them the bot shows today's menu. Like that menu they appear in the ephemeral reply to
+  Accept or Tentative, whenever `characters` is sent (more than one choice), each on its own row:
+  - **Character menu**, only when `characters` has two or more items. One select menu.
+    Placeholder: "Bringing: <character>", from `viewer.character`; "Which character?" when it is
+    `null`. One option per character, in `characters` order (main first, then alts by name),
+    labelled "<character> · <Class>" ("Paper Trail · Mage"), plus " · Level <N>" when the item's
+    `underRaidLevel` is true ("Wax Seal · Warrior · Level 54"). The value is the character id.
+    Option description, when one applies: "Bringing now" on the brought character, and "Core for
+    this raid" on the core character while `viewer.core.held` is true; both together are joined
+    by " · ". The brought character is marked, not pre-selected: Discord sends nothing when a
+    pre-selected option is picked again. At most 25 options, Discord's limit; the site never
+    sends more than 8 characters, and should a list ever be longer the bot shows the first 25
+    and logs a warning.
+  - **Role buttons**, only when the brought character's item in `characters` has two or more
+    `roles`: one button per role it can play, labelled Tank, Healer and DPS, always in that
+    order. The role the sign-up counts in (`viewer.role`) is the blue (primary) button, the
+    others grey. A lone Druid gets only the role buttons; a lone Mage gets neither (no
+    `characters`); a member whose brought character is a Mage, with a Druid alt, gets only the
+    character menu.
+  - Each control's id carries the raid id, and each value or button id the character id (and
+    the role), so a pick survives a restart. A character pick sends `PUT /raids/:id/character`
+    `{ discordId, characterId }` with no `role`, so the site applies §7's switching rule (Chosen
+    role, Switching character). A role button sends the brought character's id with `role`.
+    Both go under the interaction id as `Idempotency-Key`.
+  - A go-ahead refusal shows the warning with **Confirm** / **Keep my slot** as above; Confirm
+    sends the same body again with `confirm: true` (a character pick still without `role`).
+  - Success replies "You're bringing <character> as <a Role>." ("as a Tank", "as a Healer",
+    "as DPS"), from the reply's `character` and `role`, with the placement sentence on its own
+    line and any removed reserves explained as today; picking the current character or role
+    again replies the same way. The bot then reads `GET /raids/:id?discordId=` and draws both
+    controls again under the reply from the new `viewer`, so a member can switch character and
+    then choose its role in the same message; if that read fails, the reply has no controls. A
+    400 or 409 shows `error`.
 - **Placement sentences (new, 609).** The site writes them, and the bot shows them as sent
   (`viewer.placement`). Role words are Tanks, Healers and DPS ("a Tank", "a Healer", "DPS").
   Examples, with sample names:
@@ -1731,17 +1758,21 @@ are in §13 Rendering, so the contract reads in one place.
    member the window adds that their core slot with that character ends. **Cancel**, Escape and the
    backdrop write nothing. The approved design
    (https://github.com/robpaolella/bureaucracy-forever/issues/613) decides the details.
-   **New (713):** the viewer's **Bringing** menu lists each character with every role it can
-   play, the same choices as §8's Bringing menu with the character's own role marked as the
-   default, and shows whenever there is more than one choice; after sign-ups close it reads as
-   text, naming the role when it isn't the character's own. With **Manage sign-ups** on,
-   officers get the same menu on every other member's Accept or Tentative row, on the roster and
-   on stand-by, until the raid starts (§7, Chosen role); their own row follows the member's
-   rules. A row whose role isn't its character's own names the role it plays. A member's change
-   that gives up a slot opens the "Give up your slot?" window above with §8's 713 warning
-   texts. Role groups, stand-by lines, meters and counts use the role each sign-up counts in.
-   The approved design (https://github.com/robpaolella/bureaucracy-forever/issues/714,
-   `design/714-signup-role/`) decides the look and the page's wording.
+   **New (713; reworked in 728):** the viewer's **Bringing** choice lists one line per
+   character, "Name · Class", plus " · Level N" for a character known to be under level 60,
+   with a **Role** choice under it showing only the brought character's roles (Tank, Healer,
+   DPS), and shows whenever there is more than one choice; after sign-ups close it reads as
+   text, naming the role when it isn't the character's own. Picking another character follows
+   §7's switching rule (Chosen role, Switching character). With **Manage sign-ups** on, officers
+   get a **Change** button (not a menu) on every other member's Accept or Tentative row, on the
+   roster and on stand-by, until the raid starts (§7, Chosen role); it opens a window with the
+   same character lines and Role choice, where picking a character preselects its own role.
+   Their own row follows the member's rules. A row whose role isn't its character's own names
+   the role it plays in place of the spec. A member's change that gives up a slot opens the
+   "Give up your slot?" window above with §8's 713 warning texts. Role groups, stand-by lines,
+   meters and counts use the role each sign-up counts in. The approved design
+   (https://github.com/robpaolella/bureaucracy-forever/issues/714, `design/714-signup-role/`,
+   revision 1) decides the look and the page's wording.
 6. **Roster editor** — lists everyone in the guild on Discord; a rank change (on a main, or the
    rank select on a member without one) enqueues `member.roles.sync` for the Raider, Trial and
    Social roles. Officer rank is read-only, it comes from the Discord Officer role. Class changes made here
@@ -2315,3 +2346,13 @@ the rows that exist.
   https://github.com/robpaolella/bureaucracy-forever/issues/722; a build that finds a name unworkable
   changes it here, with the bot's copy, in its own PR. The add-on and helper (`ADDON-SPEC.md`) don't
   read these sections.
+  **Reworked in https://github.com/robpaolella/bureaucracy-forever/issues/728** (approved design
+  `design/714-signup-role/` revision 1): §8's Bringing menu becomes a character menu plus Tank /
+  Healer / DPS buttons, a character pick sending no `role`; §4 and §7 add the switching rule (a
+  member's own switch keeps the held role when the new character's own role is full and it can
+  play the held one, applied by the site when `role` is omitted); `viewer.characters` items add
+  `level` and `underRaidLevel`; §7's officer bullet, the worked examples and §9.5 follow the
+  design (a Change button and window for officers). The 713 warning texts are unchanged (design
+  `decisions.md`, Revision 2026-12-08). Consumer: `bureaucracy-forever-discord-bot` copies this
+  file word for word into its `package/713-signup-role` branch (the paired PR), then reworks the
+  menu in https://github.com/robpaolella/bureaucracy-forever-discord-bot/issues/520.
