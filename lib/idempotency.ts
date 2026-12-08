@@ -38,7 +38,8 @@ function response(status: number, body: Record<string, unknown>, replay = false)
  * A reply as stored for replay: without the character level fields (`level`, `underRaidLevel`),
  * so a replay never keeps a level past Blizzard's 30-day limit, even when ticks stop (#566).
  * The original response keeps them; a replay reads the level as unknown, which the bot tolerates
- * (SYNC-SPEC §4). They sit on `character` (character switch) or `viewer.character` (sign-up).
+ * (SYNC-SPEC §4). They sit on `character` (character switch), and on `viewer.character` and each of
+ * `viewer.characters` (sign-up).
  */
 export function storable(body: Record<string, unknown>): Prisma.InputJsonValue {
   const strip = (value: unknown): unknown => {
@@ -52,7 +53,10 @@ export function storable(body: Record<string, unknown>): Prisma.InputJsonValue {
   return {
     ...body,
     ...('character' in body ? { character: strip(body.character) } : {}),
-    ...(typeof viewer === 'object' && viewer !== null && 'character' in viewer ? { viewer: { ...viewer, character: strip((viewer as { character: unknown }).character) } } : {}),
+    ...(typeof viewer === 'object' && viewer !== null && 'character' in viewer ? { viewer: {
+      ...viewer, character: strip((viewer as { character: unknown }).character),
+      ...('characters' in viewer && Array.isArray(viewer.characters) ? { characters: viewer.characters.map(strip) } : {}),
+    } } : {}),
   } as Prisma.InputJsonValue;
 }
 
