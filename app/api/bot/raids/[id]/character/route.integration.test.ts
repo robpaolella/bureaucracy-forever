@@ -47,8 +47,9 @@ describe.skipIf(process.env.BOT_CHARACTER_INTEGRATION !== '1')('bot character sw
     await pool.query('TRUNCATE "User", "Raid", "RaidTemplate", "LootItem", "OutboxJob", "BotRequest" CASCADE');
     await db.user.create({ data: { id: 'member', discordId, discordName: 'Sample', role: 'MEMBER' } });
     await db.user.create({ data: { id: 'stranger', discordId: '100000000000000002', discordName: 'Other', role: 'MEMBER' } });
-    for (const [id, userId, isMain, raidRole] of [['main', 'member', true, 'TANK'], ['alt', 'member', false, 'HEALER'], ['foreign', 'stranger', true, 'TANK']] as const) {
-      await db.character.create({ data: { id, userId, name: id, isMain, raidRole, class: 'WARRIOR', spec: 'Sample' } });
+    // The alt is a Priest, so it can't keep the main's Tank role on a switch (SYNC-SPEC §7, Chosen role).
+    for (const [id, userId, isMain, raidRole, wowClass] of [['main', 'member', true, 'TANK', 'WARRIOR'], ['alt', 'member', false, 'HEALER', 'PRIEST'], ['foreign', 'stranger', true, 'TANK', 'WARRIOR']] as const) {
+      await db.character.create({ data: { id, userId, name: id, isMain, raidRole, class: wowClass, spec: 'Sample' } });
     }
     await db.raidTemplate.create({ data: { id: 'tier', name: 'Sample tier', short: 'S', size: 10, requirements: {} } });
     for (const id of ['raid', 'other']) await db.raid.create({ data: { id, name: id, startsAt: new Date('2099-06-01'), locksAt: new Date('2099-06-01'), templateId: 'tier', requirements: {}, discordThreadId: `${id}-thread` } });
@@ -68,7 +69,7 @@ describe.skipIf(process.env.BOT_CHARACTER_INTEGRATION !== '1')('bot character sw
     const res = await request();
     expect(res.status).toBe(200);
     expect(res.headers.get('cache-control')).toBe('private, no-store');
-    expect(await res.json()).toEqual({ character: { id: 'alt', name: 'alt', wowClass: 'warrior', spec: 'Sample', raidRole: 'healer', level: null, underRaidLevel: false }, removedReserves: [],
+    expect(await res.json()).toEqual({ character: { id: 'alt', name: 'alt', wowClass: 'priest', spec: 'Sample', raidRole: 'healer', level: null, underRaidLevel: false }, removedReserves: [],
       // A social with no Healer slots: stand-by until an officer moves them in (SYNC-SPEC §8).
       place: 'standby', placement: "You're on stand-by; we'll message you if an officer gives you a slot.", role: 'healer', roleChosen: false });
     expect(await db.signup.findUnique({ where: { id: 'signup' } })).toMatchObject({ characterId: 'alt', response });

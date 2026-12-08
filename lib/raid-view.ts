@@ -51,7 +51,7 @@ export type RaidView = {
   url: string;
   /** Null when the viewer has no sign-up, which also means they cannot reserve. */
   /** `core`: the viewer's character on this raid's core list, `held` while the hold is active (SYNC-SPEC §4). */
-  viewer: ({ standing: 'ROSTER' | 'BENCH'; response: RaidResponse | null; place: Place | null; placement: string | null; core: { characterId: string; characterName: string; held: boolean } | null; character: BroughtCharacter | null; role: CompositionRole | null; roleChosen: boolean; characters?: (ViewerCharacter & { isMain: boolean; roles: CompositionRole[] })[] } & ReturnType<typeof viewerReserves>) | null;
+  viewer: ({ standing: 'ROSTER' | 'BENCH'; response: RaidResponse | null; place: Place | null; placement: string | null; core: { characterId: string; characterName: string; held: boolean } | null; character: BroughtCharacter | null; role: CompositionRole | null; roleChosen: boolean; characters?: (BroughtCharacter & { isMain: boolean; roles: CompositionRole[] })[] } & ReturnType<typeof viewerReserves>) | null;
 };
 
 /** GET /api/bot/raids/:id (SYNC-SPEC §4): everything the embed needs, and the viewer's own standing and reserves when asked. */
@@ -71,9 +71,9 @@ export async function loadRaidView(id: string, viewerDiscordId: string | null): 
   const roster = rows.filter((s) => s.standing === 'ROSTER');
   const mine = viewerDiscordId ? rows.find((s) => s.discordId === viewerDiscordId) : undefined;
   const characters = mine ? await db.character.findMany({ where: { user: { discordId: viewerDiscordId! } },
-    orderBy: [{ isMain: 'desc' }, { name: 'asc' }], select: { ...MAIN_CHARACTER.select, isMain: true } }) : [];
-  // Each character with the roles it can play, its own first; sent when there is more than one choice (SYNC-SPEC §4, Chosen role).
-  const choices = characters.map((c) => ({ ...viewerCharacter(c), isMain: c.isMain, roles: characterRoles(c) }));
+    orderBy: [{ isMain: 'desc' }, { name: 'asc' }], select: { ...BROUGHT.select, isMain: true } }) : [];
+  // Each character with its level and the roles it can play, its own first; sent when there is more than one choice (SYNC-SPEC §4, Chosen role).
+  const choices = characters.map((c) => ({ ...viewerCharacter(c), ...levelForBot(c), isMain: c.isMain, roles: characterRoles(c) }));
   // A table counts once it has an item, as for the reserve reminder. A trial can't reserve, so for them there is none,
   // and nor is there for anyone while the raid's reserves are off.
   const hasLootTable = !!mine && !mine.trial && r.reservesAllowed && lootEnabled() && r.templateId !== null && (await db.lootTableEntry.count({ where: { boss: { templateId: r.templateId } } })) > 0;
