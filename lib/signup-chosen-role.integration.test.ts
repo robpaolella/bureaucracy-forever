@@ -517,11 +517,12 @@ describe.skipIf(process.env.CHOSEN_ROLE_INTEGRATION !== '1')('the role a sign-up
     });
 
     it('a member with alts gets every character with its roles, and the /respond reply carries the same', async () => {
-      await db.character.create({ data: { id: 'c5-alt', userId: 'u5', name: 'Sample Shield', class: 'WARRIOR', spec: 'Protection', raidRole: 'TANK', isMain: false, rank: 'RAIDER' } });
+      await db.character.create({ data: { id: 'c5-alt', userId: 'u5', name: 'Sample Shield', class: 'WARRIOR', spec: 'Protection', raidRole: 'TANK', isMain: false, rank: 'RAIDER', level: 54, levelCheckedAt: new Date() } });
       await seed(5, { standing: 'ROSTER', queuedAt: at(100) });
+      // Each item carries its level, for the Discord character menu's " · Level N" (#728).
       const characters = [
-        { id: 'c5', name: 'Sample Five', wowClass: 'mage', spec: 'Frost', raidRole: 'ranged', isMain: true, roles: ['dps'] },
-        { id: 'c5-alt', name: 'Sample Shield', wowClass: 'warrior', spec: 'Protection', raidRole: 'tank', isMain: false, roles: ['tank', 'dps'] },
+        { id: 'c5', name: 'Sample Five', wowClass: 'mage', spec: 'Frost', raidRole: 'ranged', level: null, underRaidLevel: false, isMain: true, roles: ['dps'] },
+        { id: 'c5-alt', name: 'Sample Shield', wowClass: 'warrior', spec: 'Protection', raidRole: 'tank', level: 54, underRaidLevel: true, isMain: false, roles: ['tank', 'dps'] },
       ];
       expect((await botRaid(5)).viewer.characters).toEqual(characters);
       const res = await BOT_RESPOND(new Request('http://localhost/api/bot/raids/raid/respond', { method: 'POST', headers: { authorization: `Bearer ${SECRET}` },

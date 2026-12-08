@@ -50,8 +50,9 @@ describe.skipIf(process.env.CHARACTER_SWITCH_INTEGRATION !== '1')('character swi
     await pool.query('TRUNCATE "User", "Raid", "RaidTemplate", "LootItem", "OutboxJob" CASCADE');
     state.session = { discordId: 'member', role: 'member' }; state.loot = true;
     for (const id of ['member', 'stranger']) await db.user.create({ data: { id, discordId: id, discordName: id, role: 'MEMBER' } });
-    for (const [id, userId, isMain, raidRole] of [['main', 'member', true, 'TANK'], ['alt', 'member', false, 'HEALER'], ['foreign', 'stranger', true, 'TANK']] as const) {
-      await db.character.create({ data: { id, userId, name: id, isMain, raidRole, class: 'WARRIOR', spec: 'Sample' } });
+    // The alt is a Priest, so it can't keep the main's Tank role on a switch (SYNC-SPEC §7, Chosen role).
+    for (const [id, userId, isMain, raidRole, wowClass] of [['main', 'member', true, 'TANK', 'WARRIOR'], ['alt', 'member', false, 'HEALER', 'PRIEST'], ['foreign', 'stranger', true, 'TANK', 'WARRIOR']] as const) {
+      await db.character.create({ data: { id, userId, name: id, isMain, raidRole, class: wowClass, spec: 'Sample' } });
     }
     await db.raidTemplate.create({ data: { id: 'tier', name: 'Sample tier', short: 'S', size: 10, requirements: {} } });
     for (const id of ['raid', 'other']) await db.raid.create({ data: { id, name: id, startsAt: future, locksAt: future, templateId: 'tier', requirements: {}, discordThreadId: `${id}-thread` } });
