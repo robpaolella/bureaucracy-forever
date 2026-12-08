@@ -98,6 +98,29 @@ None affecting the approved scope.
   <Class> · <Role>" options, #723) is the bot's own control and outside this design; the
   raid page does not use that format (Robert's feedback, 2026-12-06).
 
+## Revision 2026-12-08: warning wording follows SYNC-SPEC
+Robert, 2026-12-08, asked which wording the three new 713 warnings use (his question 13:
+SYNC-SPEC §8 "Warning texts", merged in #723, or the design's from his question 10), with
+the session recommending SYNC-SPEC's: "Just take your recommendation and go." (#730)
+
+The server's go-ahead text, shown in the give-up window, is SYNC-SPEC §8's, word for word.
+Where `index.html` and the screenshots show the design's sentences (warn-role-full,
+warn-core, officer-own-warn), this revision wins; the pictures are not redrawn.
+- Same character, full role: "DPS are full. Switching to DPS gives up your Tank slot, and
+  you'll go on stand-by for DPS." (replaces "… Bringing Red Tape as DPS gives up …").
+- Another character in a chosen role that is full: "Tanks are full. Bringing Rubber Stamp
+  as a Tank gives up your Healer slot, and you'll go on stand-by for Tanks." ("as a Tank",
+  "as a Healer", "as DPS"; replaces "as Tank"). On its own role the existing sentence
+  ("Healers are full. Bringing Paper Trail gives up …") stays.
+- Core member, same character, full role: "Switching to DPS gives up your core slot with
+  Red Tape. DPS are full, so you'll go on stand-by for DPS, and the core slot won't come
+  back if you change your mind." Switching away from the core character keeps SYNC-SPEC's
+  existing sentence ("Bringing Paper Trail gives up your core slot with Red Tape. Paper
+  Trail signs up like anyone else, …"), whatever role is chosen.
+
+This closes the "Contract follow-up for the builds" in Open items: SYNC-SPEC and the bot
+keep their wording; nothing else in the design changes.
+
 ## Build handoff
 Merged folder/revision is the feature authority; DESIGN.md/live site govern site-wide
 look. Reconcile issues and paused branches in prep before marking ready. Later revisions
