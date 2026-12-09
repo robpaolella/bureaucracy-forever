@@ -186,3 +186,15 @@ describe("officers' Change needs each row member's characters (#720)", () => {
     expect(mocks.characters).not.toHaveBeenCalled();
   });
 });
+
+it('has no No response list: a member with no answer and no core slot is not listed, a core member who has not answered shows as Not answered', async () => {
+  viewer(9, 'officer');
+  const core = [{ userId: 'u1', characterId: 'c1', releasedAt: null, character: char('c1', 'Healer 1', 'HEALER'), user: { discordId: 'd1', discordName: 'member1' } }];
+  mocks.raid.mockResolvedValue(pageRaid({ core, signups: [signup(2), signup(5, { response: null })] }));
+  const html = await render();
+  expect(html).not.toContain('No response');
+  expect(html).not.toContain('member5');
+  expect(html).toContain('member1');
+  expect(html).toContain('Not answered');
+  expect(html).toContain('Absent');
+});

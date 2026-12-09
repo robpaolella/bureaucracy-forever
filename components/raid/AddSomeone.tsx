@@ -1,0 +1,119 @@
+'use client';
+
+import { useRouter } from 'next/navigation';
+import { useState, type FormEvent } from 'react';
+import { Button, Modal, Select, useToast } from '@/components/ui';
+import { RESPONSES, type RaidResponse } from '@/lib/raids';
+import { SAVE_FAILED } from '@/content/calendar';
+import { ADD_SOMEONE, ANSWER_LABEL, onBehalfToast } from '@/content/raid';
+import { ManageGate } from './ManageSignups';
+
+export type Addable = { id: string; name: string; rank: string };
+
+type Props = {
+  raidId: string;
+  /** Raiders, Trials and Officers with no answer on the raid, by name; shown once Manage sign-ups is on. */
+  members: Addable[];
+};
+
+/**
+ * "Add someone" on the roster heading (SYNC-SPEC §9.5): an officer answers for a member who isn't on
+ * the raid. It writes through the same route as "Answer for them", so the same rules apply (Socials
+ * refused, the lock does not stop an officer). Nobody left to add: the window says so.
+ */
+export function AddSomeone({ raidId, members }: Props) {
+  return <ManageGate managing={<Picker raidId={raidId} members={members} />} viewing={null} />;
+}
+
+function Picker({ raidId, members }: Props) {
+  const router = useRouter();
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const [userId, setUserId] = useState('');
+  const [response, setResponse] = useState<RaidResponse>('accept');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const close = () => {
+    if (saving) return;
+    setOpen(false);
+    setUserId('');
+    setResponse('accept');
+    setError(null);
+  };
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    const member = members.find((m) => m.id === userId);
+    if (!member || saving) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/raids/${raidId}/signup`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ response, forUserId: member.id }),
+        credentials: 'same-origin',
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as { error?: string } | null;
+        setError(body?.error ?? SAVE_FAILED);
+        return;
+      }
+      toast({ tone: 'ok', title: onBehalfToast(member.name, ANSWER_LABEL[response].toLowerCase()) });
+      setSaving(false);
+      setOpen(false);
+      setUserId('');
+      setResponse('accept');
+      router.refresh();
+    } catch {
+      setError(SAVE_FAILED);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <>
+      <Button variant="secondary" size="sm" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+        {ADD_SOMEONE.button}
+      </Button>
+      <Modal
+        open={open}
+        onClose={close}
+        title={ADD_SOMEONE.title}
+        actions={
+          members.length === 0 ? (
+            <Button variant="ghost" onClick={close}>{ADD_SOMEONE.close}</Button>
+          ) : (
+            <>
+              <Button variant="ghost" onClick={close}>{ADD_SOMEONE.cancel}</Button>
+              <Button type="submit" form={`add-someone-${raidId}`} loading={saving} disabled={!userId}>{ADD_SOMEONE.add}</Button>
+            </>
+          )
+        }
+      >
+        {members.length === 0 ? (
+          <p className="text-fg-2">{ADD_SOMEONE.empty}</p>
+        ) : (
+          <form id={`add-someone-${raidId}`} onSubmit={submit} className="flex flex-col gap-4">
+            <p className="text-fg-2">{ADD_SOMEONE.lede}</p>
+            <Select
+              label={ADD_SOMEONE.member}
+              options={[{ value: '', label: ADD_SOMEONE.choose }, ...members.map((m) => ({ value: m.id, label: `${m.name} · ${m.rank}` }))]}
+              value={userId}
+              onChange={(e) => { setUserId(e.target.value); setError(null); }}
+            />
+            <Select
+              label={ADD_SOMEONE.answer}
+              options={RESPONSES.map((r) => ({ value: r, label: ANSWER_LABEL[r] }))}
+              value={response}
+              onChange={(e) => { setResponse(e.target.value as RaidResponse); setError(null); }}
+            />
+            {error && <p role="alert" className="text-sm text-stop">{error}</p>}
+          </form>
+        )}
+      </Modal>
+    </>
+  );
+}

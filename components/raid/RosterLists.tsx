@@ -15,17 +15,15 @@ import { raidRowMeta } from '@/lib/roster-level';
 
 type Props = {
   raidId: string;
-  noResponse: DetailRow[];
   absent: DetailRow[];
   /** Officers get "Answer for them" under each name once Manage sign-ups is on. */
   canAnswerFor: boolean;
 };
 
-/** The two collapsible lists under the role groups (SYNC-SPEC §9.5): roster members who have not answered, and those who declined. Closed until opened. */
-export function RosterLists({ raidId, noResponse, absent, canAnswerFor }: Props) {
+/** The collapsible Absent list under the role groups (SYNC-SPEC §9.5): members who declined. Closed until opened. Core members who haven't answered are in the roster above, as Not answered. */
+export function RosterLists({ raidId, absent, canAnswerFor }: Props) {
   return (
     <div className="flex flex-col gap-3 pt-2">
-      <Disclosure id="list-noresponse" title={ROSTER.noResponse} rows={noResponse} empty={UNANSWERED.empty} raidId={raidId} canAnswerFor={canAnswerFor} />
       <Disclosure id="list-absent" title={ROSTER.absent} rows={absent} empty={ROSTER.noAbsent} raidId={raidId} canAnswerFor={canAnswerFor} />
     </div>
   );

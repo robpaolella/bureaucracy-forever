@@ -68,12 +68,6 @@ export const OFFICER_ACTIONS = {
   deleteConfirm: 'Delete the raid',
   finished: 'This raid has finished.',
   restoreFirst: 'Restore the raid to edit it.',
-  onBehalf: 'Answer for someone not listed',
-  member: 'Member',
-  response: 'Response',
-  clear: 'Clear their answer',
-  apply: 'Set',
-  choose: 'Choose a member…',
 };
 
 export const RAID_TOASTS = {
@@ -89,7 +83,7 @@ export function onBehalfToast(name: string, response: string | null): string {
 /** The roster grouped by role (SYNC-SPEC §9.5). */
 export const ROSTER = {
   heading: 'Roster',
-  empty: 'Nobody is on this roster yet. The roster comes from rank: raiders, trials and officers.',
+  empty: 'Nobody has signed up for this raid yet.',
   noRole: 'No main set',
   /** Screen readers hear why a row names a role in place of the spec. */
   chosenFor: (usually: string) => ` (chosen for this raid; usually ${usually})`,
@@ -98,7 +92,6 @@ export const ROSTER = {
   coreNotAnswered: (n: number) => `${n} core not answered`,
   open: (n: number) => `· ${n} open`,
   emptyRole: { tank: 'No tanks have signed up yet.', healer: 'No healers have signed up yet.', dps: 'No DPS have signed up yet.' },
-  noResponse: 'No response',
   absent: 'Absent',
   noAbsent: 'Nobody has declined.',
   member: 'Member',
@@ -164,11 +157,24 @@ export const PLACE_PILL = {
 export const NO_SLOTS_LINE = "Accept to join stand-by; we'll message you if a slot opens.";
 
 export const UNANSWERED = {
-  empty: 'Everyone on the roster has answered.',
   nudge: 'Nudge core members',
   nudgeHint: (n: number) => `Sends a Discord DM to each of the ${n} core member${n === 1 ? '' : 's'} who haven't answered.`,
   nudged: (n: number) => (n === 1 ? 'Nudged 1 member in Discord' : `Nudged ${n} members in Discord`),
   noThread: 'The raid is not posted to Discord yet.',
+};
+
+/** "Add someone" on the roster heading: an officer answers for a member who isn't on the raid. */
+export const ADD_SOMEONE = {
+  button: 'Add someone',
+  title: 'Add someone to this raid',
+  lede: 'Pick a raider, trial or officer who has not answered, and set their answer. They appear on the roster or stand-by as soon as you add them.',
+  member: 'Member',
+  choose: 'Choose a member…',
+  answer: 'Their answer',
+  add: 'Add',
+  cancel: 'Cancel',
+  close: 'Close',
+  empty: 'Every raider, trial and officer is already on this raid.',
 };
 
 export const ATTENDANCE = {

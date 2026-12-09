@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { attendanceCandidates, canChangeBringing, chosenRole, classCounts, groupByRole, overByRole, replacementChoices, rowCharacters, signupsClosed, splitStanding, standbyByRole, acceptedSlots, takenSlots, tentativeSlots, viewerPlace, type DetailRow } from './raid-detail';
+import { addableMembers, attendanceCandidates, canChangeBringing, chosenRole, classCounts, groupByRole, overByRole, replacementChoices, rowCharacters, signupsClosed, splitStanding, standbyByRole, acceptedSlots, takenSlots, tentativeSlots, viewerPlace, type DetailRow } from './raid-detail';
 import { signupRole } from './signup-slots';
 
 const row = (over: Partial<DetailRow>): DetailRow => ({
@@ -52,7 +52,7 @@ describe('groupByRole', () => {
 });
 
 describe('splitStanding', () => {
-  it('puts slot holders and the unanswered and declined rows on the roster, and Accept or Tentative bench rows on stand-by', () => {
+  it('puts slot holders and the unanswered and declined rows on the roster, with no No response list, and Accept or Tentative bench rows on stand-by', () => {
     const split = splitStanding([
       row({ name: 'Quiet', response: null }),
       row({ name: 'Away', response: 'absent', reason: 'Family' }),
@@ -63,17 +63,16 @@ describe('splitStanding', () => {
     ]);
     expect(split.roster.map((r) => r.name)).toEqual(['Quiet', 'Away', 'Aaa', 'In']);
     expect(split.standby.map((r) => r.name)).toEqual(['Waiting', 'Maybe']);
-    expect(split.noResponse.map((r) => r.name)).toEqual(['Aaa', 'Quiet']);
+    expect(split).not.toHaveProperty('noResponse');
     expect(split.absent.map((r) => r.name)).toEqual(['Away']);
     expect(groupByRole(split.roster)[0].rows.map((r) => r.name)).toEqual(['In']);
   });
 
-  it('drops nobody: a bench row with no answer or a Decline lands in the No response or Absent list', () => {
-    const rows = [row({ name: 'BenchQuiet', standing: 'BENCH', response: null }), row({ name: 'BenchAway', standing: 'BENCH', response: 'absent' }), row({ name: 'Slot' }), row({ name: 'Wait', standing: 'BENCH' })];
+  it('drops nobody who answered: a bench row with a Decline lands in the Absent list', () => {
+    const rows = [row({ name: 'BenchAway', standing: 'BENCH', response: 'absent' }), row({ name: 'Slot' }), row({ name: 'Wait', standing: 'BENCH' })];
     const split = splitStanding(rows);
-    expect(split.noResponse.map((r) => r.name)).toEqual(['BenchQuiet']);
     expect(split.absent.map((r) => r.name)).toEqual(['BenchAway']);
-    const shown = [...groupByRole(split.roster).flatMap((g) => g.rows), ...split.standby, ...split.noResponse, ...split.absent];
+    const shown = [...groupByRole(split.roster).flatMap((g) => g.rows), ...split.standby, ...split.absent];
     expect(shown.map((r) => r.name).sort()).toEqual(rows.map((r) => r.name).sort());
   });
 });
@@ -121,9 +120,9 @@ describe('held core slots', () => {
     expect(tank.rows.map((r) => r.name)).toEqual(['Zed', 'Al', 'Maybe', 'Held']);
   });
 
-  it('are not on the No response list, but a member with no answer and no hold still is', () => {
-    const { noResponse } = splitStanding([held('Held'), row({ name: 'Quiet', response: null })]);
-    expect(noResponse.map((r) => r.name)).toEqual(['Quiet']);
+  it('are the only unanswered members the roster shows, as held slots', () => {
+    const { roster } = splitStanding([held('Held'), row({ name: 'Quiet', response: null })]);
+    expect(groupByRole(roster).flatMap((g) => g.rows).map((r) => r.name)).toEqual(['Held']);
   });
 });
 
@@ -318,5 +317,22 @@ describe('rowCharacters and canChangeBringing', () => {
   it('only on an Accept or Tentative row', () => {
     const [druid] = rowCharacters(true, chars)!;
     for (const response of ['absent', null] as const) expect(canChangeBringing({ response, characters: [druid] })).toBe(false);
+  });
+});
+
+describe('addableMembers', () => {
+  const members = [{ id: 'z', discordName: 'Zed', rank: 'TRIAL' }, { id: 'a', discordName: 'Amy', rank: 'RAIDER' }, { id: 'h', discordName: 'Held', rank: 'RAIDER' }, { id: 'n', discordName: 'Nan', rank: 'OFFICER' }, { id: 'q', discordName: 'Quiet', rank: 'RAIDER' }];
+
+  it('offers members on none of the lists by name with their rank, and leaves out anyone who answered or holds a core slot', () => {
+    const rows = [{ userId: 'n', response: 'absent' as const, held: false }, { userId: 'h', response: null, held: true }];
+    expect(addableMembers(members, rows)).toEqual([{ id: 'a', name: 'Amy', rank: 'Raider' }, { id: 'q', name: 'Quiet', rank: 'Raider' }, { id: 'z', name: 'Zed', rank: 'Trial' }]);
+  });
+
+  it('still offers a member whose only row is unanswered and not held (a released core member)', () => {
+    expect(addableMembers(members, [{ userId: 'q', response: null, held: false }]).map((m) => m.id)).toContain('q');
+  });
+
+  it('is empty when everybody is listed', () => {
+    expect(addableMembers(members, members.map((m) => ({ userId: m.id, response: 'accept' as const, held: false })))).toEqual([]);
   });
 });
