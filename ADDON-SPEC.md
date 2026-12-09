@@ -960,14 +960,14 @@ Every line is complete on its own. Fields are in this order; an empty field mean
 
 | Line | Machine part | Human part (the add-on's wording) |
 | --- | --- | --- |
-| Award | `<BF1;A;raid;key;item;boss;method;roll;winner>` | `{link} → {winner} ({how})`; `{link} → disenchant/bank` for `DISENCHANT_BANK` |
+| Award | `<BF1;A;raid;key;item;boss;method;roll;winner>` | `{link} -> {winner} ({how})`; `{link} -> disenchant/bank` for `DISENCHANT_BANK` |
 | Undo | `<BF1;V;raid;id;key>` | `Undo: {link} is no longer awarded to {winner}`; `Undo: {link} is no longer going to disenchant/bank` |
-| Replacement | `<BF1;R;raid;id;key;newkey;item;boss;method;roll;winner>` | `Correction: {link} → {winner} ({how}), not {oldwinner}`; with no new winner `Correction: {link} → disenchant/bank, not {oldwinner}` (no `({how})`); an empty old winner reads `not disenchant/bank` |
+| Replacement | `<BF1;R;raid;id;key;newkey;item;boss;method;roll;winner>` | `Correction: {link} -> {winner} ({how}), not {oldwinner}`; with no new winner `Correction: {link} -> disenchant/bank, not {oldwinner}` (no `({how})`); an empty old winner reads `not disenchant/bank` |
 
 - `{link}` is the game item link where the add-on posts it, and the item's plain name in
   the chat log (9.5). `{how}` is `{method}[, {roll}]` in words: `hard reserve` (`HR`),
   `soft reserve` (`SR`), `loot council` (`LOOT_COUNCIL`) or `open roll, {roll}`
-  (`OPEN_ROLL`, the only method whose words carry the roll). For example `Briarwood Reed → Mung Biss (soft reserve) <BF1;A;...>`. The item name for display (an officer's screen,
+  (`OPEN_ROLL`, the only method whose words carry the roll). For example `Briarwood Reed -> Mung Biss (soft reserve) <BF1;A;...>`. The item name for display (an officer's screen,
   copy-out text) comes from the site's item data for `item`, never from the human part.
 - `raid` is the raid code (section 2). It also gives the environment (`P`/`S`).
 - `key` is the award's key (section 4). In an award line it is the new award's key; in
@@ -1031,7 +1031,7 @@ non-officer sender) is handled by the site's rules (sections 4 and 5), not here.
 `WoWChatLog.txt` lines look like
 `10/13 10:01:51.269  |Hchannel:RAID|h[Raid Leader]|h Zoé Brûlé: ...`. In Forever the
 client writes the item in the human part as its **plain name** (observed in a real raid
-log, 2026-12-05: `Waylaid Crate: Artisan Parts → disenchant/bank <BF1;...>`), with no
+log since add-on PR 192: `Waylaid Crate: Artisan Parts -> disenchant/bank <BF1;...>`), with no
 `|Hitem:` code and no brackets. Nothing reads the human part: the helper takes the item
 from the machine part's `item` and never checks the human part. The helper accepts the
 `RAID`, `RAID_LEADER`, `PARTY` and `PARTY_LEADER` channels, takes the text after `: ` as the line, and the name
@@ -1064,13 +1064,13 @@ are UTF-8 bytes.
 An award (105 bytes, 97 characters):
 
 ```
-Felheart Gloves → Zoé Brûlé (hard reserve) <BF1;A;SA0001;aw-9d2f6h1j;16805;ifron;HR;91;Zoé Brûlé>
+Felheart Gloves -> Zoé Brûlé (hard reserve) <BF1;A;SA0001;aw-9d2f6h1j;16805;ifron;HR;91;Zoé Brûlé>
 ```
 
 The same award as a practice line (117 bytes, 109 characters):
 
 ```
-[Practice] Felheart Gloves → Zoé Brûlé (hard reserve) <BF1P;A;SA0001;aw-9d2f6h1j;16805;ifron;HR;91;Zoé Brûlé>
+[Practice] Felheart Gloves -> Zoé Brûlé (hard reserve) <BF1P;A;SA0001;aw-9d2f6h1j;16805;ifron;HR;91;Zoé Brûlé>
 ```
 
 An Undo (97 bytes, 94 characters):
@@ -1082,19 +1082,19 @@ Undo: Felheart Gloves is no longer awarded to Zoé Brûlé <BF1;V;SA0001;vd-2s9t
 A replacement, with the new award in full (151 bytes, 146 characters):
 
 ```
-Correction: Felheart Gloves → Bo Marsh (soft reserve), not Zoé Brûlé <BF1;R;SA0001;rp-3n7b5x0c;aw-9d2f6h1j;aw-6k1m4v8z;16805;ifron;SR;77;Bo Marsh>
+Correction: Felheart Gloves -> Bo Marsh (soft reserve), not Zoé Brûlé <BF1;R;SA0001;rp-3n7b5x0c;aw-9d2f6h1j;aw-6k1m4v8z;16805;ifron;SR;77;Bo Marsh>
 ```
 
 A loot council award, with a winner and no roll (113 bytes, 105 characters):
 
 ```
-Felheart Gloves → Zoé Brûlé (loot council) <BF1;A;SA0001;aw-7c4m1p8s;16805;ifron;LOOT_COUNCIL;;Zoé Brûlé>
+Felheart Gloves -> Zoé Brûlé (loot council) <BF1;A;SA0001;aw-7c4m1p8s;16805;ifron;LOOT_COUNCIL;;Zoé Brûlé>
 ```
 
 An award with no winner (92 bytes, 90 characters):
 
 ```
-Felheart Gloves → disenchant/bank <BF1;A;SA0001;aw-5q8r2t4v;16805;ifron;DISENCHANT_BANK;;>
+Felheart Gloves -> disenchant/bank <BF1;A;SA0001;aw-5q8r2t4v;16805;ifron;DISENCHANT_BANK;;>
 ```
 
 ## 10. Officer sync messages
