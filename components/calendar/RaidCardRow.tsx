@@ -77,7 +77,7 @@ export function RaidCardRow({ raid, tonight, canRespond, past, now, onRespond }:
         </div>
       </div>
 
-      <dl className="flex flex-wrap gap-x-4 gap-y-1 md:shrink-0" aria-label="Slots filled by role">
+      <dl className="flex flex-wrap gap-x-4 gap-y-1 md:shrink-0" aria-label="Accepted by role">
         {COMPOSITION_ROLES.map((r) => {
           const tone = countTone(counts[r], needs[r]);
           return (

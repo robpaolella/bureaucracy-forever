@@ -25,7 +25,7 @@ import { loadActiveReserves, loadAwards, loadLootLogContext, loadLootTable, load
 import { reservesLockAt, reservesLocked } from '@/lib/loot-rules';
 import { loadActiveTemplates } from '@/lib/raid-cards';
 import { heldSlots, holdState } from '@/lib/core-hold';
-import { classCounts, overByRole, rowCharacters, signupsClosed, splitStanding, takenSlots, viewerPlace, type DetailRow } from '@/lib/raid-detail';
+import { acceptedSlots, classCounts, overByRole, rowCharacters, signupsClosed, splitStanding, tentativeSlots, viewerPlace, type DetailRow } from '@/lib/raid-detail';
 import { countAccepted, isUpcoming, linkOpensReserves, parseRequirements, RESERVES_PARAM, sourceSplit, type RaidCard, type RaidResponse } from '@/lib/raids';
 import { characterSlotRole, freeSlots, signupCountRole, signupRole } from '@/lib/signup-slots';
 import { lockInAt } from '@/lib/tick-rules';
@@ -174,7 +174,8 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
   const holdSignups = raid.signups.map((s) => ({ userId: s.userId, response: (s.response?.toLowerCase() as RaidResponse | undefined) ?? null, characterId: characterBrought(s)?.id ?? null }));
   const holds = raid.core.map((c) => ({ userId: c.userId, characterId: c.characterId, releasedAt: c.releasedAt, role: c.character.raidRole.toLowerCase() as Role }));
   const held = heldSlots(holds, holdSignups);
-  const taken = takenSlots(held, rows);
+  const accepted = acceptedSlots(rows);
+  const tentative = tentativeSlots(rows);
   const classes = classCounts(rows);
   // "Over by N" is for officers only (SYNC-SPEC §9.5).
   const over = officer ? overByRole(requirements, held, rows) : null;
@@ -297,7 +298,7 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
             <RosterByRole raidId={raid.id} rows={roster} now={now.toISOString()} canAnswerFor={officer && !past && !card.cancelled} showAttendance={past} officer={officer} posted={raid.discordThreadId !== null} open={open} requirements={requirements} coreUnanswered={coreUnanswered} lockedIn={lockedIn} live={!past && !card.cancelled} me={mine?.userId ?? myHold?.userId} standby={standby} canMove={officer && !past && !card.cancelled} over={over} />
           </div>
           <div className="order-1 flex flex-col gap-6 md:order-2">
-            <RaidSummary taken={taken} classes={classes} requirements={requirements} standby={standby.length} split={sourceSplit(answered)} notes={raid.notes} cancelled={card.cancelled} status={raid.status} locksAt={raid.locksAt.toISOString()} core={raid.core.length > 0} lockedIn={raid.lockedInAt !== null} lockInAt={lockInAt(raid).toISOString()} over={over} />
+            <RaidSummary accepted={accepted} tentative={tentative} coreUnanswered={lockedIn ? 0 : coreUnanswered} classes={classes} requirements={requirements} standby={standby.length} split={sourceSplit(answered)} notes={raid.notes} cancelled={card.cancelled} status={raid.status} locksAt={raid.locksAt.toISOString()} core={raid.core.length > 0} lockedIn={raid.lockedInAt !== null} lockInAt={lockInAt(raid).toISOString()} over={over} />
             <StandbyCard raidId={raid.id} rows={standby} showOrder={officer} officer={officer && !past && !card.cancelled} me={mine?.userId} />
           </div>
         </div>

@@ -31,7 +31,7 @@ export type RaidCard = {
   notes: string | null;
   cancelled: boolean;
   requirements: Composition;
-  /** Slots filled per role (SYNC-SPEC §3): Accept and Tentative on the roster, and core slots held. DPS is melee plus ranged. */
+  /** Roster Accepts per role (SYNC-SPEC §9.4): Tentatives and held core slots are not counted. DPS is melee plus ranged. */
   counts: RoleCounts;
   /** The viewer's own response, if any. */
   mine: RaidResponse | null;

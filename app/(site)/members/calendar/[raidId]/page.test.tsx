@@ -49,8 +49,7 @@ it('shows a member on stand-by their place, the stand-by card without its order,
   mocks.raid.mockResolvedValue(pageRaid({ signups: [signup(1), signup(2), signup(3, { standing: 'BENCH' }), signup(4, { standing: 'BENCH', queuedAt: new Date('2030-01-01T01:00:00Z') })] }));
   const html = await render();
   expect(html).toContain('Healers are full. You&#x27;re on stand-by; we&#x27;ll message you if a slot opens.');
-  expect(html).toContain('2 of 2 slots');
-  expect(html).toContain('2 of 2 slots filled');
+  expect(html).toContain('2 of 2 accepted');
   expect(html).toContain('2 on stand-by');
   expect(html).not.toContain('Place 1');
   expect(html).not.toMatch(/bench/i);
@@ -67,7 +66,10 @@ it('shows officers the stand-by order, and Nudge core members only while core me
   expect(html).toContain('1 core not answered');
   expect(html).toContain('Not answered');
   expect(html).toContain('Roster lock-in');
-  expect(html).toContain('2 of 2 slots filled');
+  // The held core slot and its answer are not Accepts: the box and the heading both read one of two.
+  expect(html).toContain('1 of 2 accepted');
+  expect(html).toContain('</span> accepted</span>');
+  expect(html).toContain('1 core not answered</p>');
   mocks.raid.mockResolvedValue(pageRaid({ ...base, lockedInAt: new Date() }));
   html = await render();
   expect(html).not.toContain('Nudge core members');
@@ -86,13 +88,33 @@ it.each([
   expect(await render()).toContain('Nudge core members');
 });
 
+it('says core not answered in neither the heading nor the summary once the lock-in time has passed, before the tick runs', async () => {
+  viewer(9, 'officer');
+  const core = [{ userId: 'u1', characterId: 'c1', releasedAt: null, character: char('c1', 'Healer 1', 'HEALER'), user: { discordId: 'd1', discordName: 'member1' } }];
+  mocks.raid.mockResolvedValue(pageRaid({ core, signups: [signup(2)] }));
+  expect(await render()).toContain('1 core not answered');
+  mocks.raid.mockResolvedValue(pageRaid({ core, signups: [signup(2)], startsAt: new Date(Date.now() + 10 * 3_600_000), locksAt: new Date(Date.now() + 8 * 3_600_000) }));
+  expect(await render()).not.toContain('core not answered');
+});
+
 it('holds the core slot for a core member and says so', async () => {
   viewer(1);
   mocks.raid.mockResolvedValue(pageRaid({ core: [{ userId: 'u1', characterId: 'c1', releasedAt: null, character: char('c1', 'Red Tape', 'HEALER'), user: { discordId: 'd1', discordName: 'member1' } }], signups: [signup(2)] }));
   const html = await render();
   expect(html).toContain('Your core slot with Red Tape is held for you until roster lock-in. Accept to keep it.');
-  expect(html).toContain('2 of 2 slots filled');
+  expect(html).toContain('1 of 2 accepted');
   expect(html).toContain('Core');
+});
+
+it('counts Accepts only: a Tentative is said apart, and a stand-by Tentative is in neither number', async () => {
+  viewer(9);
+  mocks.raid.mockResolvedValue(pageRaid({ signups: [signup(1), signup(2, { response: 'TENTATIVE' }), signup(3, { response: 'TENTATIVE', standing: 'BENCH' })] }));
+  const html = await render();
+  expect(html).toContain('1 of 2 accepted');
+  expect(html).toContain('</span> accepted</span>');
+  expect(html).toContain('1 tentative</p>');
+  expect(html).toContain('1 tentative</span>');
+  expect(html).not.toContain('2 tentative');
 });
 
 it('invites a member who has not answered to stand-by when every slot is taken', async () => {

@@ -1736,8 +1736,8 @@ are in §13 Rendering, so the contract reads in one place.
    `short · time`, a sand edge when the viewer has answered. Upcoming list beside the grid,
    sorted with "needs your answer" first. **Changed (609):** each list line shows the viewer's place (on the roster, on stand-by, a held
    core slot, or "No slots left" when they haven't answered and every slot is taken) as a status
-   pill beside the raid name, in place of the bench, and the role counts are slots filled (Accept
-   and Tentative on the roster, plus held core slots) rather than accepts. A member's answer
+   pill beside the raid name, in place of the bench, and the role counts are roster Accepts only (a
+   Tentative and a held core slot that hasn't answered add nothing), the same numbers as the raid page. A member's answer
    refreshes the list. The approved design
    (https://github.com/robpaolella/bureaucracy-forever/issues/613) decides the details.
 5. **Raid detail** — viewer's own response control first; composition bars; roster grouped
@@ -1754,10 +1754,11 @@ are in §13 Rendering, so the contract reads in one place.
    "Not answered"; officers also see a role holding more members than slots as "Healer 13 of 12 slots"
    with an **Over by N** pill and a warning line ("13 Healers hold 12 slots, so Healers are over by 1.
    Move someone to stand-by, or add a Healer slot in Edit raid."), and the same pill and a
-   warning-coloured meter in the summary card; members never see it. The summary card counts
-   "N of 40 slots filled", with a meter per role, "N on stand-by", a **Roster lock-in** block (only
+   warning-coloured meter in the summary card when Accepts alone exceed the slots; members never see it. The summary card counts roster
+   Accepts only, "N of 40 accepted", and says "T tentative · C core not answered" under it (each part left
+   out at zero; the core part only before lock-in), with a meter per role counting Accepts too, "N on stand-by", a **Roster lock-in** block (only
    on a raid with core members, shown to everyone; after lock-in it says "Core slots nobody answered
-   for have opened up.") and **Sign-ups close**, which replaces "Sign-ups lock". A **Stand-by** card
+   for have opened up.") and **Sign-ups close**, which replaces "Sign-ups lock". The roster heading reads "N of M accepted · T tentative · C core not answered" on the same rules. A **Stand-by** card
    replaces the Bench card, grouped by role: officers see each role's line in order with "Place N",
    members see the names alphabetically and no order. Nudge moves from the No response list to the
    roster heading as **Nudge core members**: officers only, on an open raid before lock-in, only
@@ -2389,3 +2390,10 @@ the rows that exist.
   `decisions.md`, Revision 2026-12-08). Consumer: `bureaucracy-forever-discord-bot` copies this
   file word for word into its `package/713-signup-role` branch (the paired PR), then reworks the
   menu in https://github.com/robpaolella/bureaucracy-forever-discord-bot/issues/520.
+- **Accepts-only sign-up numbers** (site https://github.com/robpaolella/bureaucracy-forever/issues/733):
+  §9.4's calendar line and §9.5's raid-detail line now say the calendar's role counts, the summary
+  card's "N of 40 accepted", its meters and the roster heading count roster Accepts only, with the
+  Tentatives and unanswered core members said apart. Site screens only: no endpoint, field, route or
+  status changes. Consumer: `bureaucracy-forever-discord-bot` copies the §9.4 and §9.5 wording word
+  for word into its final package copy, with no code change, in
+  https://github.com/robpaolella/bureaucracy-forever-discord-bot/issues/523.

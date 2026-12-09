@@ -10,12 +10,12 @@ vi.mock('./AnswerFor', () => ({ AnswerFor: () => null }));
 
 const stored = { tank: 2, healer: 8, dps: 25 };
 const counts = { tank: 1, healer: 8, melee: 3, ranged: 4 };
-const taken = { tank: 1, healer: 8, dps: 7 };
+const accepted = { tank: 1, healer: 8, dps: 7 };
 const roster = { requirements: stored, coreUnanswered: 0, lockedIn: false, live: true };
 
 describe('composition displays', () => {
   it('the raid summary shows Tank, Healer and DPS', () => {
-    const html = renderToStaticMarkup(<RaidSummary taken={taken} classes={{ warrior: 0, paladin: 0, hunter: 0, rogue: 0, priest: 0, shaman: 0, mage: 0, warlock: 0, druid: 0 }} requirements={stored} standby={0} split={{ web: 1, discord: 0 }} notes={null} cancelled={false} status="DONE" locksAt="2030-01-01T00:00:00Z" core={false} lockedIn={false} lockInAt="2029-12-31T00:00:00Z" />);
+    const html = renderToStaticMarkup(<RaidSummary accepted={accepted} tentative={0} coreUnanswered={0} classes={{ warrior: 0, paladin: 0, hunter: 0, rogue: 0, priest: 0, shaman: 0, mage: 0, warlock: 0, druid: 0 }} requirements={stored} standby={0} split={{ web: 1, discord: 0 }} notes={null} cancelled={false} status="DONE" locksAt="2030-01-01T00:00:00Z" core={false} lockedIn={false} lockInAt="2029-12-31T00:00:00Z" />);
     expect(html).toContain('Tank');
     expect(html).toContain('Healer');
     expect(html).toContain('DPS');
@@ -61,7 +61,8 @@ describe('composition displays', () => {
     expect(html).toContain('of 1 slot<');
     expect(html).toContain('· 1 open');
     expect(html).not.toContain('· 0 open');
-    expect(html).toContain('3 of 5 slots filled');
+    expect(html).toContain('2 of 5 accepted');
+    expect(html).not.toContain('tentative');
     expect(html.match(/>Core</g)).toHaveLength(2);
     expect(html).toContain('Not answered');
     expect(html).toContain('(you)');
@@ -78,6 +79,16 @@ describe('composition displays', () => {
     const props = { raidId: 'r', rows: [], now: '2030-01-02T00:00:00Z', canAnswerFor: false, showAttendance: false, officer: false, posted: true, open: false, requirements: stored, coreUnanswered: 2, lockedIn: false };
     const html = renderToStaticMarkup(<RosterByRole {...props} live={false} rows={[{ userId: 'a', name: 'A', character: 'A', wowClass: 'mage', spec: 'Fire', role: 'tank', level: null, standing: 'ROSTER', response: 'accept', attended: null, source: 'web', reason: null, setBy: null, updatedAt: '2030-01-01T00:00:00Z' }]} />);
     expect(html).not.toContain('open');
-    expect(html).toContain('1 of 35 slots filled · 2 core not answered');
+    expect(html).toContain('1 of 35 accepted · 2 core not answered');
+  });
+
+  it('the roster heading adds the Tentatives holding a slot, before the core members yet to answer, and leaves out a stand-by Tentative', () => {
+    const row = (name: string, over: Partial<DetailRow> = {}): DetailRow => ({ userId: name, name, character: name, wowClass: 'mage', spec: 'Fire', role: 'dps', level: null, standing: 'ROSTER', response: 'accept', attended: null, source: 'web', reason: null, setBy: null, updatedAt: '2030-01-01T00:00:00Z', ...over });
+    const props = { raidId: 'r', now: '2030-01-02T00:00:00Z', canAnswerFor: false, showAttendance: false, officer: false, posted: true, open: true, requirements: stored, lockedIn: false, live: true };
+    const rows = [row('A'), row('B', { response: 'tentative' }), row('C', { response: 'tentative', standing: 'BENCH' })];
+    expect(renderToStaticMarkup(<RosterByRole {...props} rows={rows} coreUnanswered={2} />)).toContain('1 of 35 accepted · 1 tentative · 2 core not answered');
+    expect(renderToStaticMarkup(<RosterByRole {...props} rows={rows} coreUnanswered={0} />)).toContain('1 of 35 accepted · 1 tentative<');
+    expect(renderToStaticMarkup(<RosterByRole {...props} rows={[row('A')]} coreUnanswered={0} />)).not.toContain('tentative');
+    expect(renderToStaticMarkup(<RosterByRole {...props} rows={rows} coreUnanswered={2} lockedIn />)).not.toContain('core not answered');
   });
 });

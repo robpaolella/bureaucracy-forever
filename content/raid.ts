@@ -7,8 +7,10 @@ export const BACK_TO_CALENDAR = 'Back to the calendar';
 
 export const SUMMARY = {
   heading: 'Sign-ups',
-  slotsFilled: 'slots filled',
+  accepted: 'accepted',
   of: 'of',
+  tentative: (n: number) => `${n} tentative`,
+  coreNotAnswered: (n: number) => `${n} core not answered`,
   classes: 'Classes on the roster',
   onStandby: (n: number) => `${n} on stand-by`,
   lockIn: 'Roster lock-in',
@@ -91,7 +93,8 @@ export const ROSTER = {
   noRole: 'No main set',
   /** Screen readers hear why a row names a role in place of the spec. */
   chosenFor: (usually: string) => ` (chosen for this raid; usually ${usually})`,
-  slotsFilled: (filled: number, total: number) => `${filled} of ${total} slots filled`,
+  accepted: (accepted: number, total: number) => `${accepted} of ${total} accepted`,
+  tentative: (n: number) => `${n} tentative`,
   coreNotAnswered: (n: number) => `${n} core not answered`,
   open: (n: number) => `· ${n} open`,
   emptyRole: { tank: 'No tanks have signed up yet.', healer: 'No healers have signed up yet.', dps: 'No DPS have signed up yet.' },
