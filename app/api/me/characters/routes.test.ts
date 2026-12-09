@@ -10,7 +10,7 @@ vi.mock('@/lib/db', () => ({ db: {
   user: { findUnique: m.user, update: m.setUser, updateMany: m.setUserIfOwned }, character: { findUnique: m.existing, findMany: m.list }, $transaction: m.transaction,
 } }));
 vi.mock('@/lib/roles-sync', () => ({ refreshPostedRaidsForCharacter: m.refresh }));
-vi.mock('@/lib/signup-fill', () => ({ settleSignups: (_tx: unknown, _userIds: string[], change: () => unknown) => change() }));
+vi.mock('@/lib/signup-fill', () => ({ lockMembersRaids: vi.fn(), settleSignups: (_tx: unknown, _userIds: string[], change: () => unknown) => change() }));
 import { GET, POST } from './route';
 import { PATCH, DELETE } from './[characterId]/route';
 import { POST as MAKE_MAIN } from './[characterId]/main/route';
@@ -18,7 +18,7 @@ import { PUT as SET_DEFAULT } from './default/route';
 
 const alt = { id: 'alt', userId: 'owner', name: 'Sample Name', class: 'PALADIN', isMain: false, raidRole: 'TANK' };
 const body = { name: 'Sample Name', wowClass: 'paladin', spec: 'Protection', role: 'tank', rank: 'officer', isMain: true, userId: 'other' };
-const tx = { user: { findUnique: m.txUser, findUniqueOrThrow: m.txUserOrThrow }, signup: { updateMany: m.pin, count: vi.fn() }, outboxJob: { create: m.job }, character: {
+const tx = { user: { findUnique: m.txUser, findUniqueOrThrow: m.txUserOrThrow }, signup: { updateMany: m.pin, count: vi.fn() }, $queryRaw: vi.fn(), outboxJob: { create: m.job }, character: {
   findUnique: m.txFind, findFirst: m.find, create: m.create, update: m.update, delete: m.remove, count: m.count,
 } };
 /** The member.classes.sync payloads queued, in order. */

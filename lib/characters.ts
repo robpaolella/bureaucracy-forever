@@ -8,7 +8,7 @@ import { Prisma, type Character } from '@/lib/generated/prisma/client';
 import { enqueue } from '@/lib/outbox';
 import { parseCharacterInput } from '@/lib/roster-edit';
 import { refreshPostedRaidsForCharacter } from '@/lib/roles-sync';
-import { settleSignups } from '@/lib/signup-fill';
+import { lockMembersRaids, settleSignups } from '@/lib/signup-fill';
 import type { ChosenRole } from '@/lib/signup-slots';
 
 export type CharacterFailureReason = 'no_main' | 'has_main' | 'name_taken' | 'limit' | 'main' | 'invalid' | 'not_found' | 'busy';
@@ -22,6 +22,11 @@ const nameTaken = (own: boolean) => failure(409, 'name_taken', own
   ? 'You already have a character with that name.'
   : 'That name is taken by another member.');
 
+/** A driver adapter error reporting a serialization failure. */
+const writeConflict = (error: unknown) => error instanceof Error && error.name === 'DriverAdapterError'
+  && error.cause !== null && typeof error.cause === 'object'
+  && 'kind' in error.cause && error.cause.kind === 'TransactionWriteConflict';
+
 /** Retry the whole transaction: a unique failure may be either name index or a lost race. */
 async function change(run: (tx: Prisma.TransactionClient) => Promise<CharacterResult>): Promise<CharacterResult> {
   for (let attempt = 0; ; attempt++) {
@@ -29,11 +34,11 @@ async function change(run: (tx: Prisma.TransactionClient) => Promise<CharacterRe
       return await db.$transaction(run, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
     } catch (error) {
       const knownRace = error instanceof Prisma.PrismaClientKnownRequestError
-        && ['P2002', 'P2034', 'P2025'].includes(error.code);
+        && (['P2002', 'P2034', 'P2025'].includes(error.code)
+          // A raw query (the sign-up row lock) reports a serialization failure as P2010.
+          || (error.code === 'P2010' && writeConflict(error.meta?.driverAdapterError)));
       // Prisma's pg adapter can expose a COMMIT-time serialization failure directly.
-      const commitRace = error instanceof Error && error.name === 'DriverAdapterError'
-        && error.cause !== null && typeof error.cause === 'object'
-        && 'kind' in error.cause && error.cause.kind === 'TransactionWriteConflict';
+      const commitRace = writeConflict(error);
       if (!knownRace && !commitRace) throw error;
       if (attempt === 3) return failure(409, 'busy', 'Characters changed while you were editing. Try again.');
     }
@@ -127,17 +132,26 @@ export async function editCharacter(userId: string, characterId: string, input: 
     if (named) return nameTaken(named.userId === userId);
     // A rename clears the old name's level in the same write; the new name is looked up after.
     renamed = isRename(existing.name, parsed.value.name);
+    const now = new Date();
+    const classChanged = existing.class !== parsed.value.class;
+    // A class change and a role switch don't overlap (#757). Locking the member's sign-up rows,
+    // after the slot locks settleSignups takes, makes a switch wait and then read the new class,
+    // and fails this transaction (retried) if a switch stored a choice since it began.
+    if (classChanged) {
+      await lockMembersRaids(tx, [userId], now);
+      await tx.$queryRaw`SELECT "id" FROM "Signup" WHERE "userId" = ${userId} FOR UPDATE`;
+    }
     // A class change clears the chosen roles the new class can't play; one it still plays stays (SYNC-SPEC §7, Chosen role).
     const playable = characterRoles(parsed.value).map((role) => role.toUpperCase() as ChosenRole);
     const unfit: Prisma.SignupWhereInput = { ...bringing(existing), chosenRole: { not: null, notIn: playable } };
-    const clears = existing.class !== parsed.value.class && await tx.signup.count({ where: unfit }) > 0;
+    const clears = classChanged && await tx.signup.count({ where: unfit }) > 0;
     const write = async () => {
       if (clears) await tx.signup.updateMany({ where: unfit, data: { chosenRole: null } });
       return tx.character.update({ where: { id: characterId }, data: renamed ? { ...parsed.value, ...LEVEL_CLEARED } : parsed.value });
     };
     // A new raid role, or a cleared choice, moves the character's slots with it and fills the ones it left (SYNC-SPEC §7).
     const character = existing.raidRole === parsed.value.raidRole && !clears ? await write()
-      : await settleSignups(tx, [userId], write, { refreshed: await refreshPostedRaidsForCharacter(existing, tx) });
+      : await settleSignups(tx, [userId], write, { now, refreshed: await refreshPostedRaidsForCharacter(existing, tx) });
     // One job covers both: a class change, or a main's raid role change (its group role follows).
     // Name, spec and an alt's raid role leave Discord as it is.
     if (existing.class !== character.class) await queueClassSync(tx, userId, [existing.class, character.class], existing.isMain);
