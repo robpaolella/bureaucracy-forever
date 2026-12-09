@@ -137,7 +137,14 @@ describe('GET /api/helper/raids/[raid]/snapshot', () => {
     expect(res.status).toBe(200);
     expect(res.headers.get('cache-control')).toBe('private, no-store');
     expect(await res.json()).toEqual(JSON.parse(JSON.stringify(tree)));
-    expect(mocks.load).toHaveBeenCalledWith('cm9xr2k4a0001');
+    expect(mocks.load).toHaveBeenCalledWith('cm9xr2k4a0001', expect.any(Date), { roster: false });
+  });
+
+  it.each([['?include=roster', true], ['?include=other', false], ['?include=', false], ['', false]])('asks for the roster only on include=roster (%s)', async (query, wanted) => {
+    mocks.raid.mockResolvedValue({ cancelledAt: null });
+    mocks.load.mockResolvedValue({ raid: 'r1' });
+    await snapshot(request(`raids/r1/snapshot${query}`), { params: Promise.resolve({ raid: 'r1' }) });
+    expect(mocks.load).toHaveBeenCalledWith('r1', expect.any(Date), { roster: wanted });
   });
 
   it('answers 404 with an error body for a raid this site doesn’t hold, such as one from the other site', async () => {

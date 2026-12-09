@@ -54,7 +54,16 @@ const expected = () => ({
   awards: [{ key: 'site-0001abcd', boss: 'lb_trash', item: 18861, char: 'Dee Holt', user: 'u_dee', method: 'OPEN_ROLL', roll: 64, voided: false }],
 });
 
+const people = { roster: [{ user: 'u_bo', char: 'Bo Marsh', role: 'tank' as const }], standby: [{ user: 'u_ana', char: 'Ana Vale', role: 'dps' as const }] };
+
 describe('buildSnapshot', () => {
+  it('carries the roster and stand-by only when given, empty lists included', () => {
+    const plain = buildSnapshot(sample());
+    expect('roster' in plain || 'standby' in plain).toBe(false);
+    expect(buildSnapshot({ ...sample(), people })).toEqual({ ...expected(), ...people });
+    expect(buildSnapshot({ ...sample(), people: { roster: [], standby: [] } })).toMatchObject({ roster: [], standby: [] });
+  });
+
   it('matches the worked example, without instance and with the placeholder add-on', () => {
     const snap = buildSnapshot(sample());
     expect(snap).toEqual(expected());
@@ -180,5 +189,22 @@ describe('loadSnapshot', () => {
     mocks.raidExtra.mockReturnValueOnce({ template: { instance: null } });
     expect('instance' in (await loadSnapshot('cm9xr2k4a0001'))!).toBe(false);
     expect('instance' in (await loadSnapshot('cm9xr2k4a0001'))!).toBe(false);
+  });
+
+  it('reads the roster only when asked, and gives empty lists for a raid with no sign-ups', async () => {
+    mocks.release.mockResolvedValue({ status: 'none' });
+    const plain = (await loadSnapshot('cm9xr2k4a0001'))!;
+    expect('roster' in plain || 'standby' in plain).toBe(false);
+    mocks.raidExtra.mockReturnValueOnce({}).mockReturnValueOnce({ signups: [], core: [] });
+    expect(await loadSnapshot('cm9xr2k4a0001', new Date(), { roster: true })).toMatchObject({ roster: [], standby: [] });
+  });
+
+  it('reads the roster from the raid’s sign-ups and core list', async () => {
+    mocks.release.mockResolvedValue({ status: 'none' });
+    const now = new Date();
+    const ch = { id: 'c1', name: 'Bo Marsh', class: 'WARRIOR', spec: 'Protection', raidRole: 'TANK', level: 60, levelCheckedAt: now };
+    const signup = { id: 's1', userId: 'u_bo', response: 'ACCEPT', standing: 'ROSTER', attended: null, queuedAt: null, movedOffAt: null, chosenRole: null, source: 'WEB', reason: null, updatedAt: now, character: ch, user: { discordName: 'bo', rank: 'RAIDER', characters: [] }, setBy: null };
+    mocks.raidExtra.mockReturnValueOnce({}).mockReturnValueOnce({ signups: [signup], core: [] });
+    expect(await loadSnapshot('cm9xr2k4a0001', now, { roster: true })).toMatchObject({ roster: [{ user: 'u_bo', char: 'Bo Marsh', role: 'tank' }], standby: [] });
   });
 });

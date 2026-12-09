@@ -12,12 +12,16 @@ import { db } from '@/lib/db';
 import { encounterId } from '@/lib/encounter-ids';
 import { isStagingDeployment } from '@/lib/deploy-env';
 import { loadActiveReserves, loadLootTable } from '@/lib/loot-data';
+import { buildRaidRows, rosterLists, type RosterEntry } from '@/lib/raid-rows';
+import { MAIN_CHARACTER } from '@/lib/signup-character';
 import { hrBlocked, winLimitOf, type HrAward, type LootMethod, type ReserveKind, type WinLimits } from '@/lib/loot-rules';
 
 export type SnapshotHolder = { user: string; char: string; kind: ReserveKind; trial: boolean; blocked?: 'win-limit' };
 /** `encounter` is the game's encounter id; absent for Trash and for a boss the table doesn't know (section 3.1). */
 export type SnapshotBoss = { id: string; name: string; trash: boolean; items: number[]; encounter?: number };
 export type SnapshotAward = { key: string; boss?: string; item: number; char?: string; user?: string; method: LootMethod; roll?: number; voided: boolean };
+/** One person on the raid's roster or stand-by: the site user, the character the raid page shows, and the role it groups them under. */
+export type SnapshotPerson = RosterEntry;
 export type Snapshot = {
   formatVersion: typeof FORMAT_VERSION;
   raid: string;
@@ -34,6 +38,9 @@ export type Snapshot = {
   /** Item ids as string keys; the text writes them as integer keys. */
   reserves: Record<string, SnapshotHolder[]>;
   awards: SnapshotAward[];
+  /** The raid's roster and stand-by (section 3.1); both present or both absent, `[]` when empty. Absent means not sent. */
+  roster?: SnapshotPerson[];
+  standby?: SnapshotPerson[];
 };
 
 /** The `addon` field when no release has been seen (#280 fills it from the lookup otherwise). */
@@ -52,6 +59,8 @@ export type SnapshotInput = {
   /** Non-voided HR/SR wins from other raids; this raid's own are the add-on's to subtract. */
   earlierWins: HrAward[];
   /** Every award on this raid, voided ones included, oldest first. */
+  /** Present only when the roster is asked for. */
+  people?: { roster: SnapshotPerson[]; standby: SnapshotPerson[] };
   awards: { id: string; requestKey: string | null; bossId: string | null; itemId: number; characterName: string | null; userId: string | null; method: LootMethod; roll: number | null; voidedAt: Date | null }[];
 };
 
@@ -103,14 +112,36 @@ export function buildSnapshot(input: SnapshotInput): Snapshot {
     }),
     reserves,
     awards,
+    ...(input.people ? { roster: input.people.roster.map((p) => ({ ...p })), standby: input.people.standby.map((p) => ({ ...p })) } : {}),
   };
 }
 
-/** A raid's snapshot from the database, or null when the raid doesn't exist. */
-export async function loadSnapshot(raidId: string, now: Date = new Date()): Promise<Snapshot | null> {
+const SIGNUP_CHARACTER = { ...MAIN_CHARACTER.select, level: true, levelCheckedAt: true } as const;
+
+/** The raid's roster and stand-by, from the same rows the raid page shows (lib/raid-rows.ts). */
+async function loadPeople(raidId: string, now: Date) {
+  const raid = await db.raid.findUnique({
+    where: { id: raidId },
+    select: {
+      core: { select: { userId: true, characterId: true, releasedAt: true, character: { select: SIGNUP_CHARACTER }, user: { select: { discordName: true } } } },
+      signups: {
+        select: {
+          id: true, userId: true, response: true, standing: true, attended: true, queuedAt: true, movedOffAt: true, chosenRole: true, source: true, reason: true, updatedAt: true,
+          character: { select: SIGNUP_CHARACTER },
+          user: { select: { discordName: true, rank: true, characters: { ...MAIN_CHARACTER, select: SIGNUP_CHARACTER } } },
+          setBy: { select: { discordName: true } },
+        },
+      },
+    },
+  });
+  return rosterLists(buildRaidRows(raid ?? { core: [], signups: [] }, false, [], now));
+}
+
+/** A raid's snapshot from the database, or null when the raid doesn't exist. `roster` adds the raid's roster and stand-by. */
+export async function loadSnapshot(raidId: string, now: Date = new Date(), options: { roster?: boolean } = {}): Promise<Snapshot | null> {
   const raid = await db.raid.findUnique({ where: { id: raidId }, select: { id: true, name: true, startsAt: true, durationMin: true, templateId: true, template: { select: { instance: true } } } });
   if (!raid) return null;
-  const [table, reserves, awards, addon] = await Promise.all([
+  const [table, reserves, awards, addon, people] = await Promise.all([
     raid.templateId ? loadLootTable(raid.templateId) : null,
     loadActiveReserves(raid.id),
     db.lootAward.findMany({
@@ -119,6 +150,7 @@ export async function loadSnapshot(raidId: string, now: Date = new Date()): Prom
       select: { id: true, requestKey: true, bossId: true, itemId: true, characterName: true, userId: true, method: true, roll: true, voidedAt: true },
     }),
     getAddonRelease().then(addonForSnapshot),
+    options.roster ? loadPeople(raidId, now) : undefined,
   ]);
   const wins = await db.lootAward.findMany({
     where: { raidId: { not: raidId }, characterId: { in: [...new Set(reserves.map((r) => r.characterId))] }, method: { in: ['HR', 'SR'] }, voidedAt: null },
@@ -134,5 +166,6 @@ export async function loadSnapshot(raidId: string, now: Date = new Date()): Prom
     winLimits: table?.winLimits ?? {},
     earlierWins: wins.flatMap((w) => (w.characterId ? [{ characterId: w.characterId, itemId: w.itemId }] : [])),
     awards,
+    people,
   });
 }
