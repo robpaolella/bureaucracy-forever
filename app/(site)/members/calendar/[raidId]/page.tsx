@@ -298,7 +298,7 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
             <RosterByRole raidId={raid.id} rows={roster} now={now.toISOString()} canAnswerFor={officer && !past && !card.cancelled} showAttendance={past} officer={officer} posted={raid.discordThreadId !== null} open={open} requirements={requirements} coreUnanswered={coreUnanswered} lockedIn={lockedIn} live={!past && !card.cancelled} me={mine?.userId ?? myHold?.userId} standby={standby} canMove={officer && !past && !card.cancelled} over={over} />
           </div>
           <div className="order-1 flex flex-col gap-6 md:order-2">
-            <RaidSummary accepted={accepted} tentative={tentative} coreUnanswered={coreUnanswered} classes={classes} requirements={requirements} standby={standby.length} split={sourceSplit(answered)} notes={raid.notes} cancelled={card.cancelled} status={raid.status} locksAt={raid.locksAt.toISOString()} core={raid.core.length > 0} lockedIn={raid.lockedInAt !== null} lockInAt={lockInAt(raid).toISOString()} over={over} />
+            <RaidSummary accepted={accepted} tentative={tentative} coreUnanswered={lockedIn ? 0 : coreUnanswered} classes={classes} requirements={requirements} standby={standby.length} split={sourceSplit(answered)} notes={raid.notes} cancelled={card.cancelled} status={raid.status} locksAt={raid.locksAt.toISOString()} core={raid.core.length > 0} lockedIn={raid.lockedInAt !== null} lockInAt={lockInAt(raid).toISOString()} over={over} />
             <StandbyCard raidId={raid.id} rows={standby} showOrder={officer} officer={officer && !past && !card.cancelled} me={mine?.userId} />
           </div>
         </div>

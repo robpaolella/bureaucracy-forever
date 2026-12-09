@@ -10,7 +10,7 @@ type Props = {
   accepted: Composition;
   /** Roster Tentatives holding a slot, said under the number. */
   tentative: number;
-  /** Core members with a held slot who haven't answered; said under the number until lock-in. */
+  /** Core members with a held slot who haven't answered; the page passes 0 from lock-in on. */
   coreUnanswered: number;
   /** Roster Accepts per class, the same people `accepted` counts. */
   classes: Record<WowClass, number>;
@@ -41,9 +41,11 @@ const TONE_TEXT = { ok: 'text-ok', warn: 'text-warn', stop: 'text-stop' } as con
  * sign-ups close, then the officer's notes as prose.
  */
 export function RaidSummary({ accepted: counts, tentative, coreUnanswered, classes, requirements, standby, split, notes, cancelled, status, locksAt, core, lockedIn, lockInAt, over = null }: Props) {
+  // The warning colour is for Accepts alone past the slots; the pill says "over by N" when held slots or Tentatives take it over.
+  const acceptsOver = (r: (typeof COMPOSITION_ROLES)[number]) => !!over && over[r] > 0 && counts[r] > requirements[r];
   const total = totalCounts(counts);
   const required = totalCounts(requirements);
-  const unsettled = [tentative > 0 && SUMMARY.tentative(tentative), coreUnanswered > 0 && !lockedIn && SUMMARY.coreNotAnswered(coreUnanswered)].filter(Boolean);
+  const unsettled = [tentative > 0 && SUMMARY.tentative(tentative), coreUnanswered > 0 && SUMMARY.coreNotAnswered(coreUnanswered)].filter(Boolean);
   return (
     <aside className="flex flex-col gap-5 rounded-card border border-line bg-ink-850 p-5" aria-labelledby="raid-summary">
       <div className="flex flex-col gap-1">
@@ -69,11 +71,11 @@ export function RaidSummary({ accepted: counts, tentative, coreUnanswered, class
               <span className="text-fg-2">{COMPOSITION_LABELS[r]}</span>
               <span className="tabular">
                 {over && over[r] > 0 && <StatusPill tone="warn" className="mr-2">{OVER.pill(over[r])}</StatusPill>}
-                <span className={cn('font-semibold', over && over[r] > 0 ? 'text-warn' : TONE_TEXT[countTone(counts[r], requirements[r])])}>{counts[r]}</span>
+                <span className={cn('font-semibold', acceptsOver(r) ? 'text-warn' : TONE_TEXT[countTone(counts[r], requirements[r])])}>{counts[r]}</span>
                 <span className="text-fg-3"> / {requirements[r]}</span>
               </span>
             </div>
-            <ProgressTrack value={counts[r]} max={requirements[r]} label={COMPOSITION_LABELS[r]} tone={over && over[r] > 0 ? 'warn' : undefined} />
+            <ProgressTrack value={counts[r]} max={requirements[r]} label={COMPOSITION_LABELS[r]} tone={acceptsOver(r) ? 'warn' : undefined} />
           </li>
         ))}
       </ul>

@@ -1754,7 +1754,7 @@ are in §13 Rendering, so the contract reads in one place.
    "Not answered"; officers also see a role holding more members than slots as "Healer 13 of 12 slots"
    with an **Over by N** pill and a warning line ("13 Healers hold 12 slots, so Healers are over by 1.
    Move someone to stand-by, or add a Healer slot in Edit raid."), and the same pill and a
-   warning-coloured meter in the summary card; members never see it. The summary card counts roster
+   warning-coloured meter in the summary card when Accepts alone exceed the slots; members never see it. The summary card counts roster
    Accepts only, "N of 40 accepted", and says "T tentative · C core not answered" under it (each part left
    out at zero; the core part only before lock-in), with a meter per role counting Accepts too, "N on stand-by", a **Roster lock-in** block (only
    on a raid with core members, shown to everyone; after lock-in it says "Core slots nobody answered

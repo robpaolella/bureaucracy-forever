@@ -88,6 +88,15 @@ it.each([
   expect(await render()).toContain('Nudge core members');
 });
 
+it('says core not answered in neither the heading nor the summary once the lock-in time has passed, before the tick runs', async () => {
+  viewer(9, 'officer');
+  const core = [{ userId: 'u1', characterId: 'c1', releasedAt: null, character: char('c1', 'Healer 1', 'HEALER'), user: { discordId: 'd1', discordName: 'member1' } }];
+  mocks.raid.mockResolvedValue(pageRaid({ core, signups: [signup(2)] }));
+  expect(await render()).toContain('1 core not answered');
+  mocks.raid.mockResolvedValue(pageRaid({ core, signups: [signup(2)], startsAt: new Date(Date.now() + 10 * 3_600_000), locksAt: new Date(Date.now() + 8 * 3_600_000) }));
+  expect(await render()).not.toContain('core not answered');
+});
+
 it('holds the core slot for a core member and says so', async () => {
   viewer(1);
   mocks.raid.mockResolvedValue(pageRaid({ core: [{ userId: 'u1', characterId: 'c1', releasedAt: null, character: char('c1', 'Red Tape', 'HEALER'), user: { discordId: 'd1', discordName: 'member1' } }], signups: [signup(2)] }));

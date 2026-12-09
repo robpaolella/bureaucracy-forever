@@ -47,10 +47,6 @@ describe('RaidSummary', () => {
     expect(none).not.toContain('core not answered');
   });
 
-  it('stops saying core not answered once the roster is locked in', () => {
-    expect(render({ coreUnanswered: 2, lockedIn: true, core: true })).not.toContain('core not answered');
-  });
-
   it('colours the number by the Accepts', () => {
     expect(render({ accepted: { tank: 3, healer: 12, dps: 25 } })).toContain('text-ok');
     expect(render({ accepted: { tank: 0, healer: 0, dps: 0 } })).not.toMatch(/font-medium leading-none text-ok/);
@@ -85,6 +81,13 @@ describe('RaidSummary', () => {
     const html = render({ accepted: { tank: 3, healer: 13, dps: 25 }, over: { tank: 0, healer: 1, dps: 0 } });
     expect(html).toContain('Over by 1');
     expect(html.match(/duration-\[120ms\] bg-warn/g)).toHaveLength(1);
+  });
+
+  it('keeps the warning colour for Accepts alone: an over role made by Tentatives or held slots shows the pill but a normal meter and figure', () => {
+    const html = render({ accepted: { tank: 3, healer: 12, dps: 25 }, over: { tank: 0, healer: 1, dps: 0 } });
+    expect(html).toContain('Over by 1');
+    expect(html).not.toContain('duration-[120ms] bg-warn');
+    expect(html).not.toContain('font-semibold text-warn');
   });
 
   it('shows members no Over by', () => {
