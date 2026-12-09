@@ -96,6 +96,24 @@ describe('snapshot text', () => {
     expect((read(text) as Snapshot).name).toBe('A "q" \\ ü\n]] --');
   });
 
+  it('writes the roster and stand-by, empty as {} and escaped as ever, and reads them back', () => {
+    const people = { roster: [{ user: 'u_bo', char: 'Zoë Marsh', role: 'tank' as const }], standby: [] };
+    const snap = buildSnapshot({ ...sample(), people });
+    const text = snapshotTable(snap);
+    expect(text).toContain('roster={{user="u_bo",char="Zo\\195\\171 Marsh",role="tank"}}');
+    expect(text).toContain('standby={}');
+    expect(read(text)).toEqual(JSON.parse(JSON.stringify(snap)));
+    expect(read(snapshotTable(buildSnapshot({ ...sample(), people: { roster: [], standby: [] } })))).toMatchObject({ roster: {}, standby: {} });
+  });
+
+  it('splits a 40-person roster with stand-by into parts of at most 7,000 characters that read back whole', () => {
+    const person = (n: number) => ({ user: `cm9xr2k4a${n}`, char: `Player Number${n}`, role: (['tank', 'healer', 'dps'] as const)[n % 3] });
+    const snap = buildSnapshot({ ...sample(), people: { roster: Array.from({ length: 40 }, (_, n) => person(n)), standby: Array.from({ length: 10 }, (_, n) => person(40 + n)) } });
+    const lines = snapshotLines(snap);
+    for (const line of lines) expect(line.length).toBeLessThanOrEqual(7000);
+    expect(read(joined(lines))).toEqual(JSON.parse(JSON.stringify(snap)));
+  });
+
   it('leaves a snapshot that fits as one BFSNAP1:1/1 line', () => {
     const lines = snapshotLines(buildSnapshot(sample()));
     expect(lines).toHaveLength(1);

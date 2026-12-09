@@ -33,7 +33,7 @@ describe('GET /api/raids/[id]/snapshot', () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ parts: ['BFSNAP1:1/2:a', 'BFSNAP1:2/2:b'] });
     expect(mocks.load).toHaveBeenCalledTimes(1);
-    expect(mocks.load).toHaveBeenCalledWith('r1');
+    expect(mocks.load).toHaveBeenCalledWith('r1', expect.any(Date), { roster: true });
     expect(res.headers.get('cache-control')).toBe('private, no-store');
   });
 
