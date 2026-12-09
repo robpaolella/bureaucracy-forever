@@ -131,6 +131,7 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
       spec: main?.spec ?? null,
       // A held core slot counts in the core character's own role; a sign-up in the role it counts in.
       role: held ? characterSlotRole(hold.character.raidRole.toLowerCase() as Role) : signupRole(s.chosenRole, main),
+      ownRole: held || !main ? null : characterSlotRole(main.raidRole.toLowerCase() as Role),
       level: main ? freshLevel(main) : null,
       standing: held ? 'ROSTER' : s.standing,
       response: (s.response?.toLowerCase() as RaidResponse | undefined) ?? null,

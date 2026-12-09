@@ -89,6 +89,8 @@ export const ROSTER = {
   heading: 'Roster',
   empty: 'Nobody is on this roster yet. The roster comes from rank: raiders, trials and officers.',
   noRole: 'No main set',
+  /** Screen readers hear why a row names a role in place of the spec. */
+  chosenFor: (usually: string) => ` (chosen for this raid; usually ${usually})`,
   slotsFilled: (filled: number, total: number) => `${filled} of ${total} slots filled`,
   coreNotAnswered: (n: number) => `${n} core not answered`,
   open: (n: number) => `· ${n} open`,
@@ -177,6 +179,9 @@ export const ATTENDANCE = {
 
 export const RESPONSE_NOTES = {
   bringing: 'Bringing',
+  role: 'Role',
+  /** "Bringing Quill Case as Healer" once sign-ups close; the role only when it isn't the character's own. */
+  bringingAs: 'as',
   characterChanged: 'Character changed',
   locked: 'Sign-ups are closed. Ask an officer if something changed.',
   youAnswered: 'You answered',

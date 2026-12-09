@@ -1,12 +1,12 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { Role } from '@/lib/design/class-colors';
+import { compositionRole, type CompositionRole, type Role } from '@/lib/design/class-colors';
 import type { RemovedReserve } from '@/lib/character-switch';
 import type { Character } from '@/lib/generated/prisma/client';
 import { SAVE_FAILED } from '@/content/calendar';
 import { isFirstAnswer } from '@/lib/signup-rules';
-import { applyResponse, mergeLocal, signupRoleFor, type LocalAnswer, type RaidCard, type RaidResponse, type RoleCounts } from '@/lib/raids';
+import { applyResponse, mergeLocal, signupRoleFor, type CountRole, type LocalAnswer, type RaidCard, type RaidResponse, type RoleCounts } from '@/lib/raids';
 
 type Result = { raidId: string; userId: string; response: RaidResponse | null; characterId?: string | null; role?: Role | null; counts: RoleCounts };
 /** The viewer's characters and default, so a first answer with no choice counts under the default's role (or the held core character's), as the server will sign it up. */
@@ -15,7 +15,7 @@ export type DefaultCharacters = { characters: readonly { id: string; role: Role 
 export type CharacterChoice = { characterId: string; role: Role; makeDefault: boolean };
 type SwitchCharacter = Pick<Character, 'id' | 'name' | 'class' | 'spec' | 'raidRole'>;
 export type CharacterSwitchResult =
-  | { ok: true; character: SwitchCharacter; removed: RemovedReserve[] }
+  | { ok: true; character: SwitchCharacter; removed: RemovedReserve[]; /** The slot role the server counts the sign-up in. */ role: CompositionRole }
   | { ok: false; status: number | null; error: string; /** The server wants the member's go-ahead first (`error` is the warning). */ needsConfirm?: true };
 
 /** A change waiting on the member's go-ahead: the server's warning, and the same change sent again with it. */
@@ -27,7 +27,7 @@ class Refused extends Error {
 }
 
 /** Stand-by answers never fill a slot until a slot opens for them. */
-function withRole(raid: RaidCard, role: Role | null, mainRole: Role | null): LocalAnswer {
+function withRole(raid: RaidCard, role: CountRole | null, mainRole: Role | null): LocalAnswer {
   const counts = raid.onRoster === false ? raid.counts
     : applyResponse(applyResponse(raid.counts, signupRoleFor(raid, mainRole), raid.mine, null), role, null, raid.mine);
   return { mine: raid.mine, counts, signupRole: role };
@@ -148,11 +148,12 @@ export function useSignup(initial: RaidCard[], viewerRole: Role | null, onResult
     respondRef.current = respond;
   }, [respond]);
 
-  /** The caller supplies the selected character's role for the optimistic counts.
+  /** The caller supplies the role the sign-up will most likely count in, for the optimistic counts; the reply's `role` replaces it.
+   * `chosenRole` is sent with the character (a role pick); without it the server picks the role (SYNC-SPEC §7, Switching character).
    * Refusals retain the HTTP status and server copy for the caller's lock/error UI.
    * While any write is pending on this raid, a switch is refused locally, not queued.
    */
-  const switchCharacter = useCallback(async (id: string, characterId: string, role: Role, confirmed = false): Promise<CharacterSwitchResult> => {
+  const switchCharacter = useCallback(async (id: string, characterId: string, role: CountRole, confirmed = false, chosenRole?: CompositionRole): Promise<CharacterSwitchResult> => {
     const before = raids.find((r) => r.id === id);
     if (!before || busy.current.has(id)) return { ok: false, status: null, error: SAVE_FAILED };
     switching.current.add(id);
@@ -162,16 +163,17 @@ export function useSignup(initial: RaidCard[], viewerRole: Role | null, onResult
     try {
       const res = await fetch(`/api/raids/${id}/signup/character`, {
         method: 'PUT', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ characterId, ...(confirmed && { confirm: true }) }), credentials: 'same-origin',
+        body: JSON.stringify({ characterId, ...(chosenRole && { role: chosenRole }), ...(confirmed && { confirm: true }) }), credentials: 'same-origin',
       });
-      const result = await res.json().catch(() => null) as { character: SwitchCharacter; removed: RemovedReserve[]; error?: string; needsConfirm?: boolean } | null;
+      const result = await res.json().catch(() => null) as { character: SwitchCharacter; removed: RemovedReserve[]; role?: CompositionRole; error?: string; needsConfirm?: boolean } | null;
       if (!res.ok) {
         setRaid(id, rollback);
         return { ok: false, status: res.status, error: result?.error ?? SAVE_FAILED, ...(res.status === 409 && result?.needsConfirm === true && result.error && { needsConfirm: true as const }) };
       }
       if (!result) throw new Error('Missing character switch result');
-      setRaid(id, withRole(before, result.character.raidRole.toLowerCase() as Role, viewerRole));
-      return { ok: true, character: result.character, removed: result.removed };
+      const counted = result.role ?? result.character.raidRole.toLowerCase() as Role;
+      setRaid(id, withRole(before, counted, viewerRole));
+      return { ok: true, character: result.character, removed: result.removed, role: result.role ?? compositionRole(counted as Role) };
     } catch {
       setRaid(id, rollback);
       return { ok: false, status: null, error: SAVE_FAILED };

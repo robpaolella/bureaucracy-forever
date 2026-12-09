@@ -76,4 +76,11 @@ describe('StandbyCard', () => {
     await render({ officer: true });
     expect([...host.querySelectorAll('button')].find((b) => b.textContent === 'Move to roster')).toBeUndefined();
   });
+
+  it('names a chosen role in place of the spec, and leaves a row on its own role as it was', async () => {
+    await render({ rows: [row('Amy', { role: 'healer', ownRole: 'dps', wowClass: 'druid', spec: 'Balance' }), row('Bob', { ownRole: 'healer' })] });
+    const metas = [...host.querySelectorAll('li span.text-small')].map((n) => n.textContent);
+    expect(metas).toContain('Amy Quill · Druid · Healer (chosen for this raid; usually DPS)');
+    expect(metas).toContain('Bob Quill · Priest · Holy');
+  });
 });

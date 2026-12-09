@@ -1,7 +1,7 @@
 import { ClassAvatar, SourceBadge, StatusPill } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { CLASS_COLORS, COMPOSITION_LABELS, type CompositionRole } from '@/lib/design/class-colors';
-import { groupByRole, replacementChoices, splitStanding, type DetailRow } from '@/lib/raid-detail';
+import { chosenRole, groupByRole, replacementChoices, splitStanding, type DetailRow } from '@/lib/raid-detail';
 import type { Composition } from '@/lib/raids';
 import { relativeDate } from '@/lib/time';
 import { ANSWER_LABEL, OVER, ROSTER, SET_BY, UNKNOWN_MAIN } from '@/content/raid';
@@ -10,7 +10,7 @@ import { AnswerFor } from './AnswerFor';
 import { ManageGate } from './ManageSignups';
 import { MoveToStandbyButton } from './MoveToStandbyModal';
 import { Nudge, RosterLists } from './RosterLists';
-import { raidRowMeta } from '@/lib/roster-level';
+import { isUnderRaidLevel, levelText, raidRowMeta } from '@/lib/roster-level';
 
 type Props = {
   raidId: string;
@@ -41,6 +41,23 @@ type Props = {
   /** Officers only: each role's "over by N" (null for members, who never see it). */
   over?: Composition | null;
 };
+
+/**
+ * A row's second line: "Character · Class · Spec" (and the level under 60). A role the member chose
+ * for this raid takes the spec's place, and screen readers also hear what the character usually plays.
+ */
+export function RowMeta({ row }: { row: DetailRow }) {
+  if (!row.wowClass) return <>{UNKNOWN_MAIN}</>;
+  const chosen = chosenRole(row);
+  if (!chosen) return <>{raidRowMeta([row.character, CLASS_COLORS[row.wowClass].label, row.spec], row.level)}</>;
+  return (
+    <>
+      {[row.character, CLASS_COLORS[row.wowClass].label].join(' · ')} · <span className="font-semibold text-fg-2">{COMPOSITION_LABELS[chosen]}</span>
+      <span className="sr-only">{ROSTER.chosenFor(COMPOSITION_LABELS[row.ownRole!])}</span>
+      {isUnderRaidLevel(row.level) && ` · ${levelText(row.level)}`}
+    </>
+  );
+}
 
 const ANSWER_TONE: Record<string, string> = { accept: 'text-ok', tentative: 'text-warn', absent: 'text-stop' };
 
@@ -124,7 +141,6 @@ export function RosterByRole({ raidId, rows, now, canAnswerFor, showAttendance, 
 
 function Row({ raidId, row, at, canAnswerFor, showAttendance, mine, canMove, move }: { raidId: string; row: DetailRow; at: Date; canAnswerFor: boolean; showAttendance: boolean; mine: boolean; canMove: boolean; move: { role: CompositionRole; rows: DetailRow[]; next: string | null } | null }) {
   const color = row.wowClass ? CLASS_COLORS[row.wowClass].onInk : undefined;
-  const meta = row.wowClass ? raidRowMeta([row.character, CLASS_COLORS[row.wowClass].label, row.spec], row.level) : UNKNOWN_MAIN;
   const answer = <span className={cn('text-sm font-semibold', row.response ? ANSWER_TONE[row.response] : 'text-fg-3')}>{row.response ? ANSWER_LABEL[row.response] : row.held ? ROSTER.notAnswered : ROSTER.noAnswer}</span>;
   return (
     <li className={cn('flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2', row.response === 'absent' && 'opacity-60', mine && 'bg-teal-wash')}>
@@ -137,7 +153,7 @@ function Row({ raidId, row, at, canAnswerFor, showAttendance, mine, canMove, mov
           {row.core && <span className="inline-flex items-center rounded-tag border border-teal-dim px-2 py-[3px] text-label font-semibold uppercase tracking-[0.06em] text-teal">{ROSTER.core}</span>}
           {mine && <span className="text-small text-fg-3">{ROSTER.you}</span>}
         </span>
-        <span className="text-small text-fg-3 [overflow-wrap:anywhere]">{meta}</span>
+        <span className="text-small text-fg-3 [overflow-wrap:anywhere]"><RowMeta row={row} /></span>
         {row.response === 'absent' && row.reason && (
           <span className="text-small italic text-fg-2 [overflow-wrap:anywhere]">
             {ROSTER.reasonPrefix} “{row.reason}”
