@@ -449,6 +449,9 @@ async function bringCharacter(tx: Tx, input: SwitchInput, place: boolean) {
   if (signup.user.role === 'SOCIAL') return refuse(403, SIGNUP_REASONS.social);
   const character = await tx.character.findFirst({ where: { id: input.characterId, userId: input.userId }, select: MAIN_CHARACTER.select });
   if (!character) return refuse(403, REASONS.notYourCharacter);
+  // Checked again on the character read under the lock a class edit also takes (#757).
+  const cant = input.role ? cantPlay(character, input.role) : null;
+  if (cant) return refuse(400, cant);
   const previous = characterBrought(signup);
   const removed: RemovedReserve[] = [];
   const hold = place ? await ownHold(tx, raid.id, input.userId) : null;

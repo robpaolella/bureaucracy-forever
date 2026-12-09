@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Pool } from 'pg';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient, type Prisma } from '@/lib/generated/prisma/client';
@@ -16,6 +16,7 @@ import { REASONS } from './signup-rules';
 import { loadReserveTargets } from './loot-data';
 import { PUT as answer } from '@/app/api/raids/[id]/signup/route';
 import { PUT as saveReserves } from '@/app/api/raids/[id]/reserves/route';
+import { editCharacter } from './characters';
 
 // CHARACTER_SWITCH_INTEGRATION=1 npx vitest run lib/character-switch.integration.test.ts
 // Like signup-character.test.ts, owns a new loopback-only Postgres, never an existing DB.
@@ -355,6 +356,75 @@ describe.skipIf(process.env.CHARACTER_SWITCH_INTEGRATION !== '1')('character swi
       await core('other');
       state.session = { discordId: 'stranger', role: 'officer' };
       expect((await put({ response: 'accept', forUserId: 'member' })).status).toBe(200);
+    });
+  });
+  describe('a class edit racing a role switch (#757)', () => {
+    // The alt is a Druid healer the switch asks to bring as a Tank; the edit makes it a Priest, who can't tank.
+    const druid = { name: 'Sample Alt', class: 'DRUID', spec: 'Restoration', raidRole: 'HEALER' } as const;
+    const priest = { name: 'Sample Alt', wowClass: 'priest', spec: 'Holy', role: 'healer' };
+    const CANT = "Sample Alt is a Priest and can't play Tank.";
+    beforeEach(async () => {
+      await db.character.update({ where: { id: 'alt' }, data: druid });
+      await db.signup.update({ where: { id: 'signup' }, data: { characterId: 'alt' } });
+    });
+    /** Holds the first `model.operation` after it returns, until released, so another change runs in between. */
+    function pauseAfter(model: string, operation: string) {
+      let reached!: () => void, release!: () => void, armed = true;
+      const paused = new Promise<void>((resolve) => { reached = resolve; });
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      state.db = db.$extends({ query: { $allModels: { async $allOperations({ model: m, operation: op, args, query }) {
+        const result = await query(args);
+        if (armed && m === model && op === operation) { armed = false; reached(); await gate; }
+        return result;
+      } } } }) as unknown as PrismaClient;
+      return { paused, release };
+    }
+    /** Resolves once some query waits on another transaction's lock. */
+    async function blocked() {
+      for (let attempt = 0; attempt < 250; attempt++) {
+        const r = await pool.query('SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0) AS waiting');
+        if (r.rows[0].waiting) return;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    }
+    const switchTank = () => switchCharacter({ ...input, role: 'tank' });
+    const unchanged = async () => expect(await signup()).toMatchObject({ characterId: 'alt', chosenRole: null });
+    afterEach(() => { state.db = db; });
+
+    it('an edit landing after the early role check makes the switch refuse with the same error, storing nothing', async () => {
+      // The switch's early check reads the Druid, then waits while the edit commits the Priest.
+      const { paused, release } = pauseAfter('Character', 'findFirst');
+      const switching = switchTank();
+      await paused;
+      state.db = db;
+      expect(await editCharacter('member', 'alt', priest)).toMatchObject({ status: 200 });
+      release();
+      expect(await switching).toEqual({ ok: false, status: 400, reason: CANT });
+      await unchanged();
+    });
+    it('a switch arriving while the edit is uncommitted waits for it, then refuses', async () => {
+      const { paused, release } = pauseAfter('Character', 'update');
+      const editing = editCharacter('member', 'alt', priest);
+      await paused;
+      const switching = switchTank();
+      await Promise.race([switching, blocked()]);
+      release();
+      expect(await editing).toMatchObject({ status: 200 });
+      expect(await switching).toEqual({ ok: false, status: 400, reason: CANT });
+      await unchanged();
+    });
+    it('a switch committing during the edit has its choice cleared by the edit', async () => {
+      // The edit has read the Druid before the switch stores Tank for it.
+      const { paused, release } = pauseAfter('Character', 'findFirst');
+      const editing = editCharacter('member', 'alt', priest);
+      await paused;
+      state.db = db;
+      expect(await switchTank()).toMatchObject({ ok: true, role: 'tank', roleChosen: true });
+      expect((await signup()).chosenRole).toBe('TANK');
+      release();
+      expect(await editing).toMatchObject({ status: 200 });
+      expect(await db.character.findUniqueOrThrow({ where: { id: 'alt' } })).toMatchObject({ class: 'PRIEST' });
+      expect((await signup()).chosenRole).toBeNull();
     });
   });
 });
