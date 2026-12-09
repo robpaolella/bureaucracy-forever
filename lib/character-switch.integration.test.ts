@@ -14,6 +14,7 @@ import { switchCharacter, switchCharacterInTransaction } from './character-switc
 import { PUT } from '@/app/api/raids/[id]/signup/character/route';
 import { REASONS } from './signup-rules';
 import { loadReserveTargets } from './loot-data';
+import { PUT as answer } from '@/app/api/raids/[id]/signup/route';
 import { PUT as saveReserves } from '@/app/api/raids/[id]/reserves/route';
 
 // CHARACTER_SWITCH_INTEGRATION=1 npx vitest run lib/character-switch.integration.test.ts
@@ -278,5 +279,76 @@ describe.skipIf(process.env.CHARACTER_SWITCH_INTEGRATION !== '1')('character swi
     expect((await Promise.all([switchCharacter(input), switchCharacter(input)])).every((r) => r.ok)).toBe(true);
     expect((await signup()).characterId).toBe('alt');
     expect(await db.outboxJob.count()).toBe(1);
+  });
+  describe('overlap go-ahead (SYNC-SPEC §7, Go-ahead)', () => {
+    const OVERLAP = "You're also core in other, Mon, Jun 1 · 1:00 PM guild time. It overlaps this raid, so you may not make both.";
+    const HOUR = 3_600_000;
+    const put = (body: object, id = 'raid') => answer(new Request('http://localhost', { method: 'PUT', body: JSON.stringify(body) }), { params: Promise.resolve({ id }) });
+    const snapshot = async () => ({ signups: await db.signup.findMany({ orderBy: { id: 'asc' } }), jobs: await db.outboxJob.count() });
+    const core = (raidId: string, data: Partial<Prisma.RaidCoreUncheckedCreateInput> = {}) => db.raidCore.create({ data: { raidId, userId: 'member', characterId: 'main', ...data } });
+    const raidAt = (id: string, startsAt: Date, data: Partial<Prisma.RaidUncheckedCreateInput> = {}) => db.raid.create({ data: { id, name: id, startsAt, locksAt: startsAt, requirements: {}, ...data } });
+    beforeEach(async () => { await db.signup.deleteMany(); });
+
+    it('refuses a first Accept or Tentative while core on an overlapping raid, answered or not, and saves nothing', async () => {
+      await core('other');
+      for (const response of ['accept', 'tentative']) {
+        const before = await snapshot();
+        const res = await put({ response });
+        expect(res.status).toBe(409);
+        expect(await res.json()).toEqual({ error: OVERLAP, needsConfirm: true, overlap: true });
+        expect(await snapshot()).toEqual(before);
+      }
+      await db.signup.create({ data: { raidId: 'other', userId: 'member', characterId: 'main', response: 'ACCEPT', source: 'WEB' } });
+      expect((await put({ response: 'accept' })).status).toBe(409);
+      expect(await db.signup.count({ where: { raidId: 'raid' } })).toBe(0);
+    });
+    it('saves the answer once confirmed', async () => {
+      await core('other');
+      expect((await put({ response: 'accept', confirm: true })).status).toBe(200);
+      expect(await db.signup.findUniqueOrThrow({ where: { raidId_userId: { raidId: 'raid', userId: 'member' } } })).toMatchObject({ response: 'ACCEPT' });
+    });
+    it('asks again after Absent, but not for a change between Accept and Tentative', async () => {
+      await core('other');
+      await db.signup.create({ data: { raidId: 'raid', userId: 'member', characterId: 'main', response: 'ABSENT', source: 'WEB' } });
+      expect((await put({ response: 'tentative' })).status).toBe(409);
+      await db.signup.update({ where: { raidId_userId: { raidId: 'raid', userId: 'member' } }, data: { response: 'ACCEPT', standing: 'BENCH' } });
+      expect((await put({ response: 'tentative' })).status).toBe(200);
+      expect((await put({ response: 'accept' })).status).toBe(200);
+    });
+    it('names every overlapping core raid in one warning', async () => {
+      await core('other');
+      await raidAt('third', new Date(future.getTime() + HOUR), { name: 'third' });
+      await core('third');
+      const res = await put({ response: 'accept' });
+      expect((await res.json()).error).toBe("You're also core in other, Mon, Jun 1 · 1:00 PM guild time, and third, Mon, Jun 1 · 2:00 PM guild time. They overlap this raid, so you may not make more than one.");
+    });
+    it('gives no warning for a raid that ends as this one starts, or starts as it ends', async () => {
+      await db.raid.update({ where: { id: 'other' }, data: { startsAt: new Date(future.getTime() - 3 * HOUR) } });
+      await core('other');
+      expect((await put({ response: 'accept' })).status).toBe(200);
+      await db.signup.deleteMany();
+      await db.raid.update({ where: { id: 'other' }, data: { startsAt: new Date(future.getTime() + 3 * HOUR) } });
+      expect((await put({ response: 'accept' })).status).toBe(200);
+    });
+    it('gives no warning for a decline, a cancelled raid, a released hold or an active hold on this raid itself', async () => {
+      await core('other');
+      expect((await put({ response: 'absent' })).status).toBe(200);
+      await db.signup.deleteMany();
+      await db.raid.update({ where: { id: 'other' }, data: { cancelledAt: new Date() } });
+      expect((await put({ response: 'accept' })).status).toBe(200);
+      await db.signup.deleteMany();
+      await db.raid.update({ where: { id: 'other' }, data: { cancelledAt: null } });
+      await db.raidCore.updateMany({ where: { raidId: 'other' }, data: { releasedAt: new Date(), releaseReason: 'DECLINED' } });
+      expect((await put({ response: 'accept' })).status).toBe(200);
+      await db.signup.deleteMany();
+      await db.raidCore.updateMany({ where: { raidId: 'other' }, data: { releasedAt: null, releaseReason: null } });
+      await core('raid');
+      expect((await put({ response: 'accept' })).status).toBe(200);
+    });
+    it('gives no warning to an officer answering for the member', async () => {
+      await core('other');
+      state.session = { discordId: 'stranger', role: 'officer' };
+      expect((await put({ response: 'accept', forUserId: 'member' })).status).toBe(200);
+    });
   });
 });

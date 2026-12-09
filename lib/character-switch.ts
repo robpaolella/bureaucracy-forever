@@ -12,7 +12,7 @@ import { cantPlay } from '@/lib/class-roles';
 import { answerEvent, coreCharacterToBring, coreGoAhead, endHold, heldSlots, holdState, placeCoreAnswer, roleChangeEvent, type CoreHold, type HoldEvent, type HoldSignup } from '@/lib/core-hold';
 import { coreSlotOutcomes, coreSlotPost, coreSlotReason, queueOfficerPost, slotFreePost, slotFreeRoles, slotState, type EndedHold, type GivenSlot, type SlotState } from '@/lib/officer-thread';
 import { characterBrought, MAIN_CHARACTER } from '@/lib/signup-character';
-import { coreRoleWarning, coreWarning, goAheadWarning, placement, type CorePlace, type Place } from '@/lib/signup-placement';
+import { coreRoleWarning, coreWarning, goAheadWarning, LONGEST_RAID_MS, overlapWarning, placement, type CorePlace, type Place } from '@/lib/signup-placement';
 import { characterToBring, countsForBars, raidClosed, REASONS as SIGNUP_REASONS, type Actor, type Outcome, type Standing } from '@/lib/signup-rules';
 import { characterSlotRole, freeSlots, holdsSlot, isRaider, nextInLine, nextQueuedAt, placeAnswer, signupRole, standbyLine, type ChosenRole, type QueueRow } from '@/lib/signup-slots';
 import { toComposition, type Composition, type RaidResponse } from '@/lib/raids';
@@ -30,7 +30,7 @@ export type GoAhead = { confirmed: boolean };
  */
 type SwitchInput = { raidId: string; userId: string; characterId: string; actor: Actor; officerOverride?: boolean; goAhead?: GoAhead; role?: CompositionRole | null };
 /** A change refused for want of the go-ahead; `reason` is the warning text (§8). */
-export type NeedsConfirm = { ok: false; status: 409; reason: string; needsConfirm: true };
+export type NeedsConfirm = { ok: false; status: 409; reason: string; needsConfirm: true; /** The warning is about an overlapping raid, not a slot given up (SYNC-SPEC §4). */ overlap?: true };
 export type RemovedReserve = { kind: ReserveKind; itemId: number; itemName: string; reason: string };
 type Tx = Prisma.TransactionClient;
 
@@ -260,6 +260,23 @@ async function moveUnansweredHold(tx: Tx, raid: SlotRaid, rows: SlotRow[], row: 
   const given = replacement ? [await giveSlot(replacement)] : [];
   await fillSlots(tx, raid, rows, [freed], now, { ended: [ended], given });
   return { ok: true, changed: true };
+}
+
+/**
+ * The overlap go-ahead (SYNC-SPEC §7, Go-ahead): the refusal when a first Accept or Tentative, or
+ * one after Absent, lands on a raid that overlaps another the member holds an active core slot in
+ * (not cancelled; touching ends don't overlap). Call under the raid slot lock before any write.
+ */
+async function needsOverlapGoAhead(tx: Tx, raid: { id: string; startsAt: Date; durationMin: number }, userId: string, before: SlotRow | null, hold: OwnHold | null, response: RaidResponse): Promise<NeedsConfirm | null> {
+  if (response === 'absent' || before?.response === 'accept' || before?.response === 'tentative' || (hold && !hold.releasedAt)) return null;
+  const start = raid.startsAt.getTime();
+  const elsewhere = await tx.raidCore.findMany({
+    where: { userId, releasedAt: null, raid: { id: { not: raid.id }, cancelledAt: null, startsAt: { gt: new Date(start - LONGEST_RAID_MS), lt: new Date(start + raid.durationMin * 60_000) } } },
+    select: { raid: { select: { name: true, startsAt: true, durationMin: true } } },
+    orderBy: { raid: { startsAt: 'asc' } },
+  });
+  const others = elsewhere.map((e) => e.raid).filter((o) => o.startsAt.getTime() + o.durationMin * 60_000 > start);
+  return others.length ? { ok: false, status: 409, reason: overlapWarning(others), needsConfirm: true, overlap: true } : null;
 }
 
 /**
@@ -510,7 +527,7 @@ type AnswerInput = {
 };
 export type AnswerResult =
   | { ok: true; outcome: Answered; characterId: string | null; removed: RemovedReserve[]; place: Place | null; placement: string | null }
-  | { ok: false; status: number; reason: string; needsConfirm?: true };
+  | { ok: false; status: number; reason: string; needsConfirm?: true; overlap?: true };
 
 class AnswerRefusal extends Error {
   constructor(readonly refusal: { ok: false; status: number; reason: string }) { super('Sign-up answer refused'); }
@@ -565,6 +582,10 @@ export async function answerSignup(input: AnswerInput): Promise<AnswerResult> {
           // Another character than the one brought starts on its own role (the switch clears the choice).
           const character = brought ? { id: brought.id, name: brought.name, role: signupRole(brought.id === before?.characterId ? before.chosenRole : null, brought) } : { id: null, name: '', role: null };
           const refused = await needsGoAhead(tx, raid.id, before, hold, outcome.response, character);
+          if (refused) return refused;
+        }
+        if (input.goAhead && !input.goAhead.confirmed) {
+          const refused = await needsOverlapGoAhead(tx, await tx.raid.findUniqueOrThrow({ where: { id: raid.id }, select: { id: true, startsAt: true, durationMin: true } }), userId, before, hold, outcome.response);
           if (refused) return refused;
         }
         const fields = input.fields(outcome);

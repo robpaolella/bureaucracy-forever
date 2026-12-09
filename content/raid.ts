@@ -196,6 +196,10 @@ export const GIVE_UP = {
   coreTitle: 'Give up your core slot?',
   keep: 'Keep my slot',
   confirm: 'Confirm',
+  /** The overlap variant: an answer for a raid that overlaps one the member is core in. */
+  overlapTitle: 'Answer for an overlapping raid?',
+  overlapBack: 'Go back',
+  overlapConfirm: 'Answer anyway',
   /** The window's title: a core slot is named as one. */
   titleFor: (warning: string) => (/ core slot\b/.test(warning) ? GIVE_UP.coreTitle : GIVE_UP.title),
   /** The warning as the site words it. */

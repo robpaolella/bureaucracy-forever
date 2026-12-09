@@ -15,6 +15,7 @@ import type { Prisma } from '@/lib/generated/prisma/client';
 import { enqueue } from '@/lib/outbox';
 import type { Composition } from '@/lib/raids';
 import type { Standing } from '@/lib/signup-rules';
+import { LONGEST_RAID_MS, withoutDate } from '@/lib/signup-placement';
 import { characterSlotRole } from '@/lib/signup-slots';
 import { formatClock, formatShortDate } from '@/lib/time';
 
@@ -71,8 +72,6 @@ export function overWarnings(requirements: Composition, list: CoreCandidate[]): 
   }));
 }
 
-/** The longest a raid runs, so the overlap search only reads raids that could overlap. */
-const LONGEST_MS = 8 * 3600_000;
 
 /**
  * A member core in another raid at an overlapping time (a hold not ended, a raid not cancelled).
@@ -85,7 +84,7 @@ export async function overlapWarnings(client: Reader, raid: { id?: string; start
   const elsewhere = await client.raidCore.findMany({
     where: {
       userId: { in: list.map((c) => c.userId) }, releasedAt: null,
-      raid: { cancelledAt: null, startsAt: { gt: new Date(start - LONGEST_MS), lt: new Date(end) }, ...(raid.id ? { id: { not: raid.id } } : {}) },
+      raid: { cancelledAt: null, startsAt: { gt: new Date(start - LONGEST_RAID_MS), lt: new Date(end) }, ...(raid.id ? { id: { not: raid.id } } : {}) },
     },
     select: { userId: true, raid: { select: { id: true, name: true, startsAt: true, durationMin: true } } },
     orderBy: { raid: { startsAt: 'asc' } },
@@ -99,9 +98,6 @@ export async function overlapWarnings(client: Reader, raid: { id?: string; start
   }
   return warnings;
 }
-
-/** A raid's name ends in its date ("Onyxia's Lair — Wed Nov 4", lib/series.ts); the note shows the date once, so it comes off. */
-const withoutDate = (name: string) => name.replace(/ — (?:Sun|Mon|Tue|Wed|Thu|Fri|Sat) [A-Z][a-z]{2} \d{1,2}$/, '');
 
 type Signed = HoldSignup & { standing: Standing };
 

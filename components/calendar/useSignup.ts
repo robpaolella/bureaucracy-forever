@@ -19,11 +19,11 @@ export type CharacterSwitchResult =
   | { ok: false; status: number | null; error: string; /** The server wants the member's go-ahead first (`error` is the warning). */ needsConfirm?: true };
 
 /** A change waiting on the member's go-ahead: the server's warning, and the same change sent again with it. */
-export type GiveUpWarning = { raidId: string; text: string; again: () => void };
+export type GiveUpWarning = { raidId: string; text: string; /** The warning is about an overlapping raid, not a slot given up. */ overlap?: true; again: () => void };
 
 /** A refusal from the route; `reason` is its message when it sent one. */
 class Refused extends Error {
-  constructor(readonly reason?: string, readonly needsConfirm = false) { super(reason ?? 'refused'); }
+  constructor(readonly reason?: string, readonly needsConfirm = false, readonly overlap = false) { super(reason ?? 'refused'); }
 }
 
 /** Stand-by answers never fill a slot until a slot opens for them. */
@@ -116,7 +116,7 @@ export function useSignup(initial: RaidCard[], viewerRole: Role | null, onResult
           if (res.ok) return res.json() as Promise<Result>;
           // The route's own message (a lock, a deleted character) reaches the caller's toast.
           const body = await res.json().catch(() => null) as { error?: unknown } | null;
-          throw new Refused(typeof body?.error === 'string' ? body.error : undefined, res.status === 409 && (body as { needsConfirm?: unknown } | null)?.needsConfirm === true);
+          throw new Refused(typeof body?.error === 'string' ? body.error : undefined, res.status === 409 && (body as { needsConfirm?: unknown } | null)?.needsConfirm === true, (body as { overlap?: unknown } | null)?.overlap === true);
         })
         .then((result) => {
           settled.current.set(id, { mine: result.response, signupRole: result.role === undefined ? signupRole : result.role, counts: result.counts });
@@ -133,7 +133,7 @@ export function useSignup(initial: RaidCard[], viewerRole: Role | null, onResult
           if (error instanceof Refused && error.needsConfirm && error.reason) {
             // Nothing changed: the next Undo is the one before this answer, and the window decides what happens next.
             if (hadPrevious) previous.current.set(id, earlier ?? null); else previous.current.delete(id);
-            setWarning({ raidId: id, text: error.reason, again: () => respondRef.current(id, response, remember, choice, true) });
+            setWarning({ raidId: id, text: error.reason, ...(error.overlap && { overlap: true as const }), again: () => respondRef.current(id, response, remember, choice, true) });
             return;
           }
           onResult(false, before, response, () => undo(id), !remember, error instanceof Refused ? error.reason : undefined);
