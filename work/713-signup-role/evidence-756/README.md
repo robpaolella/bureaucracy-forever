@@ -45,7 +45,7 @@ Local run (evidence `/tmp/verify-guild-U4kTe4`, Doctor and Cleanup PASS): dev of
 - I used **Edit raid** to move that raid to Wed Dec 9 12:00 PM (started an hour earlier, 3 hours long, not ended):
   0 Change buttons, Move to stand-by (32) and the × Remove (36) as before; rows keep their layout.
   `after-start-1440.png`, `after-start-390.png` (390 is a full-page capture, tall).
-- Comparison with approved `officer-closed`: that picture is sign-ups closed with the raid still ahead, so it still
+- Comparison (superseded for `officer-closed` by `../evidence-762/`: these before-start captures have sign-ups open): the approved `officer-closed` picture is sign-ups closed with the raid still ahead, so it still
   shows Change (the "closed" row of the brief); the build's before-start page matches it. Once started the brief says the
   control is gone like Manage's other controls: the after-start page has none and Move/× stay aligned in their column.
   Verdict: matches the approved design.
@@ -60,6 +60,6 @@ Every row is "no baseline: new in this package", so there are no main captures. 
 (the ids differ per run), viewer role officer (`/dev/session?as=officer`), theme default (the site has one), widths 390 and 1440.
 | State | Why there is no baseline | Captures here |
 | --- | --- | --- |
-| Officer Change control on roster/stand-by rows, before the start | `components/raid/ChangeBringing.tsx` is not on main | `before-start-{390,1440}.png` |
+| Officer Change control on roster/stand-by rows, before the start (sign-ups still open; the closed `officer-closed` state is in `../evidence-762/`) | `components/raid/ChangeBringing.tsx` is not on main | `before-start-{390,1440}.png` |
 | The same page once the raid has started | no Change existed on main; Move to stand-by and Remove are as on main | `after-start-{390,1440}.png` |
 | Core officer's own-row role change, "Give up your core slot?" | the window exists on main (`GiveUpSlotModal`) for members; the full-role core wording and the officer entry are new | `own-warn-core-{390,1440}.png`, `after-keep-1440.png`, `after-confirm-*` |
