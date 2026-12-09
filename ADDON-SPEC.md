@@ -127,8 +127,8 @@ rule here compares a name.
   **loot master**, if master loot is on and they run the add-on; otherwise the **raid
   leader** (in a party, the party leader), if they run the add-on; otherwise the add-on user who comes first by name
   order (the names as the game shows them, compared byte by byte). Anyone running the
-  add-on counts as an officer: the snapshot carries no roster, so the add-on can't tell
-  officers from other players. Each add-on knows who runs the add-on from the `P`
+  add-on counts as an officer: the snapshot's roster (3.1) carries no ranks or officer
+  roles, so the add-on can't tell officers from other players. Each add-on knows who runs the add-on from the `P`
   messages of section 10, so all reach the same answer without a race; it waits **5
   seconds** after entering the instance or joining the group for them before it asks.
   If the chooser leaves the group or logs out with the question open, the rule is run
@@ -217,6 +217,35 @@ the site holds them now come separately, as the catch-up (3.4).
 | `bosses` | In table order: `{ id, name, trash, items, encounter }`. `id` is the `LootBoss` id; `trash` is true for the Trash row; `items` are game item ids (the `LootTableEntry` rows, in position order). An item on several bosses appears under each. `encounter` is the game's encounter id, an integer: the number `ENCOUNTER_END` reports for that boss's kill, so the add-on can match a kill in any client language. It is **absent** (never `nil`) on the Trash row, on a boss the site's table doesn't know (an officer-added or renamed boss, for example), and on every boss of a raid whose `instance` is absent. The add-on matches a kill by `encounter` when the row has one and falls back to the name (ignoring case and spacing) when it doesn't. The site looks the id up by the raid's `instance` and the boss name (case and spacing ignored) in a table checked in at `lib/encounter-ids.ts`, taken from wago.tools' DungeonEncounter table (`https://wago.tools/db2/DungeonEncounter/csv?build=1.60.1.70374`), WoW Forever client build 1.60.1.70374; `instance` is that table's `MapID`. Added without a format change: no reader has shipped (section 6), and a reader that ignores an unknown field is unaffected. |
 | `reserves` | Per item id, every holder: `{ user, char, kind, trial, blocked }` |
 | `awards` | The baseline: this raid's awards so far, voided ones included |
+| `roster`, `standby` | The raid's roster and its stand-by list: each a list of `{ user, char, role }`. **Sent only when asked for** (below); absent otherwise. |
+
+**The raid's roster and stand-by.** (Not section 10's "roster", the add-on users seen
+through `P` messages.) Each entry is `user`, the site user id; `char`, the character
+name as the raid page shows it ("First Last"); and `role`, `tank`, `healer` or `dps`, the
+role the raid page groups the person under (melee and ranged both count as DPS).
+- `roster` is the people in the raid page's Tanks, Healers and DPS groups: members
+  with a roster place who accepted or are Tentative (including a Tentative an officer
+  moved in), and core slots held for a member who hasn't answered (with or without a
+  sign-up row). The character is the held core character for a held slot, otherwise
+  the one the member brings. Order is the page's: roles in the order tank, healer, dps,
+  and within a role Accepts, then Tentatives, then held slots, core first and then by
+  Discord name.
+- `standby` is stand-by as officers see it: roles in the order tank, healer, dps, each
+  role's line in its place-in-line order, flattened into one list.
+- Left out of both: a person with no character, and No response and Absent
+  members. A held core slot is on `roster` only while the member hasn't answered.
+- A character is on at most one list, once: the site keeps one sign-up per member per
+  raid, so no name is in both.
+- **Absent is not empty.** When sent, both lists are always present, `[]` in JSON and `{}`
+  in the pasted text when empty. An absent field means "not sent": an older snapshot, or
+  a helper that didn't ask. A reader never reads an absent list as an empty roster.
+- **When sent.** The pasted text (3.2) always carries both lists. The helper's snapshot
+  route (7.1) carries them only on `?include=roster`; without it the snapshot is exactly
+  as before. `formatVersion` stays `1`: a reader that ignores unknown fields is
+  unaffected, and a helper receives them only when it asks.
+- **Size.** A 40-person roster plus stand-by adds roughly 3-5 KB: far under the entry
+  limit of 7.3, though it can add a pasted part (3.2).
+- The lists carry no ranks, classes, Discord names or decline reasons.
 
 **Holders.** `user` is the site user id, `char` the character name ("First Last", the
 same in game and on the site), `kind` is `HR` or `SR`, `trial` is true for a member on
@@ -289,13 +318,22 @@ line breaks for reading; the real text has none that matter.
     { key = "site-0001abcd", boss = "lb_trash", item = 18861, char = "Dee Holt",
       user = "u_dee", method = "OPEN_ROLL", roll = 64, voided = false },
   },
+  roster = {
+    { user = "u_bo", char = "Bo Marsh", role = "tank" },
+    { user = "u_cy", char = "Cy Orchard", role = "healer" },
+    { user = "u_ana", char = "Ana Vale", role = "dps" },
+  },
+  standby = {
+    { user = "u_dee", char = "Dee Holt", role = "dps" },
+  },
 }
 ```
 
 Reading it: for item 16805 the HR holder Ana rolls alone; if she wins it, the second copy
 goes to Bo (SR) — Cy is on trial and never rolls. Bo's HR on 16796 stays listed but is
 blocked by a win limit, so a 16796 drop is an open roll. Item 18861 (Trash) was already
-given out before the snapshot was loaded.
+given out before the snapshot was loaded. `roster` and `standby` appear because the
+snapshot was pasted or fetched with `include=roster`; an empty list would read `roster = {}`.
 
 ### 3.4 The catch-up
 
@@ -599,7 +637,7 @@ Routes under `/api/helper/`. JSON in and out, `Cache-Control: no-store`, errors 
 | --- | --- |
 | `GET /api/helper/me` | Checks the key. Answers `{ officer, env, formatVersions, addon: { version, url } }`. `officer` is the key owner's Discord name, a string, for the helper's "Connected as <name>"; `env` is this site's environment (section 2). |
 | `GET /api/helper/raids` | The raids list (7.5). |
-| `GET /api/helper/raids/{raid}/snapshot` | The snapshot as a data tree in JSON (`{ "formatVersion": 1, ... }` with the fields of 3.1; `reserves` keyed by item id as strings). The helper writes the inbox file from it and its siblings (7.3) and can also show the pasted-text form. A raid the site doesn't hold is `404` `unknown-raid`; a cancelled one `409` `raid-cancelled`. |
+| `GET /api/helper/raids/{raid}/snapshot` | The snapshot as a data tree in JSON (`{ "formatVersion": 1, ... }` with the fields of 3.1; `reserves` keyed by item id as strings). The helper writes the inbox file from it and its siblings (7.3) and can also show the pasted-text form. With `?include=roster` it also carries `roster` and `standby` (3.1); without it, or with any other `include` value (ignored), it carries neither. A raid the site doesn't hold is `404` `unknown-raid`; a cancelled one `409` `raid-cancelled`. |
 | `GET /api/helper/raids/{raid}/catchup` | The raid's catch-up (3.4) as JSON, with the same fields. The helper writes it into the inbox beside the snapshot (7.3). |
 | `POST /api/helper/operations` | Body `{ "operations": [ ... ] }`, each as in section 4. Answers `{ "results": [ { "id", "status", "code?" } ] }` in the same order. |
 | `GET /api/helper/raids/{raid}/problems` | Records the site rejected or is holding for this raid (7.4). |
@@ -790,6 +828,13 @@ The `LOOT_COUNCIL` method (sections 4 and 9), from site#753; the site accepts it
   a roll with it as malformed (9.4).
 - Add-on (`bureaucracy-forever-addon`): https://github.com/robpaolella/bureaucracy-forever-addon/issues/193:
   offers Loot council, records it with no roll and posts the words `loot council` (9.2).
+
+The raid's roster and stand-by (3.1), from site#760:
+- Helper (`bureaucracy-forever-helper`): https://github.com/robpaolella/bureaucracy-forever-helper/issues/134:
+  asks for the snapshot with `include=roster` and allows the keys `roster`, `standby` and
+  `role` in the inbox writer.
+- Add-on (`bureaucracy-forever-addon`): https://github.com/robpaolella/bureaucracy-forever-addon/issues/199 and https://github.com/robpaolella/bureaucracy-forever-addon/issues/200:
+  reads both lists for the Roster tab and invites from them.
 
 ## 8. Parsing
 
@@ -1003,7 +1048,7 @@ the same key, so the second is `replayed` (4.2).
 
 A chat line counts only if its sender's "First Last" equals the name of a `Character`
 whose `User` is an officer when the record reaches the site. The helper cannot check
-this (it has no roster), so it passes the sender on as `sender` and the **site** decides (section 7.2:
+this (the snapshot's roster has no ranks or officer roles), so it passes the sender on as `sender` and the **site** decides (section 7.2:
 `unknown-sender`). Chat names are not authenticated by the helper; the site's audit trail
 and voids are the safeguard, as for any operation.
 
@@ -1061,7 +1106,7 @@ within that limit. They use the group's add-on channel (`RAID` in a raid group, 
 named. A message with a higher prefix number is ignored with a notice that the add-on
 needs updating.
 
-The add-on cannot check that a sender is an officer (the snapshot carries no roster).
+The add-on cannot check that a sender is an officer (the snapshot's roster, 3.1, carries no ranks or officer roles).
 It accepts messages only from members of the group; the site's sender check
 (section 7.2) is the authority when the records are uploaded.
 
