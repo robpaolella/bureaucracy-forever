@@ -5,13 +5,14 @@ const mocks = vi.hoisted(() => ({
   signup: { findMany: vi.fn(), createMany: vi.fn(), deleteMany: vi.fn() }, raidCore: { findMany: vi.fn() }, reserve: { findMany: vi.fn() },
   user: { findMany: vi.fn() }, raidSeries: { findMany: vi.fn() },
   application: { findMany: vi.fn(), updateMany: vi.fn() }, interview: { findMany: vi.fn(), updateMany: vi.fn() }, botRequest: { findUnique: vi.fn(), create: vi.fn() },
-  enqueue: vi.fn(), enabled: vi.fn(), refresh: vi.fn(), settle: vi.fn(),
+  enqueue: vi.fn(), enabled: vi.fn(), refresh: vi.fn(), settle: vi.fn(), lockSlots: vi.fn(),
 }));
 vi.mock('server-only', () => ({}));
 vi.mock('@/lib/db', () => ({ db: { ...mocks, $transaction: async (fn: (tx: typeof mocks) => unknown) => fn(mocks) } }));
 vi.mock('@/lib/character-level-refresh', () => ({ refreshCharacterLevels: mocks.refresh }));
 vi.mock('@/lib/outbox', () => ({ enqueue: mocks.enqueue }));
 vi.mock('@/lib/signup-fill', () => ({ settleSignups: mocks.settle }));
+vi.mock('@/lib/character-switch', () => ({ lockRaidSlots: mocks.lockSlots }));
 vi.mock('@/lib/flags', async () => ({ ...(await vi.importActual<typeof import('@/lib/flags')>('@/lib/flags')), lootEnabled: mocks.enabled }));
 import { runTick } from './tick';
 
@@ -285,7 +286,11 @@ describe('tick roster rows (step 1b): only core members are listed unanswered (S
 
   it('tops up a future raid with a row for each core member who has none, and for nobody else', async () => {
     setUp([future(['core', 'trial'], [])]);
+    // Read again under the raid's slot lock.
+    mocks.raidCore.findMany.mockResolvedValue([{ userId: 'core' }, { userId: 'trial' }]);
+    mocks.signup.findMany.mockResolvedValue([]);
     const counts = await runTick(now);
+    expect(mocks.lockSlots).toHaveBeenCalledExactlyOnceWith(mocks, 'future');
     expect(mocks.signup.createMany).toHaveBeenCalledExactlyOnceWith({ data: [expect.objectContaining({ raidId: 'future', userId: 'core' }), expect.objectContaining({ raidId: 'future', userId: 'trial' })], skipDuplicates: true });
     expect(counts.rosterAdded).toBe(2);
   });

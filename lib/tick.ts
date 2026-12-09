@@ -4,6 +4,7 @@ import { db } from '@/lib/db';
 import type { Prisma } from '@/lib/generated/prisma/client';
 import { coreCandidates } from '@/lib/core-list';
 import { enqueue } from '@/lib/outbox';
+import { lockRaidSlots } from '@/lib/character-switch';
 import { settleSignups } from '@/lib/signup-fill';
 import { locksAtFor, parseRequirements } from '@/lib/raids';
 import { fitTitleAddition, instanceName, isRosterRank, missingOccurrences, occurrences } from '@/lib/series';
@@ -124,10 +125,16 @@ export async function runTick(now = new Date()): Promise<TickCounts> {
   for (const raid of future) {
     const coreIds = new Set(raid.core.map((c) => c.userId));
     const have = new Set(raid.signups.map((s) => s.userId));
-    const missing = roster.filter((u) => coreIds.has(u) && !have.has(u));
-    if (missing.length > 0) {
-      await db.signup.createMany({ data: (await rosterSignups(missing)).map((signup) => ({ raidId: raid.id, ...signup })), skipDuplicates: true });
-      counts.rosterAdded += missing.length;
+    if (roster.some((u) => coreIds.has(u) && !have.has(u))) {
+      // Read again under the slot lock an officer's Remove takes, so a member removed since the read gets no row (#757).
+      counts.rosterAdded += await db.$transaction(async (tx) => {
+        await lockRaidSlots(tx, raid.id);
+        const core = new Set((await tx.raidCore.findMany({ where: { raidId: raid.id }, select: { userId: true } })).map((c) => c.userId));
+        const signedUp = new Set((await tx.signup.findMany({ where: { raidId: raid.id }, select: { userId: true } })).map((s) => s.userId));
+        const missing = roster.filter((u) => core.has(u) && !signedUp.has(u));
+        if (missing.length > 0) await tx.signup.createMany({ data: (await rosterSignups(missing)).map((signup) => ({ raidId: raid.id, ...signup })), skipDuplicates: true });
+        return missing.length;
+      }, { isolationLevel: 'ReadCommitted' });
     }
     const gone = raid.signups.filter((s) => s.standing === 'ROSTER' && s.response === null && s.movedOffAt === null && (!rosterSet.has(s.userId) || !coreIds.has(s.userId))).map((s) => s.userId);
     if (gone.length > 0) {

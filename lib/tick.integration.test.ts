@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Pool } from 'pg';
 import { PrismaPg } from '@prisma/adapter-pg';
-import { PrismaClient } from '@/lib/generated/prisma/client';
+import { PrismaClient, type Prisma } from '@/lib/generated/prisma/client';
 
 const state = vi.hoisted(() => ({ db: null as unknown as PrismaClient }));
 vi.mock('server-only', () => ({}));
@@ -11,7 +11,8 @@ vi.mock('@/lib/db', () => ({ get db() { return state.db; } }));
 vi.mock('@/lib/flags', () => ({ lootEnabled: () => false, openUntilStart: () => false }));
 import { notifyVoiceJoin, runTick } from './tick';
 import { GET as BOT_SIGNUPS } from '@/app/api/bot/raids/[id]/signups/route';
-import { withdrawSignup } from './character-switch';
+import { removeSignup, withdrawSignup } from './character-switch';
+import { settleSignups } from './signup-fill';
 import { refreshCharacterLevels } from './character-level-refresh';
 import type { ArmoryClient, ArmoryResult } from './armory';
 
@@ -201,6 +202,74 @@ describe.skipIf(process.env.TICK_INTEGRATION !== '1')('interview tick steps on P
     });
   });
 
+  describe("the tick's core rows and an officer's Remove (#757)", () => {
+    const now = new Date('2099-05-30T12:00:00.000Z');
+    const row = (userId: string) => db.signup.findUnique({ where: { raidId_userId: { raidId: 'rr', userId } } });
+    beforeEach(async () => {
+      await db.raid.deleteMany();
+      for (const n of ['core', 'other']) {
+        await db.user.create({ data: { id: `r-${n}`, discordId: `d-${n}`, discordName: n, rank: 'RAIDER', inGuild: true, characters: { create: { id: `rc-${n}`, name: `Sample ${n}`, class: 'PRIEST', spec: 'Holy', raidRole: 'HEALER', isMain: true, rank: 'RAIDER' } } } });
+      }
+      await db.raid.create({ data: { id: 'rr', name: 'Roster raid', startsAt: new Date('2099-06-03T20:00:00.000Z'), locksAt: new Date('2099-06-03T18:00:00.000Z'), requirements: { healer: 1 }, core: { create: { userId: 'r-core', characterId: 'rc-core' } } } });
+    });
+    /** A transaction that runs `step`, then stays open until released. */
+    function holdOpen(step: (tx: Prisma.TransactionClient) => Promise<unknown>) {
+      let ran!: () => void, release!: () => void;
+      const ready = new Promise<void>((resolve) => { ran = resolve; });
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      const done = db.$transaction(async (tx) => { await step(tx); ran(); await gate; }, { timeout: 10_000 });
+      return { ready, release, done };
+    }
+    /** Resolves once some query waits on another transaction's lock. */
+    async function blocked() {
+      for (let attempt = 0; attempt < 250; attempt++) {
+        const r = await pool.query('SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0) AS waiting');
+        if (r.rows[0].waiting) return;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    }
+
+    it('a Remove committing after the tick read the core list leaves the removed member no row', async () => {
+      // The Remove has deleted the core entry but not committed when the tick reads the raid.
+      const removal = holdOpen((tx) => removeSignup(tx, { raidId: 'rr', userId: 'r-core' }));
+      await removal.ready;
+      const tick = runTick(now);
+      await Promise.race([tick, blocked()]);
+      removal.release();
+      await removal.done;
+      await tick;
+      expect(await db.raidCore.count({ where: { raidId: 'rr' } })).toBe(0);
+      expect(await row('r-core')).toBeNull();
+    });
+    it('a settle holding the raid waits the tick out, and the tick adds the row after it', async () => {
+      await db.signup.create({ data: { raidId: 'rr', userId: 'r-other', response: 'ACCEPT', source: 'WEB' } });
+      const settle = holdOpen((tx) => settleSignups(tx, ['r-other'], async () => {}, { now }));
+      await settle.ready;
+      const tick = runTick(now);
+      await Promise.race([tick, blocked()]);
+      settle.release();
+      await Promise.all([settle.done, tick]);
+      expect(await row('r-core')).toMatchObject({ response: null, standing: 'ROSTER', characterId: 'rc-core' });
+    });
+    it('a settle arriving while the tick holds the raid waits for it', async () => {
+      await db.signup.create({ data: { raidId: 'rr', userId: 'r-other', response: 'ACCEPT', source: 'WEB' } });
+      // The tick has its slot lock and has added the row, uncommitted, when the settle starts.
+      let reached!: () => void, release!: () => void;
+      const paused = new Promise<void>((resolve) => { reached = resolve; });
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      state.db = db.$extends({ query: { signup: { async createMany({ args, query }) { const result = await query(args); reached(); await gate; return result; } } } }) as unknown as PrismaClient;
+      try {
+        const tick = runTick(now);
+        await paused;
+        state.db = db;
+        const settle = db.$transaction((tx) => settleSignups(tx, ['r-other'], async () => {}, { now }), { timeout: 10_000 });
+        await Promise.race([settle, blocked()]);
+        release();
+        await Promise.all([tick, settle]);
+      } finally { state.db = db; }
+      expect(await row('r-core')).toMatchObject({ response: null, standing: 'ROSTER' });
+    });
+  });
   describe('character levels', () => {
     const now = new Date('2099-06-01T12:00:00.000Z');
     const ago = (ms: number) => new Date(now.getTime() - ms);
