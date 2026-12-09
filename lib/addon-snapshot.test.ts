@@ -114,6 +114,12 @@ describe('buildSnapshot', () => {
     expect(Object.values(noBoss).concat(Object.values(bank)).includes(null as never)).toBe(false);
   });
 
+  it('gives a loot council baseline award its winner and no roll', () => {
+    const input = sample();
+    input.awards = [{ id: 'a1', requestKey: 'aw-3c9k2m9q', bossId: 'lb_trash', itemId: 1, characterName: 'Dee Holt', userId: 'u_dee', method: 'LOOT_COUNCIL', roll: null, voidedAt: null }];
+    expect(buildSnapshot(input).awards).toEqual([{ key: 'aw-3c9k2m9q', boss: 'lb_trash', item: 1, char: 'Dee Holt', user: 'u_dee', method: 'LOOT_COUNCIL', voided: false }]);
+  });
+
   it('still gives bosses, items and baseline awards when nobody reserved', () => {
     const snap = buildSnapshot({ ...sample(), reserves: [] });
     expect(snap.reserves).toEqual({});

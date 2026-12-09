@@ -208,6 +208,16 @@ describe.skipIf(process.env.ADDON_BATCH_INTEGRATION !== '1')('writing add-on ope
     expect(await awards()).toMatchObject([{ characterId: null, characterName: null, userId: null, method: 'DISENCHANT_BANK' }]);
   });
 
+  it('records loot council with its winner and no roll, from the helper and from Import awards', async () => {
+    const council = { ...AWARD, method: 'LOOT_COUNCIL', roll: undefined };
+    expect(statuses(await write([council]))).toEqual(['recorded']);
+    expect(statuses(await write([{ ...council, id: 'aw-3c9k2m9q', char: 'Bo Marsh', user: 'u_bo' }], { via: 'import' }))).toEqual(['recorded']);
+    expect(await awards()).toMatchObject([
+      { requestKey: 'aw-3c9k2m9q', characterName: 'Bo Marsh', userId: 'u_bo', method: 'LOOT_COUNCIL', roll: null },
+      { requestKey: AWARD.id, characterName: 'Ana Vale', userId: 'u_ana', method: 'LOOT_COUNCIL', roll: null },
+    ]);
+  });
+
   it('refuses a replace whose new award can\'t be recorded, whether its original is held or not, and holds nothing', async () => {
     const bad = { ...REPLACE, award: { ...NEW_AWARD, item: 17011 } };
     expect(statuses(await write([bad]))).toEqual(['item-not-forever']);

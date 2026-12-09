@@ -148,7 +148,7 @@ enum ReserveKind {
   SR
 }
 
-/// How a drop was handed out. DISENCHANT_BANK has no character.
+/// How a drop was handed out. DISENCHANT_BANK has no character; LOOT_COUNCIL has no roll.
 enum LootMethod {
   HR
   SR
@@ -156,6 +156,7 @@ enum LootMethod {
   OFF_SPEC
   OPEN_ROLL
   DISENCHANT_BANK
+  LOOT_COUNCIL
 }
 
 /// Where an award came from: typed into the loot log, or sent by the loot add-on.

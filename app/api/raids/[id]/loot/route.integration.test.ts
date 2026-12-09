@@ -71,6 +71,13 @@ describe.skipIf(process.env.UNLISTED_DROP_INTEGRATION !== '1')('recording an unl
     awards: await db.lootAward.count({ where: { itemId: 231044 } }),
   });
 
+  it('records loot council with its winner and no roll, and refuses one with a roll', async () => {
+    const council = { itemId: 1, bossId: 'boss', characterId: 'char', method: 'LOOT_COUNCIL' };
+    expect((await record({ ...council, roll: 64 })).status).toBe(400);
+    expect((await record(council)).status).toBe(201);
+    expect(await db.lootAward.findMany({ select: { characterId: true, characterName: true, method: true, roll: true } })).toEqual([{ characterId: 'char', characterName: 'Notary', method: 'LOOT_COUNCIL', roll: null }]);
+  });
+
   it('adds the item to the boss’s table and records it', async () => {
     const res = await record(UNLISTED);
     expect(res.status).toBe(201);
