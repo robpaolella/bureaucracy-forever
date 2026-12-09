@@ -53,3 +53,12 @@ Local run (evidence `/tmp/verify-guild-U4kTe4`, Doctor and Cleanup PASS): dev of
 ## #756 extra: the pre-save note on the officer's own row
 `ChangeBringing` no longer says "<name> keeps a slot, so DPS will be over by 1" when `mine`: the member rules
 take the slot, and the "Give up your … slot?" warning on Save says so. Component test added.
+
+## Baseline manifest (package base)
+Base `package/713-signup-role`, compared with `origin/main` at `70d0c4ba6535a31537168d6e9be705e37dcb545e`.
+No main captures: every state here is new in this package, so main has nothing to show.
+| State | On main | Captures here |
+| --- | --- | --- |
+| Officer Change control on roster/stand-by rows (before start) | new in this package: `components/raid/ChangeBringing.tsx` is not on main | `before-start-{390,1440}.png` |
+| The same page once the raid has started | new: no Change existed on main; Move to stand-by and Remove are as on main | `after-start-{390,1440}.png` |
+| Core officer's own-row role change: "Give up your core slot?" | the window exists on main (`GiveUpSlotModal`) for members; the full-role core wording and the officer entry are new | `own-warn-core-{390,1440}.png`, `after-keep-1440.png`, `after-confirm-*` |
