@@ -192,6 +192,22 @@ describe.skipIf(process.env.OFFICER_CHANGE_INTEGRATION !== '1')('officer changes
     expect(await jobs('raid.signup.changed')).toEqual([]);
   });
 
+  it('warns a core officer changing their own row into a full role with the core wording; Confirm gives up the core slot, with no DM', async () => {
+    await db.raidCore.create({ data: { raidId: 'raid', characterId: 'c9', userId: 'u9' } });
+    await seed(9, { standing: 'ROSTER', queuedAt: at(100) });
+    await seed(3, { standing: 'ROSTER', queuedAt: at(100) });
+    const res = await officer(9, { role: 'dps' });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "Switching to DPS gives up your core slot with Sample Nine. DPS are full, so you'll go on stand-by for DPS, and the core slot won't come back if you change your mind.", needsConfirm: true });
+    // Keep my slot sends nothing: the row and the hold are as they were.
+    expect(await row(9)).toMatchObject({ standing: 'ROSTER', chosenRole: null });
+    expect(await db.raidCore.findFirstOrThrow({ where: { userId: 'u9' } })).toMatchObject({ releasedAt: null });
+    expect((await officer(9, { role: 'dps', confirm: true })).status).toBe(200);
+    expect(await row(9)).toMatchObject({ standing: 'BENCH', chosenRole: 'DPS' });
+    expect(await db.raidCore.findFirstOrThrow({ where: { userId: 'u9' } })).toMatchObject({ releasedAt: expect.any(Date) });
+    expect(await jobs('raid.signup.changed')).toEqual([]);
+  });
+
   it('refuses a member sending forUserId', async () => {
     await seed(1, { standing: 'ROSTER', queuedAt: at(100) });
     expect((await change(2, 1, { role: 'dps' })).status).toBe(403);

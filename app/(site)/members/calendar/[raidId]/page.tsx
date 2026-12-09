@@ -120,8 +120,11 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
   ]);
   if (!raid) notFound();
 
-  // Officers' "Change" needs each row member's characters; a member's page never loads them.
-  const rowCharacterList = officer
+  const now = new Date();
+  // Officers' "Change" needs each row member's characters; a member's page never loads them. It closes at the start time
+  // (the server refuses a change then, SYNC-SPEC §7) and on a raid marked done, so neither is loaded after that.
+  const changeOpen = officer && raid.status !== 'DONE' && now.getTime() < raid.startsAt.getTime();
+  const rowCharacterList = changeOpen
     ? await db.character.findMany({
         where: { userId: { in: raid.signups.map((s) => s.userId) } },
         select: { userId: true, id: true, name: true, class: true, raidRole: true, level: true, levelCheckedAt: true },
@@ -129,7 +132,6 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
       })
     : [];
 
-  const now = new Date();
   const holdOf = new Map(raid.core.map((c) => [c.userId, c]));
   // A core member holds a slot in the core character's role until they answer, whether or not they have a sign-up row.
   const toRow = (s: (typeof raid.signups)[number]): DetailRow => {
@@ -140,7 +142,7 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
       userId: s.userId,
       signupId: s.id,
       characterId: main?.id ?? null,
-      characters: rowCharacters(officer, rowCharacterList.filter((c) => c.userId === s.userId)),
+      characters: rowCharacters(changeOpen, rowCharacterList.filter((c) => c.userId === s.userId)),
       name: s.user.discordName,
       character: main?.name ?? null,
       wowClass: (main?.class.toLowerCase() as WowClass | undefined) ?? null,

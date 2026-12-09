@@ -111,6 +111,13 @@ describe('ChangeBringing window', () => {
     expect(note()).toBe('DPS are full. docket keeps a slot, so DPS will be over by 1.');
   });
 
+  it('on the officer\'s own row does not promise to keep the slot in a full role', async () => {
+    await render({ mine: true });
+    await open();
+    await click(roleButton('DPS'));
+    expect(note()).toBe('');
+  });
+
   it('says nothing about a role with room, or the role it is already in', async () => {
     await render();
     await open();

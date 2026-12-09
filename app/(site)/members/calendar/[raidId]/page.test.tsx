@@ -173,6 +173,41 @@ describe('the role a sign-up counts in (#716)', () => {
   });
 });
 
+describe("officers' Change closes at the start time and on a raid marked done (#758)", () => {
+  const MIN = 60_000;
+  // The roster rows draw Change only for a row that has its member's characters (canChangeBringing), and the static page
+  // renders it behind Manage sign-ups, so the gate is seen where the page loads and passes the characters.
+  const druid = { userId: 'u1', id: 'd1', name: 'Quill Case', class: 'DRUID', raidRole: 'RANGED', level: 60, levelCheckedAt: new Date() };
+  const setup = (over: Record<string, unknown>) => {
+    viewer(9, 'officer');
+    mocks.characters.mockResolvedValue([druid, { ...druid, id: 'd2', name: 'Ink Well', class: 'MAGE' }]);
+    mocks.raid.mockResolvedValue(pageRaid({ signups: [signup(1)], ...over }));
+  };
+
+  it('loads the characters Change needs before the start', async () => {
+    setup({ startsAt: new Date(Date.now() + 5 * MIN) });
+    await render();
+    expect(mocks.characters).toHaveBeenCalledOnce();
+  });
+
+  it.each([['at the start time', 0], ['after the start, before the scheduled end', -30], ['after the end', -240]])('gives Change no characters %s', async (_, minutes) => {
+    // Date alone is frozen so "now" is exactly the start in the first case.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const startsAt = new Date(Date.now() + minutes * MIN);
+      setup({ startsAt, locksAt: new Date(startsAt.getTime() - 120 * MIN), status: 'LOCKED' });
+      await render();
+      expect(mocks.characters).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('gives Change no characters on a raid marked done before its scheduled end', async () => {
+    setup({ startsAt: new Date(Date.now() + 5 * MIN), status: 'DONE' });
+    await render();
+    expect(mocks.characters).not.toHaveBeenCalled();
+  });
+});
+
 describe("officers' Change needs each row member's characters (#720)", () => {
   it("loads every row member's characters for an officer, and never for a member", async () => {
     mocks.raid.mockResolvedValue(pageRaid({ signups: [signup(1), signup(2)] }));
