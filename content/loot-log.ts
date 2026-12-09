@@ -8,6 +8,7 @@ export const METHOD_LABEL: Record<LootMethod, string> = {
   OFF_SPEC: 'Off spec',
   OPEN_ROLL: 'Open roll',
   DISENCHANT_BANK: 'Disenchant / bank',
+  LOOT_COUNCIL: 'Loot council',
 };
 
 export const LOOT_LOG = {

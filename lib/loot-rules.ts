@@ -12,10 +12,12 @@ import { openUntilStart } from '@/lib/flags';
 import type { RaidResponse } from '@/lib/raids';
 
 export type ReserveKind = 'HR' | 'SR';
-export type LootMethod = 'HR' | 'SR' | 'MAIN_SPEC' | 'OFF_SPEC' | 'OPEN_ROLL' | 'DISENCHANT_BANK';
-export const LOOT_METHODS: readonly LootMethod[] = ['HR', 'SR', 'MAIN_SPEC', 'OFF_SPEC', 'OPEN_ROLL', 'DISENCHANT_BANK'];
+export type LootMethod = 'HR' | 'SR' | 'MAIN_SPEC' | 'OFF_SPEC' | 'OPEN_ROLL' | 'DISENCHANT_BANK' | 'LOOT_COUNCIL';
+export const LOOT_METHODS: readonly LootMethod[] = ['HR', 'SR', 'MAIN_SPEC', 'OFF_SPEC', 'OPEN_ROLL', 'DISENCHANT_BANK', 'LOOT_COUNCIL'];
 /** Methods officers can select for new loot-log records. Legacy records still use LOOT_METHODS. */
-export const LOOT_LOG_METHODS: readonly LootMethod[] = ['HR', 'SR', 'OPEN_ROLL', 'DISENCHANT_BANK'];
+export const LOOT_LOG_METHODS: readonly LootMethod[] = ['HR', 'SR', 'OPEN_ROLL', 'LOOT_COUNCIL', 'DISENCHANT_BANK'];
+/** Loot council decides without a roll, so a roll sent with it is refused. */
+export const NO_ROLL = 'Loot council has no roll.';
 export type ItemSource = 'CLASSIC' | 'FOREVER';
 
 export type Refusal = { ok: false; status: 403 | 404 | 409; reason: string };
@@ -242,7 +244,8 @@ export type AwardRequest = AwardInput & { fromWowhead: boolean; requestKey: stri
 type Parsed<T> = { ok: true; value: T } | { ok: false; error: string };
 
 /**
- * The loot log's record form. Rolls are /roll 1–100; disenchant/bank has no character.
+ * The loot log's record form. Rolls are /roll 1–100; disenchant/bank has no character and
+ * loot council no roll.
  * An unlisted drop sends `itemRef` (a Forever link or id) instead of `itemId`, and must name
  * the boss and carry a `requestKey`; any record may carry one.
  */
@@ -261,6 +264,7 @@ export function parseAwardInput(body: unknown): Parsed<AwardRequest> | { ok: fal
   if (method !== 'DISENCHANT_BANK' && !characterId) return { ok: false, error: 'Pick who won it.' };
   let roll: number | null = null;
   if (b.roll !== undefined && b.roll !== null && b.roll !== '') {
+    if (method === 'LOOT_COUNCIL') return { ok: false, error: NO_ROLL };
     roll = num(b.roll);
     if (!Number.isInteger(roll) || roll < 1 || roll > 100) return { ok: false, error: 'A roll is 1 to 100.' };
   }

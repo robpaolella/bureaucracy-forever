@@ -4,7 +4,7 @@
  * raid's keyed awards and receipts into a LootState, passes each operation through
  * applyOperation, and saves the changes it returns in the same order.
  */
-import { LOOT_METHODS, parseRequestKey, type LootMethod } from '@/lib/loot-rules';
+import { LOOT_METHODS, NO_ROLL, parseRequestKey, type LootMethod } from '@/lib/loot-rules';
 
 export const FORMAT_VERSION = 1;
 export type SiteEnv = 'production' | 'staging';
@@ -59,6 +59,7 @@ export function parseOperation(input: unknown): Parsed {
     if (method !== 'DISENCHANT_BANK' && !char) return { ok: false, error: 'Bad character.' };
     const user = method === 'DISENCHANT_BANK' || absent(o.user) ? null : text(o.user);
     if (user === null && char && !absent(o.user)) return { ok: false, error: 'Bad user.' };
+    if (method === 'LOOT_COUNCIL' && !absent(o.roll)) return { ok: false, error: NO_ROLL };
     if (!absent(o.roll) && !(Number.isInteger(o.roll) && (o.roll as number) >= 1 && (o.roll as number) <= 100)) return { ok: false, error: 'A roll is 1 to 100.' };
     const note = optionalText(o.note);
     if (note === undefined) return { ok: false, error: 'Bad note.' };

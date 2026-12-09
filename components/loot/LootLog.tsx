@@ -135,7 +135,7 @@ export function LootLog({ raidId, templateId, templateName, table, reserves, can
     const isDisenchant = disenchant || method === 'DISENCHANT_BANK';
     const added = found !== null;
     if (added && requestKey.current?.itemId !== itemId) requestKey.current = { itemId, key: crypto.randomUUID() };
-    const common = { bossId: bossId || null, characterId: isDisenchant ? null : winner, method: isDisenchant ? 'DISENCHANT_BANK' : method, roll: isDisenchant ? null : roll, note };
+    const common = { bossId: bossId || null, characterId: isDisenchant ? null : winner, method: isDisenchant ? 'DISENCHANT_BANK' : method, roll: isDisenchant || method === 'LOOT_COUNCIL' ? null : roll, note };
     setBusy(true);
     const r = await send(`/api/raids/${raidId}/loot`, 'POST', added ? { ...common, itemRef: String(itemId), requestKey: requestKey.current?.key } : { ...common, itemId }, added ? UNLISTED_SAVE_TIMEOUT_MS : undefined);
     setBusy(false);
@@ -294,9 +294,11 @@ export function LootLog({ raidId, templateId, templateName, table, reserves, can
                         ))}
                       </select>
                     </Field>
-                    <Field label={LOOT_LOG.roll}>
-                      <Input type="number" inputMode="numeric" min={1} max={100} value={roll} disabled={busy} onChange={(e) => setRoll(e.target.value)} />
-                    </Field>
+                    {method !== 'LOOT_COUNCIL' && (
+                      <Field label={LOOT_LOG.roll}>
+                        <Input type="number" inputMode="numeric" min={1} max={100} value={roll} disabled={busy} onChange={(e) => setRoll(e.target.value)} />
+                      </Field>
+                    )}
                   </>
                 )}
                 <Field label={LOOT_LOG.method}>
