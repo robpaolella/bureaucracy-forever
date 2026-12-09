@@ -190,6 +190,13 @@ describe("officers' Change closes at the start time and on a raid marked done (#
     expect(mocks.characters).toHaveBeenCalledOnce();
   });
 
+  it.each([['by the clock', { status: 'SCHEDULED' }], ['by the tick', { status: 'LOCKED' }]])('keeps Change once sign-ups have closed %s, until the start (#762)', async (_, over) => {
+    const startsAt = new Date(Date.now() + 90 * MIN);
+    setup({ startsAt, locksAt: new Date(startsAt.getTime() - 120 * MIN), lockInHours: 2, ...over });
+    await render();
+    expect(mocks.characters).toHaveBeenCalledOnce();
+  });
+
   it.each([['at the start time', 0], ['after the start, before the scheduled end', -30], ['after the end', -240]])('gives Change no characters %s', async (_, minutes) => {
     // Date alone is frozen so "now" is exactly the start in the first case.
     vi.useFakeTimers({ toFake: ['Date'] });

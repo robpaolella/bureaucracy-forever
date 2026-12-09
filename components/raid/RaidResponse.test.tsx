@@ -104,7 +104,7 @@ describe('RaidResponseControl character choice', () => {
     fetcher.mockResolvedValue(response(409, { error: 'Sign-ups are locked.' }));
     await render(); await choose('alt');
     expect(host.querySelector('select')).toBeNull();
-    expect(host.textContent).toContain('You answered Accept');
+    expect(host.textContent).toContain('You answered Accepted');
     expect(host.textContent).toContain('Bringing Redtape');
     expect(host.textContent).toContain('Sign-ups are locked.');
   });
