@@ -284,7 +284,7 @@ describe.skipIf(process.env.CHARACTER_SWITCH_INTEGRATION !== '1')('character swi
     const OVERLAP = "You're also core in other, Mon, Jun 1 · 1:00 PM guild time. It overlaps this raid, so you may not make both.";
     const HOUR = 3_600_000;
     const put = (body: object, id = 'raid') => answer(new Request('http://localhost', { method: 'PUT', body: JSON.stringify(body) }), { params: Promise.resolve({ id }) });
-    const snapshot = async () => ({ signups: await db.signup.findMany({ orderBy: { id: 'asc' } }), jobs: await db.outboxJob.count() });
+    const snapshot = async () => ({ signups: await db.signup.findMany({ orderBy: { id: 'asc' } }), reserves: await db.reserve.findMany({ orderBy: { id: 'asc' } }), cores: await db.raidCore.findMany({ orderBy: { id: 'asc' } }), jobs: await db.outboxJob.findMany({ orderBy: { id: 'asc' } }) });
     const core = (raidId: string, data: Partial<Prisma.RaidCoreUncheckedCreateInput> = {}) => db.raidCore.create({ data: { raidId, userId: 'member', characterId: 'main', ...data } });
     const raidAt = (id: string, startsAt: Date, data: Partial<Prisma.RaidUncheckedCreateInput> = {}) => db.raid.create({ data: { id, name: id, startsAt, locksAt: startsAt, requirements: {}, ...data } });
     beforeEach(async () => { await db.signup.deleteMany(); });
@@ -299,7 +299,13 @@ describe.skipIf(process.env.CHARACTER_SWITCH_INTEGRATION !== '1')('character swi
         expect(await snapshot()).toEqual(before);
       }
       await db.signup.create({ data: { raidId: 'other', userId: 'member', characterId: 'main', response: 'ACCEPT', source: 'WEB' } });
-      expect((await put({ response: 'accept' })).status).toBe(409);
+      for (const response of ['accept', 'tentative']) {
+        const before = await snapshot();
+        const res = await put({ response });
+        expect(res.status).toBe(409);
+        expect(await res.json()).toEqual({ error: OVERLAP, needsConfirm: true, overlap: true });
+        expect(await snapshot()).toEqual(before);
+      }
       expect(await db.signup.count({ where: { raidId: 'raid' } })).toBe(0);
     });
     it('saves the answer once confirmed', async () => {
