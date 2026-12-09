@@ -174,6 +174,18 @@ describe.skipIf(process.env.TICK_INTEGRATION !== '1')('interview tick steps on P
       expect(await db.signup.findUniqueOrThrow({ where: { raidId_userId: { raidId: 'rr', userId: 'r-core' } } })).toMatchObject({ standing: 'ROSTER', response: null });
     });
 
+    it("a non-core member an officer moved to stand-by is not left as a No response row after withdrawing, so the bot's list never returns them", async () => {
+      await members();
+      await db.signup.create({ data: { raidId: 'rr', userId: 'r-other', standing: 'BENCH', response: 'ACCEPT', movedOffAt: now, queuedAt: now, source: 'WEB' } });
+      await db.$transaction((tx) => withdrawSignup(tx, 'rr', 'r-other', null));
+      await runTick(now);
+      const officer = (await db.user.findUniqueOrThrow({ where: { id: 'r-officer' } })).discordId;
+      const other = (await db.user.findUniqueOrThrow({ where: { id: 'r-other' } })).discordId;
+      const res = await BOT_SIGNUPS(new Request(`http://localhost/api/bot/raids/rr/signups?byDiscordId=${officer}`, { headers: { authorization: `Bearer ${SECRET}` } }), { params: Promise.resolve({ id: 'rr' }) });
+      const { signups } = (await res.json()) as { signups: { discordId: string }[] };
+      expect(signups.find((s) => s.discordId === other)).toBeUndefined();
+    });
+
     it("the bot's signups list returns an unanswered core member and no unanswered non-core member (so /broadcast No response matches only core)", async () => {
       await members();
       await db.signup.create({ data: { raidId: 'rr', userId: 'r-other', standing: 'ROSTER', source: 'WEB' } });

@@ -355,9 +355,9 @@ async function placeSignup(tx: Tx, raidId: string, userId: string, before: SlotR
 }
 
 /**
- * Withdrawing an answer (SYNC-SPEC §7): a core member's row, or one an officer moved off, goes back
- * to ROSTER with no answer (`movedOffAt` kept, so the move-off holds); anyone else's row goes, so
- * nobody else is left unanswered (§14). A core hold stays, unanswered again, before lock-in and ends (`NO_ANSWER`) after it.
+ * Withdrawing an answer (SYNC-SPEC §7): a core member's row goes back to ROSTER with no answer;
+ * anyone else's row goes, an officer's move-off included, so nobody who isn't core is left
+ * unanswered (§14). A core hold stays, unanswered again, before lock-in and ends (`NO_ANSWER`) after it.
  * A slot it held fills.
  * Call under the member's sign-up lock.
  */
@@ -366,7 +366,7 @@ export async function withdrawSignup(tx: Tx, raidId: string, userId: string, set
   const before = await ownRow(tx, raidId, userId);
   if (!before) return;
   const hold = await ownHold(tx, raidId, userId);
-  if (hold || before.movedOffAt) {
+  if (hold) {
     await tx.signup.update({ where: { id: before.id }, data: { standing: 'ROSTER', response: null, reason: null, setByUserId, source: 'WEB' } });
   } else {
     await tx.signup.delete({ where: { id: before.id } });

@@ -344,7 +344,7 @@ What each sign-up row means from 609 (the rules are in §7):
 |---|---|
 | `ROSTER`, `ACCEPT` | Holds a slot |
 | `ROSTER`, `TENTATIVE` | Holds a slot: a core member whose hold is active, or someone an officer moved in |
-| `ROSTER`, `null` | A roster-rank member who hasn't answered, or anyone an officer moved off who withdrew (`movedOffAt` set, §7); holds no slot (a core character's held slot lives on `RaidCore`) |
+| `ROSTER`, `null` | A core member who hasn't answered (**changed (731):** before, any roster-rank member, or anyone an officer moved off who withdrew, §7); holds no slot (a core character's held slot lives on `RaidCore`) |
 | `ROSTER`, `ABSENT` | Declined; holds no slot |
 | `BENCH`, `ACCEPT` or `TENTATIVE` | On **stand-by** |
 
@@ -930,7 +930,7 @@ same tick step gives an unanswered `ROSTER` row (`response null`) to each roster
 the next tick. It also deletes the unanswered `ROSTER` rows (`response null`, `movedOffAt null`) of
 every member with no `RaidCore` row on the raid. Answered rows, Absent rows, rows an officer moved off
 and the row of a core member whose hold was released are never touched, and past, cancelled and
-`LOCKED` raids are not changed. A non-core member who withdraws their answer has their row deleted
+`LOCKED` raids are not changed. A non-core member who withdraws their answer has their row deleted, an officer's move off included,
 instead of reset to unanswered; a core member's withdraw still resets it (§7, Who answers). Nothing
 else changes, so a missed or doubled tick changes only timing.
 
@@ -965,12 +965,11 @@ https://github.com/robpaolella/bureaucracy-forever/issues/713.
   recorded, shown as "set by X"), and an officer answering for someone follows the same rules
   as the member, without the go-ahead.
 - Withdrawing an answer (the site's Undo, `response: null`) sets a core member's row to
-  `ROSTER` + `null` and deletes anyone else's row, except a row with `movedOffAt` set: that
-  one always stays, as `ROSTER` + `null` with `movedOffAt` kept, so an officer's move off
-  holds for the rest of the raid. **Changed (731):** before, a roster-rank member's row also
-  went back to unanswered; now only a core member's does, so nobody else is left listed without
-  an answer (§6). It never needs the go-ahead. A slot it gives up fills; for a core member, see
-  Core characters.
+  `ROSTER` + `null` and deletes anyone else's row. **Changed (731):** before, a roster-rank
+  member's row also went back to unanswered, and a row with `movedOffAt` set always stayed; now
+  only a core member's row stays, so nobody who isn't core is left listed without an answer (§6,
+  §14). An officer's move off lasts while the member's answer stands. It never needs the
+  go-ahead. A slot it gives up fills; for a core member, see Core characters.
 - Every response records `source` (WEB or DISCORD). Shown on every row on the web.
 
 **Slots and stand-by** (decisions 2–5, finding 3)
