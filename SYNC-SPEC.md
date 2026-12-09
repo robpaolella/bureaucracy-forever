@@ -1038,7 +1038,7 @@ https://github.com/robpaolella/bureaucracy-forever/issues/713.
   Moving off a core member ends their hold (`OFFICER`).
 - **New (734):** **Officers** may also remove anyone from a raid, from any list (roster, a core
   member who hasn't answered, stand-by, Absent), until it is marked done (`DONE`), so also after
-  it starts; a `DONE` or cancelled raid is refused (409 "This raid is over."). Officer route only,
+  it starts or ends; a `DONE` or cancelled raid is refused (409 "This raid is over."). Officer route only,
   `DELETE /api/raids/:id/signups/:userId` (401 signed out, 403 not an officer, 404 unknown raid or
   member, `200 { raidId, userId, removed }`). In one transaction, under the member's sign-up lock,
   the reserve tier lock and the raid slot lock, it deletes the member's sign-up on that raid, their
@@ -1821,8 +1821,9 @@ are in §13 Rendering, so the contract reads in one place.
    stand-by Accept moves up), that a core member's core slot ends for this raid only, how many loot
    reserves are deleted, and that they aren't told. **Remove** sends `DELETE
    /api/raids/:id/signups/:userId` (§7); a refusal shows inside the window. **Keep them**, Escape and
-   the backdrop write nothing. Unlike Add someone and the moves, Remove lasts until the raid is marked
-   done, so the **Manage sign-ups** switch stays on offer after the start, with only Remove left.
+   the backdrop write nothing. Unlike Add someone and the moves, which end with the raid, Remove lasts
+   until the raid is marked done, so the **Manage sign-ups** switch stays on offer after the raid ends,
+   with only Remove left.
    **New (713; reworked in 728):** the viewer's **Bringing** choice lists one line per
    character, "Name · Class", plus " · Level N" for a character known to be under level 60,
    with a **Role** choice under it showing only the brought character's roles (Tank, Healer,

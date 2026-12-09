@@ -222,9 +222,9 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
         Object.values(freeSlots(requirements, held, rows)).some((n) => n > 0),
       );
   const addable: Addable[] | null = officer && !past && !card.cancelled ? addableMembers(members, rows) : null;
-  // "Remove" lasts until the raid is marked done, past the start (SYNC-SPEC §9.5); its window names each member's reserves.
+  // "Remove" lasts until the raid is marked done, past its end (SYNC-SPEC §9.5); its window names each member's reserves.
   const remove: RemoveInfo | null = officer && !card.cancelled && raid.status !== 'DONE'
-    ? { started: past, reserves: Object.fromEntries((await db.reserve.groupBy({ by: ['userId'], where: { raidId: raid.id }, _count: { _all: true } })).map((g) => [g.userId, g._count._all])) }
+    ? { started: now.getTime() >= raid.startsAt.getTime(), reserves: Object.fromEntries((await db.reserve.groupBy({ by: ['userId'], where: { raidId: raid.id }, _count: { _all: true } })).map((g) => [g.userId, g._count._all])) }
     : null;
   const answered = rows.filter((r) => r.response !== null);
 

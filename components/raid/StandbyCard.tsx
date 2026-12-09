@@ -23,7 +23,7 @@ type Props = {
   officer: boolean;
   /** The viewer's own row is tinted and marked "(you)". */
   me?: string;
-  /** Officers get "Remove" on each row once Manage sign-ups is on, until the raid is marked done (also after it starts). */
+  /** Officers get "Remove" on each row once Manage sign-ups is on, until the raid is marked done (also after it ends). */
   remove?: RemoveInfo | null;
 };
 

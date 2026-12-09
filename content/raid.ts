@@ -45,7 +45,7 @@ export const OFFICER_ACTIONS = {
   headingManaging: 'Officer actions · Managing sign-ups',
   manage: 'Manage sign-ups',
   manageHint: 'Shows answer controls, moves and a × to remove someone on each row and on stand-by.',
-  manageHintStarted: 'Shows a × to remove someone on each row. Answers and moves closed when the raid started.',
+  manageHintEnded: 'Shows a × to remove someone on each row. Answers and moves closed when the raid ended.',
   edit: 'Edit raid',
   editTitle: 'Edit raid',
   save: 'Save changes',

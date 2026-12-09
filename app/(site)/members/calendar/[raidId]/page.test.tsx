@@ -200,8 +200,9 @@ it('has no No response list: a member with no answer and no core slot is not lis
 });
 
 describe('officers\' Remove lasts until the raid is marked done (#734)', () => {
-  const started = { startsAt: new Date(Date.now() - 3_600_000), locksAt: new Date(Date.now() - 3 * 3_600_000), status: 'LOCKED' };
-  it('offers Manage sign-ups after the start and reads the reserve counts', async () => {
+  // Ended (start plus 180 minutes is past), not yet marked done by the tick.
+  const started = { startsAt: new Date(Date.now() - 4 * 3_600_000), locksAt: new Date(Date.now() - 6 * 3_600_000), status: 'LOCKED' };
+  it('offers Manage sign-ups after the raid ends and reads the reserve counts', async () => {
     viewer(9, 'officer');
     mocks.raid.mockResolvedValue(pageRaid({ ...started, signups: [signup(1)] }));
     const html = await render();

@@ -45,7 +45,7 @@ type Props = {
   addable?: Addable[] | null;
   /** Officers only: each role's "over by N" (null for members, who never see it). */
   over?: Composition | null;
-  /** Officers get "Remove" on every row once Manage sign-ups is on, until the raid is marked done (also after it starts). Null otherwise. */
+  /** Officers get "Remove" on every row once Manage sign-ups is on, until the raid is marked done (also after it ends). Null otherwise. */
   remove?: RemoveInfo | null;
 };
 

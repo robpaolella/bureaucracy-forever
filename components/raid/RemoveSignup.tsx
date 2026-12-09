@@ -9,7 +9,7 @@ import type { DetailRow } from '@/lib/raid-detail';
 import { SAVE_FAILED } from '@/content/calendar';
 import { REMOVE } from '@/content/raid';
 
-/** What the page knows for "Remove": whether the raid has started (no stand-by moves up, nobody can answer again) and each member's reserve count. */
+/** What the page knows for "Remove": whether the raid has started (nobody on stand-by moves up any more, and members can't answer) and each member's reserve count. */
 export type RemoveInfo = { started: boolean; reserves: Record<string, number> };
 
 type Props = {

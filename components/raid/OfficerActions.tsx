@@ -28,7 +28,7 @@ type Props = {
   /** Loot is on, so Edit shows the Reserves allowed switch. */
   lootOn: boolean;
   openUntilStart?: boolean;
-  /** Manage sign-ups is offered: until the raid is marked done, past the start, when only "Remove" is left. Defaults to the raid being ahead. */
+  /** Manage sign-ups is offered: until the raid is marked done, past its end, when only "Remove" is left. Defaults to the raid not having ended. */
   manageable?: boolean;
 };
 
@@ -134,7 +134,7 @@ export function OfficerActions({ raid, past, threadUrl, fromSeries, template, te
           label={
             <span className="flex flex-col">
               <span className="font-semibold text-fg">{OFFICER_ACTIONS.manage}</span>
-              <span className="text-small text-fg-3">{past ? OFFICER_ACTIONS.manageHintStarted : OFFICER_ACTIONS.manageHint}</span>
+              <span className="text-small text-fg-3">{past ? OFFICER_ACTIONS.manageHintEnded : OFFICER_ACTIONS.manageHint}</span>
             </span>
           }
           checked={managing}
