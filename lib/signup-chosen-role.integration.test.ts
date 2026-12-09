@@ -164,11 +164,11 @@ describe.skipIf(process.env.CHOSEN_ROLE_INTEGRATION !== '1')('the role a sign-up
       filledBy: { character: 'Sample Two', name: 'Member 2', byOfficer: false } }]);
   });
 
-  it("an unanswered core hold counts in the core character's own role, whatever the sign-up chose", async () => {
+  it("an unanswered core hold still holds the core character's own role for placement but isn't counted", async () => {
     await db.raidCore.create({ data: { raidId: 'raid', characterId: 'c1', userId: 'u1' } });
     await seed(1, { response: null, chosenRole: 'TANK' });
     const [card] = await loadRaidCards(new Date(0), id(1));
-    expect(card.counts).toEqual({ tank: 0, healer: 1, melee: 0, ranged: 0 });
+    expect(card.counts).toEqual({ tank: 0, healer: 0, melee: 0, ranged: 0 });
     // The Healer slot is held, so the Priest waits; the Tank slot is free for the Warrior.
     expect(await (await web(3, { response: 'accept' })).json()).toMatchObject({ place: 'standby' });
     expect(await (await web(2, { response: 'accept' })).json()).toMatchObject({ place: 'roster' });
