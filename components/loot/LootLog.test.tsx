@@ -281,8 +281,12 @@ describe('LootLog add-on marks', () => {
   });
 
   it('reads Loot council with no roll after it', async () => {
-    const text = await row({ method: 'LOOT_COUNCIL', roll: null });
-    expect(text).toContain(`${METHOD_LABEL.LOOT_COUNCIL}2:41`);
+    expect(await row({ method: 'LOOT_COUNCIL', roll: null })).toContain(METHOD_LABEL.LOOT_COUNCIL);
+    // The method and its roll share one element, so the label alone means no roll follows it.
+    const method = (text: string) => [...host.querySelectorAll('ul li span')].some((s) => s.textContent === text);
+    expect(method(METHOD_LABEL.LOOT_COUNCIL)).toBe(true);
+    await row({ roll: 64 });
+    expect(method(`${METHOD_LABEL.OPEN_ROLL} · 64`)).toBe(true);
   });
 
   it('leaves a by-hand award as it was', async () => {
