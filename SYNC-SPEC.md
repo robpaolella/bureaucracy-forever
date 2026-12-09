@@ -1817,8 +1817,8 @@ are in §13 Rendering, so the contract reads in one place.
    (https://github.com/robpaolella/bureaucracy-forever/issues/613) decides the details.
    **New (734):** with **Manage sign-ups** on, officers also get **Remove** (a × at the row's end) on
    every row: roster, core "Not answered", stand-by and Absent. It opens "Remove <name> from this
-   raid?" saying which list they come off, that a slot opens (and, before the start, that the first
-   stand-by Accept moves up), that a core member's core slot ends for this raid only, how many loot
+   raid?" saying which list they come off, that they give up their slot (and, before the start, that
+   the next in line on stand-by moves up if that frees one), that a core member's core slot ends for this raid only, how many loot
    reserves are deleted, and that they aren't told. **Remove** sends `DELETE
    /api/raids/:id/signups/:userId` (§7); a refusal shows inside the window. **Keep them**, Escape and
    the backdrop write nothing. Unlike Add someone and the moves, which end with the raid, Remove lasts

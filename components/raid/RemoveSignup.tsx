@@ -29,7 +29,7 @@ export function removeLines(row: DetailRow, info: RemoveInfo): string[] {
       : row.held ? REMOVE.fromHeld(row.name, role)
       : REMOVE.fromRoster(row.name, role),
   ];
-  if (slot && role && !info.started) lines.push(REMOVE.movesUp);
+  if (slot && role && !info.started) lines.push(REMOVE.movesUp(role));
   if (row.core && row.character) lines.push(REMOVE.core(row.character));
   const reserves = info.reserves[row.userId] ?? 0;
   if (reserves > 0) lines.push(REMOVE.reserves(reserves));
@@ -88,6 +88,8 @@ export function RemoveSignup({ raidId, row, info, className }: Props) {
         open={open}
         onClose={close}
         title={REMOVE.title(row.name)}
+        // A long display name wraps in the title rather than running off a phone's window.
+        className="[&_h2]:[overflow-wrap:anywhere]"
         actions={
           <>
             <Button variant="ghost" onClick={close} disabled={busy}>{REMOVE.keep}</Button>

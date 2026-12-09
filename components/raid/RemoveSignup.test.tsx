@@ -19,11 +19,11 @@ const row = (name: string, over: Partial<DetailRow> = {}): DetailRow => ({
 });
 const ahead: RemoveInfo = { started: false, reserves: {} };
 const QUIET = "They aren't told. They can answer again, or you can add them back with Add someone.";
-const MOVES_UP = 'If an Accept waits on stand-by for that role, the first one moves up and gets a message.';
+const MOVES_UP = 'If that frees a Healer slot, the next in line on stand-by moves up and gets a message.';
 
 describe('removeLines', () => {
   it('for a roster Accept: the slot opens and stand-by moves up', () => {
-    expect(removeLines(row('notary'), ahead)).toEqual(['notary comes off the roster, and their Healer slot opens.', MOVES_UP, QUIET]);
+    expect(removeLines(row('notary'), ahead)).toEqual(['notary comes off the roster and gives up their Healer slot.', MOVES_UP, QUIET]);
   });
 
   it('for a Tentative with no main: off the roster, no role named', () => {
@@ -32,7 +32,7 @@ describe('removeLines', () => {
 
   it("for a core member who hasn't answered: the held slot opens and the core slot ends for this raid only", () => {
     expect(removeLines(row('lumen', { response: null, core: true, held: true }), ahead)).toEqual([
-      "lumen hasn't answered yet. They come off the roster, and the Healer slot held for them opens.",
+      "lumen hasn't answered yet. They come off the roster and give up the Healer slot held for them.",
       MOVES_UP,
       "Their core slot with lumen Quill ends for this raid only. They stay core for later raids.",
       QUIET,
@@ -45,7 +45,7 @@ describe('removeLines', () => {
   });
 
   it('after the start: nobody moves up and nobody can answer again', () => {
-    expect(removeLines(row('notary'), { started: true, reserves: {} })).toEqual(['notary comes off the roster, and their Healer slot opens.', "They aren't told."]);
+    expect(removeLines(row('notary'), { started: true, reserves: {} })).toEqual(['notary comes off the roster and gives up their Healer slot.', "They aren't told."]);
   });
 });
 
@@ -74,7 +74,9 @@ describe('RemoveSignup', () => {
     await open();
     expect(dialog().open).toBe(true);
     expect(dialog().querySelector('h2')?.textContent).toBe('Remove notary from this raid?');
-    expect(dialog().textContent).toContain('notary comes off the roster, and their Healer slot opens.');
+    expect(dialog().textContent).toContain('notary comes off the roster and gives up their Healer slot.');
+    // Long names wrap in the title.
+    expect(dialog().firstElementChild?.className).toContain('[&_h2]:[overflow-wrap:anywhere]');
     await act(async () => inDialog('Remove').click());
     expect(fetchMock).toHaveBeenCalledWith('/api/raids/r/signups/u-notary', { method: 'DELETE', credentials: 'same-origin' });
     expect(host.textContent).toContain('notary removed from this raid');
