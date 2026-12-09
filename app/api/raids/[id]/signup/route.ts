@@ -26,8 +26,8 @@ const RESPONSE_ENUM = { accept: 'ACCEPT', tentative: 'TENTATIVE', absent: 'ABSEN
  * `source: WEB`; the last write wins on updatedAt (docs/06 § Discord bot sync). Members
  * only: socials do not sign up (docs/03 § Roles). Officers may pass `forUserId` to answer
  * on a member's behalf (docs/04 § Raid detail); that write records `setBy`. Returns the
- * The member's own change that gives up their slot needs `confirm: true` (SYNC-SPEC §7,
- * Go-ahead); without it the reply is 409 `{ error: <warning>, needsConfirm: true }` and nothing
+ * The member's own change that gives up their slot, or a first answer to a raid that overlaps one they are core in, needs `confirm: true` (SYNC-SPEC §7,
+ * Go-ahead); without it the reply is 409 `{ error: <warning>, needsConfirm: true }` (with `overlap: true` for the overlap) and nothing
  * changes. An officer answering for someone needs none. Returns the
  * answered user's id, response, brought character's id and the role the sign-up counts in with the raid's accepted counts,
  * and `place` and `placement` (SYNC-SPEC §8; both null when unanswered or declined).
@@ -114,7 +114,7 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
       decide: () => decideRespond(actor, raid, response, new Date(), setByUserId !== null),
       fields: (outcome) => ({ response: RESPONSE_ENUM[outcome.response], source: 'WEB', reason: outcome.response === 'absent' ? reason : null, setByUserId }),
     });
-    if (!result.ok) return NextResponse.json({ error: webReason(result.reason), ...(result.needsConfirm && { needsConfirm: true }) }, { status: result.status, headers: NO_STORE });
+    if (!result.ok) return NextResponse.json({ error: webReason(result.reason), ...(result.needsConfirm && { needsConfirm: true, ...(result.overlap && { overlap: true }) }) }, { status: result.status, headers: NO_STORE });
     placed = { place: result.place, placement: result.placement };
   }
 

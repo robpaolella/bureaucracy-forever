@@ -164,7 +164,7 @@ export function CalendarList({ raids: initial, viewer, characters, defaultCharac
 
       {schedule && <ScheduleRaidModal open={scheduling} initial={schedule.initial} templates={schedule.templates} lootOn={schedule.lootOn} openUntilStart={schedule.openUntilStart} onClose={closeSchedule} onScheduled={onScheduled} />}
       {question}
-      <GiveUpSlotModal warning={warning && { text: warning.text, raid: warnedRaid }} onKeep={dismissWarning} onConfirm={confirmWarning} />
+      <GiveUpSlotModal warning={warning && { text: warning.text, overlap: warning.overlap, raid: warnedRaid }} onKeep={dismissWarning} onConfirm={confirmWarning} />
       {reserveWindow}
       <Toast toast={toast} onDismiss={() => setToast(null)} />
     </div>

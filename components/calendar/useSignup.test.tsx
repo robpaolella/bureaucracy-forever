@@ -355,6 +355,24 @@ describe('useSignup give-up warning', () => {
     expect(onResult).toHaveBeenCalledWith(true, expect.anything(), 'tentative', expect.any(Function), false);
   });
 
+  it('opens the overlap window from overlap: true, and Answer anyway sends the answer again with confirm', async () => {
+    const OVERLAP = "You're also core in Onyxia's Lair, Sat, Nov 30 · 8:00 PM guild time. It overlaps this raid, so you may not make both.";
+    fetcher.mockResolvedValueOnce(response(409, { error: OVERLAP, needsConfirm: true, overlap: true })).mockResolvedValueOnce(response(200, { response: 'tentative', counts: ZERO_COUNTS }));
+    await render();
+    await act(async () => { hook.respond('raid', 'tentative'); });
+    expect(hook.warning).toMatchObject({ raidId: 'raid', text: OVERLAP, overlap: true });
+    expect(hook.raids[0]).toEqual(card());
+    await act(async () => { hook.confirmWarning(); });
+    expect(bodies()).toEqual([{ response: 'tentative' }, { response: 'tentative', confirm: true }]);
+  });
+
+  it('a give-up warning is not an overlap one', async () => {
+    fetcher.mockResolvedValue(refusal(TEXT));
+    await render();
+    await act(async () => { hook.respond('raid', 'tentative'); });
+    expect(hook.warning?.overlap).toBeUndefined();
+  });
+
   it('puts a refused answer back on what the server last confirmed, not on a queued answer', async () => {
     const first = deferred();
     fetcher.mockReturnValueOnce(first.promise).mockResolvedValueOnce(refusal(TEXT)).mockResolvedValueOnce(response(200, { response: 'absent', counts: ZERO_COUNTS }));

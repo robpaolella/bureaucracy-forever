@@ -4,10 +4,12 @@
  * variants included. The stand-by order is never explained.
  */
 import type { HoldState } from '@/lib/core-hold';
+import { GUILD_TIMEZONE } from '@/lib/config';
 import type { CompositionRole } from '@/lib/design/class-colors';
 import type { RaidResponse } from '@/lib/raids';
 import type { Standing } from '@/lib/signup-rules';
 import { holdsSlot, isRaider, type Rank } from '@/lib/signup-slots';
+import { formatClock, formatShortDate } from '@/lib/time';
 
 export type Place = 'roster' | 'standby';
 /** `role` is the role the sign-up counts in (lib/signup-slots.ts signupRole). */
@@ -95,4 +97,17 @@ export function coreWarning(kind: 'declined' | 'switched', coreName: string, bro
 /** The go-ahead warning for choosing a full role for the core character (SYNC-SPEC §8, Warning texts, 713). */
 export function coreRoleWarning(coreName: string, role: CompositionRole): string {
   return `Switching to ${SLOT[role]} gives up your core slot with ${coreName}. ${ROLES[role]} are full, so you'll go on stand-by for ${ROLES[role]}, and the core slot won't come back if you change your mind.`;
+}
+
+/** The longest a raid runs, so an overlap search only reads raids that could overlap. */
+export const LONGEST_RAID_MS = 8 * 3600_000;
+
+/** A raid's name ends in its date ("Onyxia's Lair — Wed Nov 4", lib/series.ts); a note shows the date once, so it comes off. */
+export const withoutDate = (name: string) => name.replace(/ — (?:Sun|Mon|Tue|Wed|Thu|Fri|Sat) [A-Z][a-z]{2} \d{1,2}$/, '');
+
+/** The go-ahead warning for answering a raid that overlaps one the member is core in (SYNC-SPEC §8, Warning texts). */
+export function overlapWarning(others: { name: string; startsAt: Date }[]): string {
+  const when = others.map((o) => `${withoutDate(o.name)}, ${formatShortDate(o.startsAt, GUILD_TIMEZONE)} · ${formatClock(o.startsAt, GUILD_TIMEZONE)} guild time`);
+  if (when.length === 1) return `You're also core in ${when[0]}. It overlaps this raid, so you may not make both.`;
+  return `You're also core in ${when.slice(0, -1).join(', ')}, and ${when[when.length - 1]}. They overlap this raid, so you may not make more than one.`;
 }

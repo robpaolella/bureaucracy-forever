@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { coreRoleWarning, coreWarning, goAheadWarning, placeOf, placement, placementSentence, type Change, type Placed } from './signup-placement';
+import { coreRoleWarning, coreWarning, goAheadWarning, overlapWarning, placeOf, placement, placementSentence, type Change, type Placed } from './signup-placement';
 import { signupRole } from './signup-slots';
 
 const row = (over: Partial<Placed> = {}): Placed => ({ standing: 'ROSTER', response: 'accept', role: 'healer', rank: 'RAIDER', movedOffAt: null, ...over });
@@ -154,5 +154,19 @@ describe('core go-ahead warnings', () => {
   it('warns choosing a full role for the core character (713)', () => {
     expect(coreRoleWarning('Rubber Stamp', 'healer')).toBe("Switching to Healer gives up your core slot with Rubber Stamp. Healers are full, so you'll go on stand-by for Healers, and the core slot won't come back if you change your mind.");
     expect(coreRoleWarning('Rubber Stamp', 'dps')).toBe("Switching to DPS gives up your core slot with Rubber Stamp. DPS are full, so you'll go on stand-by for DPS, and the core slot won't come back if you change your mind.");
+  });
+});
+
+describe('overlapWarning', () => {
+  const at = (iso: string) => new Date(iso);
+  it('names one raid without its date, with its guild time', () => {
+    expect(overlapWarning([{ name: "Onyxia's Lair — Mon Jun 1", startsAt: at('2099-06-01T20:00:00Z') }]))
+      .toBe("You're also core in Onyxia's Lair, Mon, Jun 1 · 1:00 PM guild time. It overlaps this raid, so you may not make both.");
+  });
+  it('names several raids in one sentence', () => {
+    expect(overlapWarning([{ name: 'A', startsAt: at('2099-06-01T20:00:00Z') }, { name: 'B', startsAt: at('2099-06-01T21:30:00Z') }]))
+      .toBe("You're also core in A, Mon, Jun 1 · 1:00 PM guild time, and B, Mon, Jun 1 · 2:30 PM guild time. They overlap this raid, so you may not make more than one.");
+    expect(overlapWarning([{ name: 'A', startsAt: at('2099-06-01T20:00:00Z') }, { name: 'B', startsAt: at('2099-06-01T21:00:00Z') }, { name: 'C', startsAt: at('2099-06-01T22:00:00Z') }]))
+      .toContain('A, Mon, Jun 1 · 1:00 PM guild time, B, Mon, Jun 1 · 2:00 PM guild time, and C,');
   });
 });
