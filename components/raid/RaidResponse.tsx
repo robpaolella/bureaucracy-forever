@@ -11,7 +11,7 @@ import { CLASS_COLORS, COMPOSITION_LABELS, COMPOSITION_ROLES, compositionRole, t
 import { responseToast, type RaidCard, type RaidResponse } from '@/lib/raids';
 import { signupsClosed, type ViewerPlace } from '@/lib/raid-detail';
 import { SAVE_FAILED } from '@/content/calendar';
-import { RESPONSE_NOTES, UNDER_60 } from '@/content/raid';
+import { ANSWER_LABEL, RESPONSE_NOTES, UNDER_60 } from '@/content/raid';
 import { isUnderRaidLevel, levelText } from '@/lib/roster-level';
 import { RESERVES } from '@/content/reserves';
 import { GiveUpSlotModal } from './GiveUpSlotModal';
@@ -148,7 +148,7 @@ export function RaidResponseControl({ raid: initial, viewer, characters, default
         <div className="flex flex-col gap-1 text-sm text-fg-3 md:items-end">
           {raid.mine ? (
             <p>
-              {RESPONSE_NOTES.youAnswered} <span className="font-semibold text-fg-2">{RESPONSE_OPTIONS.find((o) => o.value === raid.mine)?.label}</span>
+              {RESPONSE_NOTES.youAnswered} <span className="font-semibold text-fg-2">{ANSWER_LABEL[raid.mine]}</span>
             </p>
           ) : (
             !past && !raid.cancelled && <p>{RESPONSE_NOTES.locked}</p>
