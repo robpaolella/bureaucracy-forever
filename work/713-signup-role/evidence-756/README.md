@@ -56,9 +56,10 @@ take the slot, and the "Give up your … slot?" warning on Save says so. Compone
 
 ## Baseline manifest (package base)
 Base `package/713-signup-role`, compared with `origin/main` at `70d0c4ba6535a31537168d6e9be705e37dcb545e`.
-No main captures: every state here is new in this package, so main has nothing to show.
-| State | On main | Captures here |
+Every row is "no baseline: new in this package", so there are no main captures. Route `/members/calendar/<raid id>`
+(the ids differ per run), viewer role officer (`/dev/session?as=officer`), theme default (the site has one), widths 390 and 1440.
+| State | Why there is no baseline | Captures here |
 | --- | --- | --- |
-| Officer Change control on roster/stand-by rows (before start) | new in this package: `components/raid/ChangeBringing.tsx` is not on main | `before-start-{390,1440}.png` |
-| The same page once the raid has started | new: no Change existed on main; Move to stand-by and Remove are as on main | `after-start-{390,1440}.png` |
-| Core officer's own-row role change: "Give up your core slot?" | the window exists on main (`GiveUpSlotModal`) for members; the full-role core wording and the officer entry are new | `own-warn-core-{390,1440}.png`, `after-keep-1440.png`, `after-confirm-*` |
+| Officer Change control on roster/stand-by rows, before the start | `components/raid/ChangeBringing.tsx` is not on main | `before-start-{390,1440}.png` |
+| The same page once the raid has started | no Change existed on main; Move to stand-by and Remove are as on main | `after-start-{390,1440}.png` |
+| Core officer's own-row role change, "Give up your core slot?" | the window exists on main (`GiveUpSlotModal`) for members; the full-role core wording and the officer entry are new | `own-warn-core-{390,1440}.png`, `after-keep-1440.png`, `after-confirm-*` |
