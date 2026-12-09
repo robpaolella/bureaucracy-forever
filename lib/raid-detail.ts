@@ -1,6 +1,6 @@
 /**
  * Raid detail (SYNC-SPEC §9.5): the roster grouped by role with Answer and Via columns,
- * stand-by, the No response and Absent lists, and who can be marked attended. Pure, so the grouping
+ * stand-by, the Absent list, and who can be marked attended. Pure, so the grouping
  * and the attendance defaults are unit-tested instead of improvised in the page.
  */
 import { characterRoles } from '@/lib/class-roles';
@@ -120,7 +120,7 @@ export function groupByRole(rows: DetailRow[]): RoleGroup[] {
   return groups.filter((g) => g.role !== 'none' || g.rows.length > 0);
 }
 
-export type Split = { roster: DetailRow[]; standby: DetailRow[]; noResponse: DetailRow[]; absent: DetailRow[] };
+export type Split = { roster: DetailRow[]; standby: DetailRow[]; absent: DetailRow[] };
 
 const byName = (a: DetailRow, b: DetailRow) => a.name.localeCompare(b.name);
 
@@ -128,18 +128,32 @@ const byName = (a: DetailRow, b: DetailRow) => a.name.localeCompare(b.name);
 const onStandby = (r: DetailRow) => r.standing === 'BENCH' && (r.response === 'accept' || r.response === 'tentative');
 
 /**
- * The roster (slot holders plus the No response and Absent lists, the two lists under the role
- * groups) and stand-by. A BENCH row with no answer or a Decline is not stand-by, so it lands in
- * those lists: nobody who answered is dropped.
+ * The roster (slot holders plus the Absent list under the role groups) and stand-by. A BENCH row
+ * with a Decline is not stand-by, so it lands in the Absent list: nobody who answered is dropped.
+ * Members who haven't answered are listed only when core, as held slots (SYNC-SPEC §14).
  */
 export function splitStanding(rows: DetailRow[]): Split {
   const roster = rows.filter((r) => !onStandby(r));
   return {
     roster,
     standby: rows.filter(onStandby).sort(compareRows),
-    noResponse: roster.filter((r) => r.response === null && !r.held).sort(byName),
     absent: roster.filter((r) => r.response === 'absent').sort(byName),
   };
+}
+
+const RANK_LABEL: Record<string, string> = { RAIDER: 'Raider', TRIAL: 'Trial', OFFICER: 'Officer' };
+
+/**
+ * Who "Add someone" offers (SYNC-SPEC §9.5): in-guild Raiders, Trials and Officers who are on none
+ * of the raid's lists, meaning no answer and no core slot (a stale unanswered row counts as none),
+ * by name. `members` is already limited to the guild's roster ranks and Guild Members.
+ */
+export function addableMembers(members: readonly { id: string; discordName: string; rank: string }[], rows: readonly Pick<DetailRow, 'userId' | 'response' | 'held'>[]): { id: string; name: string; rank: string }[] {
+  const listed = new Set(rows.filter((r) => r.response !== null || r.held).map((r) => r.userId));
+  return members
+    .filter((m) => !listed.has(m.id))
+    .map((m) => ({ id: m.id, name: m.discordName, rank: RANK_LABEL[m.rank] ?? m.rank }))
+    .sort((a, b) => a.name.localeCompare(b.name));
 }
 
 export type StandbyGroup = { role: RoleGroupKey; rows: DetailRow[] };

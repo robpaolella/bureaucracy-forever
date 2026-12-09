@@ -10,6 +10,7 @@ import { AnswerFor } from './AnswerFor';
 import { ChangeBringing } from './ChangeBringing';
 import { ManageGate } from './ManageSignups';
 import { MoveToStandbyButton } from './MoveToStandbyModal';
+import { AddSomeone, type Addable } from './AddSomeone';
 import { Nudge, RosterLists } from './RosterLists';
 import { isUnderRaidLevel, levelText, raidRowMeta } from '@/lib/roster-level';
 
@@ -39,6 +40,8 @@ type Props = {
   standby?: DetailRow[];
   /** Officers get "Move to stand-by" on answered slot rows while the raid is ahead, once Manage sign-ups is on. */
   canMove?: boolean;
+  /** Officers get "Add someone" on the heading once Manage sign-ups is on, listing members with no answer on the raid. Null when the raid is past or cancelled. */
+  addable?: Addable[] | null;
   /** Officers only: each role's "over by N" (null for members, who never see it). */
   over?: Composition | null;
 };
@@ -66,12 +69,12 @@ const ANSWER_TONE: Record<string, string> = { accept: 'text-ok', tentative: 'tex
  * The roster (SYNC-SPEC §9.5, design 613): Tanks, Healers and DPS list the slots, each with how many are
  * filled and open: members who accepted or are tentative, grouped by the role of the character they bring,
  * and core characters holding a slot with no answer yet ("Not answered"). An answered member without a main
- * lands in "No main set". Everyone else is in the No response and Absent lists below.
+ * lands in "No main set". Members who declined are in the Absent list below.
  */
-export function RosterByRole({ raidId, rows, now, canAnswerFor, showAttendance, officer, posted, open, requirements, coreUnanswered, lockedIn, live, me, standby = [], canMove = false, over = null }: Props) {
+export function RosterByRole({ raidId, rows, now, canAnswerFor, showAttendance, officer, posted, open, requirements, coreUnanswered, lockedIn, live, me, standby = [], canMove = false, addable = null, over = null }: Props) {
   const at = new Date(now);
   const groups = groupByRole(rows);
-  const { noResponse, absent } = splitStanding(rows);
+  const { absent } = splitStanding(rows);
   const slotRows = groups.filter((g) => g.role !== 'none').flatMap((g) => g.rows);
   const accepted = slotRows.filter((r) => r.response === 'accept').length;
   const tentative = slotRows.filter((r) => r.response === 'tentative').length;
@@ -90,7 +93,10 @@ export function RosterByRole({ raidId, rows, now, canAnswerFor, showAttendance, 
             {pending && ` · ${ROSTER.coreNotAnswered(coreUnanswered)}`}
           </span>
         </h2>
-        {officer && open && pending && <Nudge raidId={raidId} count={coreUnanswered} posted={posted} />}
+        <div className="flex flex-wrap items-center gap-2 empty:hidden">
+          {officer && open && pending && <Nudge raidId={raidId} count={coreUnanswered} posted={posted} />}
+          {officer && addable && <AddSomeone raidId={raidId} members={addable} />}
+        </div>
       </div>
       {rows.length === 0 ? (
         <p className="px-1 text-sm text-fg-3">{ROSTER.empty}</p>
@@ -138,7 +144,7 @@ export function RosterByRole({ raidId, rows, now, canAnswerFor, showAttendance, 
               </div>
             );
           })}
-          <RosterLists raidId={raidId} noResponse={noResponse} absent={absent} canAnswerFor={canAnswerFor} />
+          <RosterLists raidId={raidId} absent={absent} canAnswerFor={canAnswerFor} />
         </>
       )}
     </section>

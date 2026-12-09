@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   raid: { findMany: vi.fn(), updateMany: vi.fn(), create: vi.fn(), update: vi.fn() }, character: { findMany: vi.fn() }, outboxJob: { count: vi.fn() },
-  signup: { findMany: vi.fn() }, raidCore: { findMany: vi.fn() }, reserve: { findMany: vi.fn() },
+  signup: { findMany: vi.fn(), createMany: vi.fn(), deleteMany: vi.fn() }, raidCore: { findMany: vi.fn() }, reserve: { findMany: vi.fn() },
   user: { findMany: vi.fn() }, raidSeries: { findMany: vi.fn() },
   application: { findMany: vi.fn(), updateMany: vi.fn() }, interview: { findMany: vi.fn(), updateMany: vi.fn() }, botRequest: { findUnique: vi.fn(), create: vi.fn() },
   enqueue: vi.fn(), enabled: vi.fn(), refresh: vi.fn(), settle: vi.fn(),
@@ -256,6 +256,69 @@ describe('tick generation with a core list and lock-in hours', () => {
     mocks.raid.create.mockResolvedValue({});
     await runTick(now);
     for (const [{ data }] of mocks.raid.create.mock.calls) expect(data.core).toEqual({ create: [{ characterId: 'c1', userId: 'u1' }] });
+  });
+});
+
+describe('tick roster rows (step 1b): only core members are listed unanswered (SYNC-SPEC §14)', () => {
+  const user = (id: string, rank = 'RAIDER') => ({ id, rank });
+  const existing = (userId: string, over: object = {}) => ({ userId, response: null, standing: 'ROSTER', movedOffAt: null, ...over });
+  const future = (core: string[], signups: object[]) => ({ id: 'future', core: core.map((userId) => ({ userId })), signups });
+  const series = { id: 's', templateId: 't', weekday: 3, startTime: '20:00', horizonWeeks: 1, lockMinutesBefore: 120, durationMin: 180, notes: null, titleAddition: null, lockInHours: 36, core: [{ characterId: 'c1' }], skippedDates: [], raids: [], template: { name: 'Onyxia', requirements: { tank: 2, healer: 8, dps: 25 } } };
+
+  function setUp(raids: object[]) {
+    mocks.user.findMany.mockImplementation(async (args) => args.where.inGuild === true ? [user('core'), user('other'), user('trial', 'TRIAL'), user('released')] : []);
+    mocks.character.findMany.mockResolvedValue([]);
+    mocks.raid.findMany.mockImplementation(async (args) => args.where.status === 'SCHEDULED' ? raids : []);
+    mocks.signup.createMany.mockResolvedValue({ count: 1 });
+    mocks.signup.deleteMany.mockResolvedValue({ count: 1 });
+  }
+
+  it('creates the unanswered row of a new raid only for its core member', async () => {
+    setUp([]);
+    mocks.raidSeries.findMany.mockResolvedValue([series]);
+    mocks.character.findMany.mockImplementation(async (args) => args.where.id ? [{ id: 'c1', name: 'Char c1', userId: 'core', raidRole: 'HEALER', user: { discordName: 'core', role: 'MEMBER', inGuild: true } }] : []);
+    mocks.raid.create.mockResolvedValue({});
+    await runTick(now);
+    expect(mocks.raid.create).toHaveBeenCalled();
+    for (const [{ data }] of mocks.raid.create.mock.calls) expect(data.signups.create.map((s: { userId: string }) => s.userId)).toEqual(['core']);
+  });
+
+  it('tops up a future raid with a row for each core member who has none, and for nobody else', async () => {
+    setUp([future(['core', 'trial'], [])]);
+    const counts = await runTick(now);
+    expect(mocks.signup.createMany).toHaveBeenCalledExactlyOnceWith({ data: [expect.objectContaining({ raidId: 'future', userId: 'core' }), expect.objectContaining({ raidId: 'future', userId: 'trial' })], skipDuplicates: true });
+    expect(counts.rosterAdded).toBe(2);
+  });
+
+  it('adds nothing for a raid with no core list', async () => {
+    setUp([future([], [])]);
+    await runTick(now);
+    expect(mocks.signup.createMany).not.toHaveBeenCalled();
+  });
+
+  it('deletes the unanswered ROSTER rows of non-core members and keeps every other row', async () => {
+    setUp([future(['core', 'released'], [
+      existing('core'), existing('released'), existing('other'),
+      existing('answered', { response: 'ACCEPT' }), existing('absent', { response: 'ABSENT' }), existing('moved', { movedOffAt: new Date() }), existing('bench', { standing: 'BENCH', response: 'TENTATIVE' }),
+    ])]);
+    const counts = await runTick(now);
+    expect(mocks.signup.deleteMany).toHaveBeenCalledExactlyOnceWith({ where: { raidId: 'future', userId: { in: ['other'] }, response: null, movedOffAt: null } });
+    expect(counts.rosterRemoved).toBe(1);
+    expect(mocks.signup.createMany).not.toHaveBeenCalled();
+  });
+
+  it('only looks at future SCHEDULED raids, so past, cancelled and LOCKED raids keep their rows', async () => {
+    setUp([]);
+    await runTick(now);
+    expect(mocks.raid.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { status: 'SCHEDULED', startsAt: { gt: now } } }));
+  });
+
+  it('changes nothing on a second run once the raid matches', async () => {
+    setUp([future(['core'], [existing('core')])]);
+    await runTick(now);
+    await runTick(now);
+    expect(mocks.signup.createMany).not.toHaveBeenCalled();
+    expect(mocks.signup.deleteMany).not.toHaveBeenCalled();
   });
 });
 

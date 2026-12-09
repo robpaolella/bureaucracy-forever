@@ -26,8 +26,8 @@ function Page({ officer = true, past = false, cancelled = false }: { officer?: b
   return (
     <ToastHost>
       <ManageSignupsProvider>
-        {officer && <OfficerActions raid={{ ...raid, cancelled }} members={[{ id: 'm', label: 'Mum' }]} past={past} threadUrl={null} fromSeries={false} template={null} templates={[]} lootOn={false} />}
-        <RosterByRole raidId="r" rows={[row('Rostered'), row('Quiet', { response: null }), row('Away', { response: 'absent' }), row('Held', { response: null, core: true, held: true })]} now="2030-01-02T00:00:00Z" canAnswerFor={live} showAttendance={past} officer={officer} posted open requirements={{ tank: 2, healer: 8, dps: 25 }} coreUnanswered={1} lockedIn={false} live={!past && !cancelled} canMove={live} standby={[row('Benched', { standing: 'BENCH' })]} />
+        {officer && <OfficerActions raid={{ ...raid, cancelled }} past={past} threadUrl={null} fromSeries={false} template={null} templates={[]} lootOn={false} />}
+        <RosterByRole raidId="r" rows={[row('Rostered'), row('Quiet', { response: null }), row('Away', { response: 'absent' }), row('Held', { response: null, core: true, held: true })]} now="2030-01-02T00:00:00Z" canAnswerFor={live} showAttendance={past} officer={officer} posted open requirements={{ tank: 2, healer: 8, dps: 25 }} coreUnanswered={1} lockedIn={false} live={!past && !cancelled} canMove={live} addable={live ? [{ id: 'm', name: 'Mum', rank: 'Raider' }] : null} standby={[row('Benched', { standing: 'BENCH' })]} />
         <StandbyCard raidId="r" rows={[row('Benched', { standing: 'BENCH' })]} showOrder={officer} officer={live} />
       </ManageSignupsProvider>
     </ToastHost>
@@ -59,19 +59,19 @@ describe('Manage sign-ups', () => {
     await openLists();
     expect(switches()[0].getAttribute('aria-checked')).toBe('false');
     expect(answers()).toHaveLength(0);
-    expect(host.querySelector('form[aria-label="Answer for someone not listed"]')).toBeNull();
+    expect(button('Add someone')).toBeUndefined();
     expect(button('Move to roster')).toBeUndefined();
     expect(button('Nudge core members')).toBeDefined();
     expect(host.textContent).toContain('Accept');
   });
 
-  it('on: the roster, both lists, stand-by and Answer for someone appear', async () => {
+  it('on: the roster, the Absent list, stand-by and Add someone appear', async () => {
     await render();
     await openLists();
     await flip();
     expect(switches().every((s) => s.getAttribute('aria-checked') === 'true')).toBe(true);
-    expect([...answers()].map((a) => a.getAttribute('aria-label'))).toEqual(['Answer for Rostered', 'Answer for Held', 'Answer for Quiet', 'Answer for Away', 'Answer for Benched']);
-    expect(host.querySelector('form[aria-label="Answer for someone not listed"]')).not.toBeNull();
+    expect([...answers()].map((a) => a.getAttribute('aria-label'))).toEqual(['Answer for Rostered', 'Answer for Held', 'Answer for Away', 'Answer for Benched']);
+    expect(button('Add someone')).toBeDefined();
     expect(button('Move to roster')).toBeDefined();
     expect(button('Nudge core members')).toBeDefined();
   });

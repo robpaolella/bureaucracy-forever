@@ -166,8 +166,10 @@ describe.skipIf(process.env.STANDBY_ANSWERS_INTEGRATION !== '1')('stand-by answe
     expect(await given()).toEqual([expect.objectContaining({ discordId: id(3) })]);
   });
 
-  it('withdrawing: a raider goes back to unanswered, a social goes, a moved-off row stays; the slot fills', async () => {
+  it('withdrawing: a core member goes back to unanswered, anyone else goes, a moved-off row included; the slot fills', async () => {
     await seed(1, { characterId: 'c1', standing: 'ROSTER', response: 'ACCEPT', queuedAt: at(100) });
+    // Released core: its row survives a withdraw (reset, not deleted) and holds no slot, so the stand-by fills.
+    await db.raidCore.create({ data: { raidId: 'raid', userId: 'u1', characterId: 'c1', releasedAt: new Date(), releaseReason: 'OFFICER' } });
     await seed(6, { standing: 'BENCH', response: 'TENTATIVE', queuedAt: at(90) });
     await seed(5, { standing: 'BENCH', response: 'TENTATIVE', queuedAt: at(90), movedOffAt: at(90) });
     await db.user.update({ where: { id: 'u5' }, data: { rank: 'SOCIAL' } });
@@ -175,7 +177,7 @@ describe.skipIf(process.env.STANDBY_ANSWERS_INTEGRATION !== '1')('stand-by answe
     for (const n of [1, 6, 5]) expect((await web(n, { response: null })).status).toBe(200);
     expect(await row(1)).toMatchObject({ standing: 'ROSTER', response: null });
     expect(await row(6)).toBeNull();
-    expect(await row(5)).toMatchObject({ standing: 'ROSTER', response: null, movedOffAt: expect.any(Date) });
+    expect(await row(5)).toBeNull();
     expect(await row(3)).toMatchObject({ standing: 'ROSTER', response: 'ACCEPT' });
     expect(await given()).toEqual([expect.objectContaining({ discordId: id(3), role: 'healer' })]);
   });
