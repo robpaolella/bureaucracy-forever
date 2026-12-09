@@ -1031,7 +1031,7 @@ non-officer sender) is handled by the site's rules (sections 4 and 5), not here.
 `WoWChatLog.txt` lines look like
 `10/13 10:01:51.269  |Hchannel:RAID|h[Raid Leader]|h Zoé Brûlé: ...`. In Forever the
 client writes the item in the human part as its **plain name** (observed in a real raid
-log since add-on PR 192: `Waylaid Crate: Artisan Parts -> disenchant/bank <BF1;...>`), with no
+log, 2026-12-05 (shown with `->`, which the add-on has used since add-on PR 192): `Waylaid Crate: Artisan Parts -> disenchant/bank <BF1;...>`), with no
 `|Hitem:` code and no brackets. Nothing reads the human part: the helper takes the item
 from the machine part's `item` and never checks the human part. The helper accepts the
 `RAID`, `RAID_LEADER`, `PARTY` and `PARTY_LEADER` channels, takes the text after `: ` as the line, and the name
@@ -1061,13 +1061,13 @@ as Forever writes it. (In game the add-on posts a link such as
 byte counts below are for the log text, and 9.1a's maths covers the posted line.) Counts
 are UTF-8 bytes.
 
-An award (105 bytes, 97 characters):
+An award (104 bytes, 98 characters):
 
 ```
 Felheart Gloves -> Zoé Brûlé (hard reserve) <BF1;A;SA0001;aw-9d2f6h1j;16805;ifron;HR;91;Zoé Brûlé>
 ```
 
-The same award as a practice line (117 bytes, 109 characters):
+The same award as a practice line (116 bytes, 110 characters):
 
 ```
 [Practice] Felheart Gloves -> Zoé Brûlé (hard reserve) <BF1P;A;SA0001;aw-9d2f6h1j;16805;ifron;HR;91;Zoé Brûlé>
@@ -1079,19 +1079,19 @@ An Undo (97 bytes, 94 characters):
 Undo: Felheart Gloves is no longer awarded to Zoé Brûlé <BF1;V;SA0001;vd-2s9t4w7y;aw-9d2f6h1j>
 ```
 
-A replacement, with the new award in full (151 bytes, 146 characters):
+A replacement, with the new award in full (150 bytes, 147 characters):
 
 ```
 Correction: Felheart Gloves -> Bo Marsh (soft reserve), not Zoé Brûlé <BF1;R;SA0001;rp-3n7b5x0c;aw-9d2f6h1j;aw-6k1m4v8z;16805;ifron;SR;77;Bo Marsh>
 ```
 
-A loot council award, with a winner and no roll (113 bytes, 105 characters):
+A loot council award, with a winner and no roll (112 bytes, 106 characters):
 
 ```
 Felheart Gloves -> Zoé Brûlé (loot council) <BF1;A;SA0001;aw-7c4m1p8s;16805;ifron;LOOT_COUNCIL;;Zoé Brûlé>
 ```
 
-An award with no winner (92 bytes, 90 characters):
+An award with no winner (91 bytes, 91 characters):
 
 ```
 Felheart Gloves -> disenchant/bank <BF1;A;SA0001;aw-5q8r2t4v;16805;ifron;DISENCHANT_BANK;;>
