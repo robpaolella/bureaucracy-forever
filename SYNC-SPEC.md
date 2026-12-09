@@ -2279,7 +2279,8 @@ the rows that exist.
   `POST /raids/:id/respond`'s go-ahead 409 gains `overlap: true` when the warning is about an overlapping
   core raid (§4, §7 Go-ahead), with a new §8 warning text. Additive: a bot that ignores `overlap` shows the
   text with **Confirm** / **Keep my slot**, which works. Consumer: `bureaucracy-forever-discord-bot`
-  reads `overlap` and labels the buttons **Answer anyway** / **Go back** (§8), in
+  reads `overlap` and labels the buttons **Answer anyway** / **Go back** (§8), and copies this
+  change's §4, §7, §8 and §9.5 wording word for word into its copy of this file, in
   https://github.com/robpaolella/bureaucracy-forever-discord-bot/issues/524. The add-on and helper
   (`ADDON-SPEC.md`) do not read it.
 
