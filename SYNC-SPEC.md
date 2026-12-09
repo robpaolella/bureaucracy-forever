@@ -363,8 +363,9 @@ migrated database, so the package can be rolled back without undoing a migration
 - `standing` keeps a meaning the old page can show: the old page's role groups (ROSTER rows
   that accepted or are tentative) are exactly the slot holders, its Bench card is stand-by, and
   its No response and Absent lists are the unanswered and declined `ROSTER` rows. **Changed (731):**
-  the new page has no No response list, and unanswered `ROSTER` rows exist only for core members
-  (§6, §14), so the old page's No response list shows only them.
+  the new page has no No response list, and the tick creates unanswered `ROSTER` rows only for core
+  members (§6, §14), so the old page's No response list shows only them, apart from the old unanswered rows
+  §6 says are kept.
 - `counts.bench` in `GET /raids/:id` stays, as a copy of `counts.standby`, for older bots.
 - Every other change is a new nullable or defaulted column, or a new table, which older code
   ignores. `remind72At` and `remind24At` stay.
@@ -930,7 +931,8 @@ same tick step gives an unanswered `ROSTER` row (`response null`) to each roster
 the next tick. It also deletes the unanswered `ROSTER` rows (`response null`, `movedOffAt null`) of
 every member with no `RaidCore` row on the raid. Answered rows, Absent rows, rows an officer moved off
 and the row of a core member whose hold was released are never touched, and past, cancelled and
-`LOCKED` raids are not changed. A non-core member who withdraws their answer has their row deleted, an officer's move off included,
+`LOCKED` raids are not changed, so an unanswered row that predates this change and is kept for
+one of those reasons (an officer's move off, or a raid that isn't future and `SCHEDULED`) stays as it is. A non-core member who withdraws their answer has their row deleted, an officer's move off included,
 instead of reset to unanswered; a core member's withdraw still resets it (§7, Who answers). Nothing
 else changes, so a missed or doubled tick changes only timing.
 
@@ -2286,9 +2288,10 @@ before.
 
 A member matching any ticked status is included once. Past and cancelled raids are not topped up with
 roster rows (the tick adds them only to future `SCHEDULED` raids), so "No response" on those means only
-the rows that exist. **Changed (731):** unanswered `ROSTER` rows exist only for core members (§6), so
-"No response" means core members who haven't answered; the rule in the table is unchanged and the bot
-needs no change.
+the rows that exist. **Changed (731):** the tick creates unanswered `ROSTER` rows only for core members (§6), so
+"No response" means core members who haven't answered, plus any older unanswered row §6 says is kept
+(one an officer moved off, and rows on past, cancelled and `LOCKED` raids); the rule in the table is
+unchanged and the bot needs no change.
 
 ## Contract follow-ups
 

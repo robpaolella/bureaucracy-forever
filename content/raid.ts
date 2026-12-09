@@ -167,7 +167,7 @@ export const UNANSWERED = {
 export const ADD_SOMEONE = {
   button: 'Add someone',
   title: 'Add someone to this raid',
-  lede: 'Pick a raider, trial or officer who has not answered, and set their answer. They appear on the roster or stand-by as soon as you add them.',
+  lede: 'Pick a raider, trial or officer who has not answered, and set their answer. They show up on the raid as soon as you add them.',
   member: 'Member',
   choose: 'Choose a member…',
   answer: 'Their answer',
