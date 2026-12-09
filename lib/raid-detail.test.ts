@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { attendanceCandidates, chosenRole, classCounts, groupByRole, overByRole, replacementChoices, signupsClosed, splitStanding, standbyByRole, takenSlots, viewerPlace, type DetailRow } from './raid-detail';
+import { attendanceCandidates, canChangeBringing, chosenRole, classCounts, groupByRole, overByRole, replacementChoices, rowCharacters, signupsClosed, splitStanding, standbyByRole, takenSlots, viewerPlace, type DetailRow } from './raid-detail';
 import { signupRole } from './signup-slots';
 
 const row = (over: Partial<DetailRow>): DetailRow => ({
@@ -274,5 +274,36 @@ describe('chosenRole', () => {
     expect(chosenRole({ role: 'dps' })).toBeNull();
     expect(chosenRole({ role: null, ownRole: 'dps' })).toBeNull();
     expect(chosenRole({ role: 'healer', ownRole: 'dps', held: true })).toBeNull();
+  });
+});
+
+describe('rowCharacters and canChangeBringing', () => {
+  const chars = [
+    { id: 'a', name: 'Quill Case', class: 'DRUID', raidRole: 'RANGED', level: 60, levelCheckedAt: new Date() },
+    { id: 'b', name: 'Ink Well', class: 'MAGE', raidRole: 'RANGED', level: 60, levelCheckedAt: new Date() },
+  ];
+
+  it('gives officers every character, with its level and roles in Tank, Healer, DPS order', () => {
+    const list = rowCharacters(true, chars)!;
+    expect(list.map((c) => c.name)).toEqual(['Quill Case', 'Ink Well']);
+    expect(list[0]).toMatchObject({ wowClass: 'druid', level: 60, ownRole: 'dps', roles: ['tank', 'healer', 'dps'] });
+    expect(list[1].roles).toEqual(['dps']);
+  });
+
+  it("never gives a member's page anyone's characters", () => {
+    expect(rowCharacters(false, chars)).toBeUndefined();
+  });
+
+  it('counts a choice as a character and a role it can play', () => {
+    const [druid, mage] = rowCharacters(true, chars)!;
+    expect(canChangeBringing({ response: 'accept', characters: [druid] })).toBe(true);
+    expect(canChangeBringing({ response: 'tentative', characters: [mage, mage] })).toBe(true);
+    expect(canChangeBringing({ response: 'accept', characters: [mage] })).toBe(false);
+    expect(canChangeBringing({ response: 'accept' })).toBe(false);
+  });
+
+  it('only on an Accept or Tentative row', () => {
+    const [druid] = rowCharacters(true, chars)!;
+    for (const response of ['absent', null] as const) expect(canChangeBringing({ response, characters: [druid] })).toBe(false);
   });
 });

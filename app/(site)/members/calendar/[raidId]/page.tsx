@@ -25,7 +25,7 @@ import { loadActiveReserves, loadAwards, loadLootLogContext, loadLootTable, load
 import { reservesLockAt, reservesLocked } from '@/lib/loot-rules';
 import { loadActiveTemplates } from '@/lib/raid-cards';
 import { heldSlots, holdState } from '@/lib/core-hold';
-import { classCounts, overByRole, signupsClosed, splitStanding, takenSlots, viewerPlace, type DetailRow } from '@/lib/raid-detail';
+import { classCounts, overByRole, rowCharacters, signupsClosed, splitStanding, takenSlots, viewerPlace, type DetailRow } from '@/lib/raid-detail';
 import { countAccepted, isUpcoming, linkOpensReserves, parseRequirements, RESERVES_PARAM, sourceSplit, type RaidCard, type RaidResponse } from '@/lib/raids';
 import { characterSlotRole, freeSlots, signupCountRole, signupRole } from '@/lib/signup-slots';
 import { lockInAt } from '@/lib/tick-rules';
@@ -115,6 +115,15 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
   ]);
   if (!raid) notFound();
 
+  // Officers' "Change" needs each row member's characters; a member's page never loads them.
+  const rowCharacterList = officer
+    ? await db.character.findMany({
+        where: { userId: { in: raid.signups.map((s) => s.userId) } },
+        select: { userId: true, id: true, name: true, class: true, raidRole: true, level: true, levelCheckedAt: true },
+        orderBy: [{ isMain: 'desc' }, { name: 'asc' }],
+      })
+    : [];
+
   const now = new Date();
   const holdOf = new Map(raid.core.map((c) => [c.userId, c]));
   // A core member holds a slot in the core character's role until they answer, whether or not they have a sign-up row.
@@ -125,6 +134,8 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
     return {
       userId: s.userId,
       signupId: s.id,
+      characterId: main?.id ?? null,
+      characters: rowCharacters(officer, rowCharacterList.filter((c) => c.userId === s.userId)),
       name: s.user.discordName,
       character: main?.name ?? null,
       wowClass: (main?.class.toLowerCase() as WowClass | undefined) ?? null,

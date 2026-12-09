@@ -1,17 +1,17 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ session: null as null | { discordId: string; role: string }, raid: vi.fn(), user: vi.fn() }));
+const mocks = vi.hoisted(() => ({ session: null as null | { discordId: string; role: string }, raid: vi.fn(), user: vi.fn(), characters: vi.fn() }));
 class NotFound extends Error {}
 vi.mock('next/navigation', () => ({ notFound: () => { throw new NotFound(); }, useRouter: () => ({ refresh: vi.fn(), replace: vi.fn() }) }));
 vi.mock('@/components/time/useViewerTimeZone', () => ({ useViewerTimeZone: () => null }));
 vi.mock('@/lib/session', () => ({ getSession: async () => mocks.session }));
-vi.mock('@/lib/db', () => ({ db: { raid: { findUnique: mocks.raid }, user: { findUnique: mocks.user, findMany: async () => [] } } }));
+vi.mock('@/lib/db', () => ({ db: { raid: { findUnique: mocks.raid }, user: { findUnique: mocks.user, findMany: async () => [] }, character: { findMany: mocks.characters } } }));
 vi.mock('@/lib/raid-cards', () => ({ loadActiveTemplates: async () => [] }));
 import RaidDetailPage, { generateMetadata } from './page';
 
 const params = () => Promise.resolve({ raidId: 'raid-1' });
-beforeEach(() => { vi.clearAllMocks(); mocks.raid.mockResolvedValue(null); mocks.user.mockResolvedValue(null); });
+beforeEach(() => { vi.clearAllMocks(); mocks.raid.mockResolvedValue(null); mocks.user.mockResolvedValue(null); mocks.characters.mockResolvedValue([]); });
 
 it.each([null, 'social'])('gives %s the not-found page and title before reading the raid', async (role) => {
   mocks.session = role ? { discordId: 'viewer', role } : null;
@@ -148,5 +148,19 @@ describe('the role a sign-up counts in (#716)', () => {
     expect(healers).toContain('Sample Bark');
     expect(healers).toContain('Healer 2');
     expect(healers).toContain('Over by 1');
+  });
+});
+
+describe("officers' Change needs each row member's characters (#720)", () => {
+  it("loads every row member's characters for an officer, and never for a member", async () => {
+    mocks.raid.mockResolvedValue(pageRaid({ signups: [signup(1), signup(2)] }));
+    viewer(9, 'officer');
+    await render();
+    expect(mocks.characters).toHaveBeenCalledOnce();
+    expect(mocks.characters.mock.calls[0][0].where).toEqual({ userId: { in: ['u1', 'u2'] } });
+    mocks.characters.mockClear();
+    viewer(1);
+    await render();
+    expect(mocks.characters).not.toHaveBeenCalled();
   });
 });
