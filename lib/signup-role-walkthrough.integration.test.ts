@@ -11,7 +11,6 @@ vi.mock('@/lib/db', () => ({ get db() { return state.db; } }));
 vi.mock('@/lib/session', () => ({ getSession: async () => state.session && { ...state.session, name: 'Sample' } }));
 vi.mock('@/lib/flags', () => ({ lootEnabled: () => false, openUntilStart: () => false }));
 vi.mock('next/server', async (orig) => ({ ...(await orig<typeof import('next/server')>()), after: (run: () => unknown) => run() }));
-import { PUT as WEB } from '@/app/api/raids/[id]/signup/route';
 import { PUT as CHARACTER } from '@/app/api/raids/[id]/signup/character/route';
 import { PATCH as MOVE } from '@/app/api/raids/[id]/signups/[userId]/route';
 import { GET as BOT_RAID } from '@/app/api/bot/raids/[id]/route';
