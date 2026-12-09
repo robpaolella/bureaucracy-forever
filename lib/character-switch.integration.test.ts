@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Pool } from 'pg';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient, type Prisma } from '@/lib/generated/prisma/client';
@@ -14,7 +14,9 @@ import { switchCharacter, switchCharacterInTransaction } from './character-switc
 import { PUT } from '@/app/api/raids/[id]/signup/character/route';
 import { REASONS } from './signup-rules';
 import { loadReserveTargets } from './loot-data';
+import { PUT as answer } from '@/app/api/raids/[id]/signup/route';
 import { PUT as saveReserves } from '@/app/api/raids/[id]/reserves/route';
+import { editCharacter } from './characters';
 
 // CHARACTER_SWITCH_INTEGRATION=1 npx vitest run lib/character-switch.integration.test.ts
 // Like signup-character.test.ts, owns a new loopback-only Postgres, never an existing DB.
@@ -50,8 +52,9 @@ describe.skipIf(process.env.CHARACTER_SWITCH_INTEGRATION !== '1')('character swi
     await pool.query('TRUNCATE "User", "Raid", "RaidTemplate", "LootItem", "OutboxJob" CASCADE');
     state.session = { discordId: 'member', role: 'member' }; state.loot = true;
     for (const id of ['member', 'stranger']) await db.user.create({ data: { id, discordId: id, discordName: id, role: 'MEMBER' } });
-    for (const [id, userId, isMain, raidRole] of [['main', 'member', true, 'TANK'], ['alt', 'member', false, 'HEALER'], ['foreign', 'stranger', true, 'TANK']] as const) {
-      await db.character.create({ data: { id, userId, name: id, isMain, raidRole, class: 'WARRIOR', spec: 'Sample' } });
+    // The alt is a Priest, so it can't keep the main's Tank role on a switch (SYNC-SPEC §7, Chosen role).
+    for (const [id, userId, isMain, raidRole, wowClass] of [['main', 'member', true, 'TANK', 'WARRIOR'], ['alt', 'member', false, 'HEALER', 'PRIEST'], ['foreign', 'stranger', true, 'TANK', 'WARRIOR']] as const) {
+      await db.character.create({ data: { id, userId, name: id, isMain, raidRole, class: wowClass, spec: 'Sample' } });
     }
     await db.raidTemplate.create({ data: { id: 'tier', name: 'Sample tier', short: 'S', size: 10, requirements: {} } });
     for (const id of ['raid', 'other']) await db.raid.create({ data: { id, name: id, startsAt: future, locksAt: future, templateId: 'tier', requirements: {}, discordThreadId: `${id}-thread` } });
@@ -98,6 +101,23 @@ describe.skipIf(process.env.CHARACTER_SWITCH_INTEGRATION !== '1')('character swi
     if (reason === 'done') await db.raid.update({ where: { id: 'raid' }, data: { startsAt: new Date(0) } });
     const before = { signup: await signup(), reserves: await reserves() };
     expect((await save({ characterId: reason === 'foreign' ? 'foreign' : 'alt', hr: 1, sr: 2 })).status).toBe(reason === 'foreign' ? 403 : 409);
+    expect({ signup: await signup(), reserves: await reserves() }).toEqual(before);
+    expect(await db.outboxJob.count()).toBe(0);
+  });
+  it('an officer\'s reserve save that switches someone else\'s character sends them one DM listing removed reserves (#718)', async () => {
+    await award();
+    state.session = { discordId: 'stranger', role: 'officer' };
+    expect((await save({ characterId: 'alt', hr: null, sr: 2, forUserId: 'member', confirm: undefined })).status).toBe(200);
+    expect((await db.outboxJob.findMany({ where: { type: 'raid.signup.changed' } })).map((j) => j.payload)).toEqual([{
+      raidId: 'raid', discordId: 'member', characterId: 'alt', characterName: 'alt', role: 'healer', place: 'roster', slotGiven: false,
+      removedReserves: [{ kind: 'HR', itemName: 'Item 1', reason: 'This character already won that item.' }],
+    }]);
+  });
+  it('an officer\'s refused reserve save rolls back the switch and its DM (#718)', async () => {
+    await award();
+    state.session = { discordId: 'stranger', role: 'officer' };
+    const before = { signup: await signup(), reserves: await reserves() };
+    expect((await save({ characterId: 'alt', hr: 1, sr: 2, forUserId: 'member' })).status).toBe(409);
     expect({ signup: await signup(), reserves: await reserves() }).toEqual(before);
     expect(await db.outboxJob.count()).toBe(0);
   });
@@ -221,6 +241,12 @@ describe.skipIf(process.env.CHARACTER_SWITCH_INTEGRATION !== '1')('character swi
     await db.raid.update({ where: { id: 'raid' }, data });
     expect(await switchCharacter({ ...input, actor: { role: 'officer' }, officerOverride: true })).toMatchObject({ ok: false, status: 409 });
   });
+  it('refuses an officer\'s change for someone else once the raid has started, before it is over (#718)', async () => {
+    await db.raid.update({ where: { id: 'raid' }, data: { startsAt: new Date(Date.now() - 60_000), locksAt: new Date(0) } });
+    expect(await switchCharacter({ ...input, actor: { role: 'officer' }, officerOverride: true })).toEqual({ ok: false, status: 409, reason: REASONS.started });
+    expect((await signup()).characterId).toBe('main');
+    expect(await db.outboxJob.count()).toBe(0);
+  });
   it.each(['ABSENT', null, 'missing'] as const)('refuses ineligible answer %s', async (response) => {
     if (response === 'missing') await db.signup.deleteMany();
     else await db.signup.update({ where: { id: 'signup' }, data: { response } });
@@ -254,5 +280,151 @@ describe.skipIf(process.env.CHARACTER_SWITCH_INTEGRATION !== '1')('character swi
     expect((await Promise.all([switchCharacter(input), switchCharacter(input)])).every((r) => r.ok)).toBe(true);
     expect((await signup()).characterId).toBe('alt');
     expect(await db.outboxJob.count()).toBe(1);
+  });
+  describe('overlap go-ahead (SYNC-SPEC §7, Go-ahead)', () => {
+    const OVERLAP = "You're also core in other, Mon, Jun 1 · 1:00 PM guild time. It overlaps this raid, so you may not make both.";
+    const HOUR = 3_600_000;
+    const put = (body: object, id = 'raid') => answer(new Request('http://localhost', { method: 'PUT', body: JSON.stringify(body) }), { params: Promise.resolve({ id }) });
+    const snapshot = async () => ({ signups: await db.signup.findMany({ orderBy: { id: 'asc' } }), reserves: await db.reserve.findMany({ orderBy: { id: 'asc' } }), cores: await db.raidCore.findMany({ orderBy: { id: 'asc' } }), jobs: await db.outboxJob.findMany({ orderBy: { id: 'asc' } }) });
+    const core = (raidId: string, data: Partial<Prisma.RaidCoreUncheckedCreateInput> = {}) => db.raidCore.create({ data: { raidId, userId: 'member', characterId: 'main', ...data } });
+    const raidAt = (id: string, startsAt: Date, data: Partial<Prisma.RaidUncheckedCreateInput> = {}) => db.raid.create({ data: { id, name: id, startsAt, locksAt: startsAt, requirements: {}, ...data } });
+    beforeEach(async () => { await db.signup.deleteMany(); });
+
+    it('refuses a first Accept or Tentative while core on an overlapping raid, answered or not, and saves nothing', async () => {
+      await core('other');
+      for (const response of ['accept', 'tentative']) {
+        const before = await snapshot();
+        const res = await put({ response });
+        expect(res.status).toBe(409);
+        expect(await res.json()).toEqual({ error: OVERLAP, needsConfirm: true, overlap: true });
+        expect(await snapshot()).toEqual(before);
+      }
+      await db.signup.create({ data: { raidId: 'other', userId: 'member', characterId: 'main', response: 'ACCEPT', source: 'WEB' } });
+      for (const response of ['accept', 'tentative']) {
+        const before = await snapshot();
+        const res = await put({ response });
+        expect(res.status).toBe(409);
+        expect(await res.json()).toEqual({ error: OVERLAP, needsConfirm: true, overlap: true });
+        expect(await snapshot()).toEqual(before);
+      }
+      expect(await db.signup.count({ where: { raidId: 'raid' } })).toBe(0);
+    });
+    it('saves the answer once confirmed', async () => {
+      await core('other');
+      expect((await put({ response: 'accept', confirm: true })).status).toBe(200);
+      expect(await db.signup.findUniqueOrThrow({ where: { raidId_userId: { raidId: 'raid', userId: 'member' } } })).toMatchObject({ response: 'ACCEPT' });
+    });
+    it('asks again after Absent, but not for a change between Accept and Tentative', async () => {
+      await core('other');
+      await db.signup.create({ data: { raidId: 'raid', userId: 'member', characterId: 'main', response: 'ABSENT', source: 'WEB' } });
+      expect((await put({ response: 'tentative' })).status).toBe(409);
+      await db.signup.update({ where: { raidId_userId: { raidId: 'raid', userId: 'member' } }, data: { response: 'ACCEPT', standing: 'BENCH' } });
+      expect((await put({ response: 'tentative' })).status).toBe(200);
+      expect((await put({ response: 'accept' })).status).toBe(200);
+    });
+    it('names every overlapping core raid in one warning', async () => {
+      await core('other');
+      await raidAt('third', new Date(future.getTime() + HOUR), { name: 'third' });
+      await core('third');
+      const res = await put({ response: 'accept' });
+      expect((await res.json()).error).toBe("You're also core in other, Mon, Jun 1 · 1:00 PM guild time, and third, Mon, Jun 1 · 2:00 PM guild time. They overlap this raid, so you may not make more than one.");
+    });
+    it('gives no warning for a raid that ends as this one starts, or starts as it ends', async () => {
+      await db.raid.update({ where: { id: 'other' }, data: { startsAt: new Date(future.getTime() - 3 * HOUR) } });
+      await core('other');
+      expect((await put({ response: 'accept' })).status).toBe(200);
+      await db.signup.deleteMany();
+      await db.raid.update({ where: { id: 'other' }, data: { startsAt: new Date(future.getTime() + 3 * HOUR) } });
+      expect((await put({ response: 'accept' })).status).toBe(200);
+    });
+    it('gives no warning for a decline, a cancelled raid, a released hold or an active hold on this raid itself', async () => {
+      await core('other');
+      expect((await put({ response: 'absent' })).status).toBe(200);
+      await db.signup.deleteMany();
+      await db.raid.update({ where: { id: 'other' }, data: { cancelledAt: new Date() } });
+      expect((await put({ response: 'accept' })).status).toBe(200);
+      await db.signup.deleteMany();
+      await db.raid.update({ where: { id: 'other' }, data: { cancelledAt: null } });
+      await db.raidCore.updateMany({ where: { raidId: 'other' }, data: { releasedAt: new Date(), releaseReason: 'DECLINED' } });
+      expect((await put({ response: 'accept' })).status).toBe(200);
+      await db.signup.deleteMany();
+      await db.raidCore.updateMany({ where: { raidId: 'other' }, data: { releasedAt: null, releaseReason: null } });
+      await core('raid');
+      expect((await put({ response: 'accept' })).status).toBe(200);
+    });
+    it('gives no warning to an officer answering for the member', async () => {
+      await core('other');
+      state.session = { discordId: 'stranger', role: 'officer' };
+      expect((await put({ response: 'accept', forUserId: 'member' })).status).toBe(200);
+    });
+  });
+  describe('a class edit racing a role switch (#757)', () => {
+    // The alt is a Druid healer the switch asks to bring as a Tank; the edit makes it a Priest, who can't tank.
+    const druid = { name: 'Sample Alt', class: 'DRUID', spec: 'Restoration', raidRole: 'HEALER' } as const;
+    const priest = { name: 'Sample Alt', wowClass: 'priest', spec: 'Holy', role: 'healer' };
+    const CANT = "Sample Alt is a Priest and can't play Tank.";
+    beforeEach(async () => {
+      await db.character.update({ where: { id: 'alt' }, data: druid });
+      await db.signup.update({ where: { id: 'signup' }, data: { characterId: 'alt' } });
+    });
+    /** Holds the first `model.operation` after it returns, until released, so another change runs in between. */
+    function pauseAfter(model: string, operation: string) {
+      let reached!: () => void, release!: () => void, armed = true;
+      const paused = new Promise<void>((resolve) => { reached = resolve; });
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      state.db = db.$extends({ query: { $allModels: { async $allOperations({ model: m, operation: op, args, query }) {
+        const result = await query(args);
+        if (armed && m === model && op === operation) { armed = false; reached(); await gate; }
+        return result;
+      } } } }) as unknown as PrismaClient;
+      return { paused, release };
+    }
+    /** Resolves once some query waits on another transaction's lock. */
+    async function blocked() {
+      for (let attempt = 0; attempt < 250; attempt++) {
+        const r = await pool.query('SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0) AS waiting');
+        if (r.rows[0].waiting) return;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    }
+    const switchTank = () => switchCharacter({ ...input, role: 'tank' });
+    const unchanged = async () => expect(await signup()).toMatchObject({ characterId: 'alt', chosenRole: null });
+    afterEach(() => { state.db = db; });
+
+    it('an edit landing after the early role check makes the switch refuse with the same error, storing nothing', async () => {
+      // The switch's early check reads the Druid, then waits while the edit commits the Priest.
+      const { paused, release } = pauseAfter('Character', 'findFirst');
+      const switching = switchTank();
+      await paused;
+      state.db = db;
+      expect(await editCharacter('member', 'alt', priest)).toMatchObject({ status: 200 });
+      release();
+      expect(await switching).toEqual({ ok: false, status: 400, reason: CANT });
+      await unchanged();
+    });
+    it('a switch arriving while the edit is uncommitted waits for it, then refuses', async () => {
+      const { paused, release } = pauseAfter('Character', 'update');
+      const editing = editCharacter('member', 'alt', priest);
+      await paused;
+      const switching = switchTank();
+      await Promise.race([switching, blocked()]);
+      release();
+      expect(await editing).toMatchObject({ status: 200 });
+      expect(await switching).toEqual({ ok: false, status: 400, reason: CANT });
+      await unchanged();
+    });
+    it('a switch committing during the edit has its choice cleared by the edit', async () => {
+      // The edit has read the Druid before the switch stores Tank for it.
+      const { paused, release } = pauseAfter('Character', 'findFirst');
+      const editing = editCharacter('member', 'alt', priest);
+      await paused;
+      state.db = db;
+      expect(await switchTank()).toMatchObject({ ok: true, role: 'tank', roleChosen: true });
+      expect((await signup()).chosenRole).toBe('TANK');
+      release();
+      expect(await editing).toMatchObject({ status: 200 });
+      expect(await db.character.findUniqueOrThrow({ where: { id: 'alt' } })).toMatchObject({ class: 'PRIEST' });
+      expect((await signup()).chosenRole).toBeNull();
+    });
   });
 });

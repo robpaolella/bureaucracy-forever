@@ -92,6 +92,8 @@ describe.skipIf(process.env.RAID_VIEW_INTEGRATION !== '1')('GET /api/bot/raids/:
       placement: "You're on the roster as DPS.",
       core: null,
       character: { id: 'c1', name: 'Sampleone', wowClass: 'mage', spec: 'Frost', raidRole: 'ranged', level: null, underRaidLevel: false },
+      role: 'dps',
+      roleChosen: false,
       lootTable: true,
       reservesLocked: false,
       reservesComplete: false,
@@ -188,10 +190,8 @@ describe.skipIf(process.env.RAID_VIEW_INTEGRATION !== '1')('GET /api/bot/raids/:
     expect(body.viewer.character).toMatchObject({ level: null, underRaidLevel: false });
     expect(replayBody.viewer.character).not.toHaveProperty('level');
     expect(replayBody.viewer.character).not.toHaveProperty('underRaidLevel');
-    expect(replayBody).toEqual({
-      ...body,
-      viewer: { ...body.viewer, character: Object.fromEntries(Object.entries(body.viewer.character).filter(([key]) => key !== 'level' && key !== 'underRaidLevel')) },
-    });
+    const noLevel = (c: Record<string, unknown>) => Object.fromEntries(Object.entries(c).filter(([key]) => key !== 'level' && key !== 'underRaidLevel'));
+    expect(replayBody).toEqual({ ...body, viewer: { ...body.viewer, character: noLevel(body.viewer.character), characters: body.viewer.characters.map(noLevel) } });
     expect((await (await answer('removals', { characterId: 'alt' })).json()).removedReserves).toEqual([]);
   });
 

@@ -15,6 +15,8 @@ type Props = {
   current: RaidResponse | null;
   /** Off for a caller that must not offer Absent. */
   allowAbsent?: boolean;
+  /** Replaces the default 132px width, for a row where the select fills the space. */
+  className?: string;
 };
 
 /**
@@ -22,7 +24,7 @@ type Props = {
  * writes through the same route as the member's own answer, recorded as set by the
  * officer. Officers are the one writer the lock does not stop.
  */
-export function AnswerFor({ raidId, userId, name, current, allowAbsent = true }: Props) {
+export function AnswerFor({ raidId, userId, name, current, allowAbsent = true, className }: Props) {
   const router = useRouter();
   const toast = useToast();
   const [saving, setSaving] = useState(false);
@@ -59,7 +61,7 @@ export function AnswerFor({ raidId, userId, name, current, allowAbsent = true }:
       value={current ?? ''}
       disabled={saving}
       onChange={(e) => change(e.target.value)}
-      className={cn(CONTROL, 'h-11 w-[132px] px-2 text-sm')}
+      className={cn(CONTROL, 'h-11 px-2 text-sm', className ?? 'w-[132px]')}
     >
       <option value="">{ROSTER.noAnswer}</option>
       {RESPONSES.filter((r) => allowAbsent || r !== 'absent').map((r) => (

@@ -13,7 +13,7 @@ const none = { tank: 0, healer: 0, dps: 0 };
 const ended = (userId: string, over: Partial<EndedHold> = {}): EndedHold => ({ userId, characterName: 'Red Tape', role: 'healer', reason: 'declined', ...over });
 
 describe('coreSlotReason', () => {
-  it.each([['declined', 'declined'], ['switched', 'switched'], ['withdrew', 'withdrew'], ['officer', 'moved_off'], ['removed', 'removed'], ['deleted', 'deleted'], ['left_guild', 'left_guild']] as const)('%s → %s', (event, reason) => {
+  it.each([['declined', 'declined'], ['switched', 'switched'], ['role_changed', 'role_changed'], ['withdrew', 'withdrew'], ['officer', 'moved_off'], ['removed', 'removed'], ['deleted', 'deleted'], ['left_guild', 'left_guild']] as const)('%s → %s', (event, reason) => {
     expect(coreSlotReason(event)).toBe(reason);
   });
   it('lock-in reports through its summary, not a post', () => expect(coreSlotReason('lock_in')).toBeNull());
@@ -28,6 +28,12 @@ describe('coreSlotOutcomes', () => {
       kind: 'core_slot', mentionOfficers: false, character: 'Red Tape', role: 'healer', reason: 'declined', outcome: 'filled',
       filledBy: { character: 'Ink Well', name: 'Ink', byOfficer: false },
     });
+  });
+
+  it("adds the role chosen instead to a role_changed post, and nothing to the others (713)", () => {
+    const [out] = coreSlotOutcomes([ended('core', { reason: 'role_changed', toRole: 'tank' })], [], [], none);
+    expect(coreSlotPost(out.hold, out.outcome, null, false)).toEqual({ kind: 'core_slot', mentionOfficers: false, character: 'Red Tape', role: 'healer', reason: 'role_changed', toRole: 'tank', outcome: 'over', filledBy: null });
+    expect(coreSlotPost(ended('core'), 'over', null, false)).not.toHaveProperty('toRole');
   });
 
   it('gives each slot once, in its own role', () => {

@@ -9,18 +9,18 @@ import { COMPOSITION_ROLES, type CompositionRole } from '@/lib/design/class-colo
 import type { Prisma } from '@/lib/generated/prisma/client';
 import { enqueue } from '@/lib/outbox';
 import type { Composition } from '@/lib/raids';
-import { freeSlots, holdsSlot, isRaider, overBy, slotRole, standbyLine, type QueueRow } from '@/lib/signup-slots';
+import { freeSlots, holdsSlot, isRaider, overBy, standbyLine, type QueueRow } from '@/lib/signup-slots';
 
 type Tx = Prisma.TransactionClient;
 
 /** A sign-up as the posts see it: the slot rules' row with its member and character names. */
 export type ThreadRow = QueueRow & { userId: string; characterId: string | null; characterName: string | null; name: string };
 
-export type CoreSlotReason = 'declined' | 'switched' | 'withdrew' | 'removed' | 'moved_off' | 'deleted' | 'left_guild';
+export type CoreSlotReason = 'declined' | 'switched' | 'role_changed' | 'withdrew' | 'removed' | 'moved_off' | 'deleted' | 'left_guild';
 export type CoreSlotOutcome = 'filled' | 'open' | 'kept' | 'over';
 
-/** An occupying hold that a change ended: whose slot, in which role, and why. */
-export type EndedHold = { userId: string; characterName: string; role: CompositionRole | null; reason: CoreSlotReason };
+/** An occupying hold that a change ended: whose slot, in which role, and why; `toRole` is the role chosen instead, for `role_changed` only. */
+export type EndedHold = { userId: string; characterName: string; role: CompositionRole | null; reason: CoreSlotReason; toRole?: CompositionRole | null };
 
 /** A slot a change gave someone: by the fill, or by an officer's choice. */
 export type GivenSlot = { row: ThreadRow; role: CompositionRole | null; byOfficer: boolean };
@@ -43,7 +43,7 @@ export function coreSlotOutcomes(ended: EndedHold[], rows: ThreadRow[], given: G
   const left = [...given];
   return ended.map((hold) => {
     const own = rows.find((r) => r.userId === hold.userId);
-    if (own && holdsSlot(own) && slotRole(own.role) === hold.role) return { hold, outcome: 'kept', filledBy: null };
+    if (own && holdsSlot(own) && own.role === hold.role) return { hold, outcome: 'kept', filledBy: null };
     const at = left.findIndex((g) => g.role === hold.role && g.row.userId !== hold.userId);
     if (at >= 0) return { hold, outcome: 'filled', filledBy: left.splice(at, 1)[0] };
     return { hold, outcome: hold.role && free[hold.role] > 0 ? 'open' : 'over', filledBy: null };
@@ -54,7 +54,7 @@ export function coreSlotOutcomes(ended: EndedHold[], rows: ThreadRow[], given: G
 export function coreSlotPost(hold: EndedHold, outcome: CoreSlotOutcome, filledBy: GivenSlot | null, lockedIn: boolean) {
   return {
     kind: 'core_slot', mentionOfficers: outcome === 'open' && lockedIn,
-    character: hold.characterName, role: hold.role, reason: hold.reason, outcome,
+    character: hold.characterName, role: hold.role, reason: hold.reason, ...(hold.reason === 'role_changed' && { toRole: hold.toRole ?? null }), outcome,
     filledBy: filledBy ? { character: filledBy.row.characterName, name: filledBy.row.name, byOfficer: filledBy.byOfficer } : null,
   };
 }
@@ -106,7 +106,7 @@ export type CoreEntry = { characterId: string; userId: string; characterName: st
 export function lockInPost(requirements: Composition, held: Composition, rows: ThreadRow[], active: CoreEntry[], released: CoreEntry[]) {
   const over = overBy(requirements, held, rows);
   const free = freeSlots(requirements, held, rows);
-  const roles = COMPOSITION_ROLES.map((role) => ({ role, taken: held[role] + rows.filter((r) => holdsSlot(r) && slotRole(r.role) === role).length, needed: requirements[role] }));
+  const roles = COMPOSITION_ROLES.map((role) => ({ role, taken: held[role] + rows.filter((r) => holdsSlot(r) && r.role === role).length, needed: requirements[role] }));
   const coreTentative = active.filter((c) => rows.some((r) => r.userId === c.userId && r.characterId === c.characterId && holdsSlot(r) && r.response === 'tentative'))
     .map((c) => ({ character: c.characterName, role: c.role }));
   const waiting = COMPOSITION_ROLES.filter((role) => free[role] > 0)

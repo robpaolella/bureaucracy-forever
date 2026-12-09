@@ -41,7 +41,7 @@ export async function applyDiscordAnswer(raidId: string, discordId: string, inpu
     fields: (outcome) => ({ response: RESPONSE_ENUM[outcome.response], source: 'DISCORD', reason: outcome.response === 'absent' ? action.reason : null, setByUserId: null }),
   });
   if (!result.ok) {
-    if (result.needsConfirm) return reply(409, { reason: result.reason, needsConfirm: true });
+    if (result.needsConfirm) return reply(409, { reason: result.reason, needsConfirm: true, ...(result.overlap && { overlap: true }) });
     return result.status === 400 ? reply(400, { error: result.reason }) : reply(result.status, { reason: result.reason });
   }
   const removedReserves = result.removed.map(({ kind, itemName, reason }) => ({ kind, itemName, reason }));

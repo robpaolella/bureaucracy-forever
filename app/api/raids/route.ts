@@ -52,8 +52,9 @@ export async function POST(request: Request) {
   const core = await coreCandidates(db, ids);
   const refused = coreListError(ids, core);
   if (refused) return NextResponse.json({ error: refused }, { status: 400, headers: NO_STORE });
-  // Rank-based roster (SYNC-SPEC §3): every roster member gets an unanswered row up front, so each core character holds its slot.
-  const roster = await rosterUserIds();
+  // Rank-based roster (SYNC-SPEC §3): each core member who is on it gets an unanswered row up front; nobody else is listed until they answer (§14).
+  const coreIds = new Set(core.map((c) => c.userId));
+  const roster = (await rosterUserIds()).filter((id) => coreIds.has(id));
   const raid = await db.raid.create({
     data: {
       name: instanceName(template.name, parsed.startsAt, addition),

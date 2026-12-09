@@ -1,16 +1,19 @@
 import { ClassAvatar, SourceBadge, StatusPill } from '@/components/ui';
 import { cn } from '@/lib/cn';
-import { CLASS_COLORS, COMPOSITION_LABELS, type CompositionRole } from '@/lib/design/class-colors';
-import { groupByRole, replacementChoices, splitStanding, type DetailRow } from '@/lib/raid-detail';
+import { CLASS_COLORS, COMPOSITION_LABELS, COMPOSITION_ROLES, type CompositionRole } from '@/lib/design/class-colors';
+import { canChangeBringing, chosenRole, groupByRole, replacementChoices, splitStanding, type DetailRow } from '@/lib/raid-detail';
 import type { Composition } from '@/lib/raids';
 import { relativeDate } from '@/lib/time';
 import { ANSWER_LABEL, OVER, ROSTER, SET_BY, UNKNOWN_MAIN } from '@/content/raid';
 import { CORE_PICKER } from '@/content/calendar';
 import { AnswerFor } from './AnswerFor';
+import { ChangeBringing } from './ChangeBringing';
 import { ManageGate } from './ManageSignups';
 import { MoveToStandbyButton } from './MoveToStandbyModal';
+import { AddSomeone, type Addable } from './AddSomeone';
 import { Nudge, RosterLists } from './RosterLists';
-import { raidRowMeta } from '@/lib/roster-level';
+import { RemoveSignup, type RemoveInfo } from './RemoveSignup';
+import { isUnderRaidLevel, levelText, raidRowMeta } from '@/lib/roster-level';
 
 type Props = {
   raidId: string;
@@ -38,9 +41,30 @@ type Props = {
   standby?: DetailRow[];
   /** Officers get "Move to stand-by" on answered slot rows while the raid is ahead, once Manage sign-ups is on. */
   canMove?: boolean;
+  /** Officers get "Add someone" on the heading once Manage sign-ups is on, listing members with no answer on the raid. Null when the raid is past or cancelled. */
+  addable?: Addable[] | null;
   /** Officers only: each role's "over by N" (null for members, who never see it). */
   over?: Composition | null;
+  /** Officers get "Remove" on every row once Manage sign-ups is on, until the raid is marked done (also after it ends). Null otherwise. */
+  remove?: RemoveInfo | null;
 };
+
+/**
+ * A row's second line: "Character · Class · Spec" (and the level under 60). A role the member chose
+ * for this raid takes the spec's place, and screen readers also hear what the character usually plays.
+ */
+export function RowMeta({ row }: { row: DetailRow }) {
+  if (!row.wowClass) return <>{UNKNOWN_MAIN}</>;
+  const chosen = chosenRole(row);
+  if (!chosen) return <>{raidRowMeta([row.character, CLASS_COLORS[row.wowClass].label, row.spec], row.level)}</>;
+  return (
+    <>
+      {[row.character, CLASS_COLORS[row.wowClass].label].join(' · ')} · <span className="font-semibold text-fg-2">{COMPOSITION_LABELS[chosen]}</span>
+      <span className="sr-only">{ROSTER.chosenFor(COMPOSITION_LABELS[row.ownRole!])}</span>
+      {isUnderRaidLevel(row.level) && ` · ${levelText(row.level)}`}
+    </>
+  );
+}
 
 const ANSWER_TONE: Record<string, string> = { accept: 'text-ok', tentative: 'text-warn', absent: 'text-stop' };
 
@@ -48,26 +72,34 @@ const ANSWER_TONE: Record<string, string> = { accept: 'text-ok', tentative: 'tex
  * The roster (SYNC-SPEC §9.5, design 613): Tanks, Healers and DPS list the slots, each with how many are
  * filled and open: members who accepted or are tentative, grouped by the role of the character they bring,
  * and core characters holding a slot with no answer yet ("Not answered"). An answered member without a main
- * lands in "No main set". Everyone else is in the No response and Absent lists below.
+ * lands in "No main set". Members who declined are in the Absent list below.
  */
-export function RosterByRole({ raidId, rows, now, canAnswerFor, showAttendance, officer, posted, open, requirements, coreUnanswered, lockedIn, live, me, standby = [], canMove = false, over = null }: Props) {
+export function RosterByRole({ raidId, rows, now, canAnswerFor, showAttendance, officer, posted, open, requirements, coreUnanswered, lockedIn, live, me, standby = [], canMove = false, addable = null, over = null, remove = null }: Props) {
   const at = new Date(now);
   const groups = groupByRole(rows);
-  const { noResponse, absent } = splitStanding(rows);
-  const filled = groups.reduce((n, g) => (g.role === 'none' ? n : n + g.rows.length), 0);
+  const { absent } = splitStanding(rows);
+  const slotRows = groups.filter((g) => g.role !== 'none').flatMap((g) => g.rows);
+  const accepted = slotRows.filter((r) => r.response === 'accept').length;
+  const tentative = slotRows.filter((r) => r.response === 'tentative').length;
   const total = requirements.tank + requirements.healer + requirements.dps;
   const pending = coreUnanswered > 0 && !lockedIn;
+  // How full each role is, for the "over by" note in an officer's Change window.
+  const load = { taken: Object.fromEntries(COMPOSITION_ROLES.map((role) => [role, groups.find((g) => g.role === role)?.rows.length ?? 0])) as Composition, slots: requirements };
   return (
     <section className="flex flex-col gap-4" aria-labelledby="roster-heading">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 id="roster-heading" className="flex items-baseline gap-2 text-label font-semibold uppercase tracking-[0.12em] text-fg-3">
           {ROSTER.heading}
           <span className="tabular text-fg-2 normal-case tracking-normal">
-            {ROSTER.slotsFilled(filled, total)}
+            {ROSTER.accepted(accepted, total)}
+            {tentative > 0 && ` · ${ROSTER.tentative(tentative)}`}
             {pending && ` · ${ROSTER.coreNotAnswered(coreUnanswered)}`}
           </span>
         </h2>
-        {officer && open && pending && <Nudge raidId={raidId} count={coreUnanswered} posted={posted} />}
+        <div className="flex flex-wrap items-center gap-2 empty:hidden">
+          {officer && open && pending && <Nudge raidId={raidId} count={coreUnanswered} posted={posted} />}
+          {officer && addable && <AddSomeone raidId={raidId} members={addable} />}
+        </div>
       </div>
       {rows.length === 0 ? (
         <p className="px-1 text-sm text-fg-3">{ROSTER.empty}</p>
@@ -105,31 +137,31 @@ export function RosterByRole({ raidId, rows, now, canAnswerFor, showAttendance, 
                       <span className="w-[132px]">{ROSTER.answer}</span>
                       <span className="w-28">{ROSTER.via}</span>
                       <span className="w-20 text-right">{ROSTER.updated}</span>
-                      {canMove && <ManageGate managing={<span className="w-[148px]" />} viewing={null} />}
+                      {canMove && <ManageGate managing={<span className="w-[248px]" />} viewing={null} />}
+                      {remove && <ManageGate managing={<span className="w-11" />} viewing={null} />}
                     </li>
                     {group.rows.map((row) => (
-                      <Row key={row.userId} raidId={raidId} row={row} at={at} canAnswerFor={canAnswerFor} showAttendance={showAttendance} mine={row.userId === me} canMove={canMove} move={canMove && group.role !== 'none' && (row.response === 'accept' || row.response === 'tentative' || row.held) ? { role: group.role, ...replacementChoices(standby, group.role) } : null} />
+                      <Row key={row.userId} raidId={raidId} row={row} at={at} canAnswerFor={canAnswerFor} showAttendance={showAttendance} mine={row.userId === me} canMove={canMove} remove={remove} load={load} move={canMove && group.role !== 'none' && (row.response === 'accept' || row.response === 'tentative' || row.held) ? { role: group.role, ...replacementChoices(standby, group.role) } : null} />
                     ))}
                   </ul>
                 )}
               </div>
             );
           })}
-          <RosterLists raidId={raidId} noResponse={noResponse} absent={absent} canAnswerFor={canAnswerFor} />
+          <RosterLists raidId={raidId} absent={absent} canAnswerFor={canAnswerFor} remove={remove} />
         </>
       )}
     </section>
   );
 }
 
-function Row({ raidId, row, at, canAnswerFor, showAttendance, mine, canMove, move }: { raidId: string; row: DetailRow; at: Date; canAnswerFor: boolean; showAttendance: boolean; mine: boolean; canMove: boolean; move: { role: CompositionRole; rows: DetailRow[]; next: string | null } | null }) {
+function Row({ raidId, row, at, canAnswerFor, showAttendance, mine, canMove, remove, load, move }: { raidId: string; row: DetailRow; at: Date; canAnswerFor: boolean; showAttendance: boolean; mine: boolean; canMove: boolean; remove: RemoveInfo | null; load: { taken: Composition; slots: Composition }; move: { role: CompositionRole; rows: DetailRow[]; next: string | null } | null }) {
   const color = row.wowClass ? CLASS_COLORS[row.wowClass].onInk : undefined;
-  const meta = row.wowClass ? raidRowMeta([row.character, CLASS_COLORS[row.wowClass].label, row.spec], row.level) : UNKNOWN_MAIN;
   const answer = <span className={cn('text-sm font-semibold', row.response ? ANSWER_TONE[row.response] : 'text-fg-3')}>{row.response ? ANSWER_LABEL[row.response] : row.held ? ROSTER.notAnswered : ROSTER.noAnswer}</span>;
   return (
     <li className={cn('flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2', row.response === 'absent' && 'opacity-60', mine && 'bg-teal-wash')}>
       <ClassAvatar name={row.name} wowClass={row.wowClass} />
-      <div className="flex min-w-0 basis-[calc(100%-36px)] flex-col md:flex-1 md:basis-0">
+      <div className={cn('flex min-w-0 flex-col md:flex-1 md:basis-0', remove ? 'flex-1 basis-0' : 'basis-[calc(100%-36px)]')}>
         <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <span className="text-[15px] font-semibold [overflow-wrap:anywhere]" style={{ color }}>
             {row.name}
@@ -137,13 +169,15 @@ function Row({ raidId, row, at, canAnswerFor, showAttendance, mine, canMove, mov
           {row.core && <span className="inline-flex items-center rounded-tag border border-teal-dim px-2 py-[3px] text-label font-semibold uppercase tracking-[0.06em] text-teal">{ROSTER.core}</span>}
           {mine && <span className="text-small text-fg-3">{ROSTER.you}</span>}
         </span>
-        <span className="text-small text-fg-3 [overflow-wrap:anywhere]">{meta}</span>
+        <span className="text-small text-fg-3 [overflow-wrap:anywhere]"><RowMeta row={row} /></span>
         {row.response === 'absent' && row.reason && (
           <span className="text-small italic text-fg-2 [overflow-wrap:anywhere]">
             {ROSTER.reasonPrefix} “{row.reason}”
           </span>
         )}
       </div>
+      {/* Remove ends the name line on phones, where the actions line is full, and the row on desktop. */}
+      {remove && <ManageGate managing={<RemoveSignup raidId={raidId} row={row} info={remove} className="md:order-last" />} viewing={null} />}
       {/* Phones: the answer details wrap under the name, indented past the avatar. */}
       <div className="ml-9 flex w-[calc(100%-36px)] flex-wrap items-center gap-x-3 gap-y-1 md:ml-0 md:w-auto md:flex-nowrap">
         <div className="md:w-[132px]">
@@ -165,9 +199,10 @@ function Row({ raidId, row, at, canAnswerFor, showAttendance, mine, canMove, mov
         {canMove && (
           <ManageGate
             managing={
-              // Rows with no answer keep the column's space so every row lines up under its heading.
-              <div className="basis-full empty:hidden md:w-[148px] md:basis-auto md:empty:block">
-                {move && <MoveToStandbyButton raidId={raidId} row={row} role={move.role} choices={move.rows} next={move.next} />}
+              // Rows with no answer keep the column's space, and rows without Change keep its place, so every row's buttons line up under the heading.
+              <div className="flex basis-full items-center gap-2 empty:hidden md:w-[248px] md:basis-auto md:empty:flex">
+                {canChangeBringing(row) ? <ChangeBringing raidId={raidId} row={row} load={load} mine={mine} /> : move && <span aria-hidden className="hidden w-[92px] shrink-0 md:block" />}
+                {move && <div className="md:w-[148px]"><MoveToStandbyButton raidId={raidId} row={row} role={move.role} choices={move.rows} next={move.next} /></div>}
               </div>
             }
             viewing={null}
