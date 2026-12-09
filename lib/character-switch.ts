@@ -14,7 +14,7 @@ import { coreSlotOutcomes, coreSlotPost, coreSlotReason, queueOfficerPost, slotF
 import { characterBrought, MAIN_CHARACTER } from '@/lib/signup-character';
 import { coreRoleWarning, coreWarning, goAheadWarning, LONGEST_RAID_MS, overlapWarning, placement, type CorePlace, type Place } from '@/lib/signup-placement';
 import { characterToBring, countsForBars, raidClosed, REASONS as SIGNUP_REASONS, type Actor, type Outcome, type Standing } from '@/lib/signup-rules';
-import { characterSlotRole, freeSlots, holdsSlot, isRaider, nextInLine, nextQueuedAt, placeAnswer, signupRole, standbyLine, type ChosenRole, type QueueRow } from '@/lib/signup-slots';
+import { characterSlotRole, freeSlots, holdsSlot, nextInLine, nextQueuedAt, placeAnswer, signupRole, standbyLine, type ChosenRole, type QueueRow } from '@/lib/signup-slots';
 import { toComposition, type Composition, type RaidResponse } from '@/lib/raids';
 
 /**
@@ -355,23 +355,25 @@ async function placeSignup(tx: Tx, raidId: string, userId: string, before: SlotR
 }
 
 /**
- * Withdrawing an answer (SYNC-SPEC §7): a raider's row, or one an officer moved off, goes back
- * to ROSTER with no answer (`movedOffAt` kept); anyone else's row goes. A core hold stays,
- * unanswered again, before lock-in and ends (`NO_ANSWER`) after it. A slot it held fills.
+ * Withdrawing an answer (SYNC-SPEC §7): a core member's row, or one an officer moved off, goes back
+ * to ROSTER with no answer (`movedOffAt` kept, so the move-off holds); anyone else's row goes, so
+ * nobody else is left unanswered (§14). A core hold stays, unanswered again, before lock-in and ends (`NO_ANSWER`) after it.
+ * A slot it held fills.
  * Call under the member's sign-up lock.
  */
 export async function withdrawSignup(tx: Tx, raidId: string, userId: string, setByUserId: string | null) {
   await lockRaidSlots(tx, raidId);
   const before = await ownRow(tx, raidId, userId);
   if (!before) return;
-  if (before.movedOffAt || isRaider(before.rank)) {
+  const hold = await ownHold(tx, raidId, userId);
+  if (hold || before.movedOffAt) {
     await tx.signup.update({ where: { id: before.id }, data: { standing: 'ROSTER', response: null, reason: null, setByUserId, source: 'WEB' } });
   } else {
     await tx.signup.delete({ where: { id: before.id } });
   }
   const raid = await slotRaid(tx, raidId);
   const now = new Date();
-  const { freed, ended } = await endOwnHold(tx, await ownHold(tx, raidId, userId), before, 'withdrew', raid.lockedInAt !== null, now);
+  const { freed, ended } = await endOwnHold(tx, hold, before, 'withdrew', raid.lockedInAt !== null, now);
   // Called even when no slot opened: leaving stand-by can leave a role only an officer can fill.
   await fillSlots(tx, raid, await slotRows(tx, raidId), [holdsSlot(before) ? before.role : null, freed], now, { ended: [ended] });
 }

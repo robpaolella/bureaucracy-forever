@@ -10,6 +10,8 @@ vi.mock('server-only', () => ({}));
 vi.mock('@/lib/db', () => ({ get db() { return state.db; } }));
 vi.mock('@/lib/flags', () => ({ lootEnabled: () => false, openUntilStart: () => false }));
 import { notifyVoiceJoin, runTick } from './tick';
+import { GET as BOT_SIGNUPS } from '@/app/api/bot/raids/[id]/signups/route';
+import { withdrawSignup } from './character-switch';
 import { refreshCharacterLevels } from './character-level-refresh';
 import type { ArmoryClient, ArmoryResult } from './armory';
 
@@ -127,6 +129,66 @@ describe.skipIf(process.env.TICK_INTEGRATION !== '1')('interview tick steps on P
     expect(await jobs('interview.joined')).toHaveLength(1);
     expect(await notifyVoiceJoin('d-app-join', at(-4))).toEqual({ notified: false });
   });
+  describe('roster rows are core members only (#731)', () => {
+    const now = new Date('2099-05-30T12:00:00.000Z');
+    const SECRET = 'tick-roster-secret';
+    const listed = async () => (await db.signup.findMany({ where: { raidId: 'rr' }, select: { userId: true }, orderBy: { userId: 'asc' } })).map((r) => r.userId);
+    async function members() {
+      for (const [n, rank] of [['officer', 'OFFICER'], ['core', 'RAIDER'], ['other', 'RAIDER'], ['trial', 'TRIAL'], ['released', 'RAIDER']] as const) {
+        await db.user.create({ data: { id: `r-${n}`, discordId: `${n === 'officer' ? '9' : '1'}0000000000000${n.length}${n.charCodeAt(0)}`.padEnd(18, '0'), discordName: n, role: n === 'officer' ? 'OFFICER' : 'MEMBER', rank, inGuild: true, characters: { create: { id: `rc-${n}`, name: `Sample ${n}`, class: 'PRIEST', spec: 'Holy', raidRole: 'HEALER', isMain: true, rank } } } });
+      }
+      await db.raid.create({ data: { id: 'rr', name: 'Roster raid', startsAt: new Date('2099-06-03T20:00:00.000Z'), locksAt: new Date('2099-06-03T18:00:00.000Z'), requirements: { tank: 1, healer: 1, dps: 1 }, core: { create: [{ userId: 'r-core', characterId: 'rc-core' }, { userId: 'r-released', characterId: 'rc-released', releasedAt: now, releaseReason: 'OFFICER' }] } } });
+    }
+    beforeEach(async () => { await db.raid.deleteMany(); vi.stubEnv('BOT_SHARED_SECRET', SECRET); });
+
+    it('tops up core members only, removes non-core unanswered rows, keeps the rest, and settles after one tick', async () => {
+      await members();
+      await db.signup.createMany({ data: [
+        { raidId: 'rr', userId: 'r-other', standing: 'ROSTER', source: 'WEB' },
+        { raidId: 'rr', userId: 'r-trial', standing: 'ROSTER', response: 'ACCEPT', source: 'WEB' },
+        { raidId: 'rr', userId: 'r-officer', standing: 'ROSTER', response: 'ABSENT', source: 'WEB' },
+      ] });
+      await runTick(now);
+      // The unanswered non-core row is gone; the core and released-core members have theirs; answered and absent rows stay.
+      expect(await listed()).toEqual(['r-core', 'r-officer', 'r-released', 'r-trial']);
+      await runTick(now);
+      expect(await listed()).toEqual(['r-core', 'r-officer', 'r-released', 'r-trial']);
+    });
+
+    it('leaves rows on a LOCKED raid and a past raid alone', async () => {
+      await members();
+      await db.raid.update({ where: { id: 'rr' }, data: { status: 'LOCKED' } });
+      await db.signup.create({ data: { raidId: 'rr', userId: 'r-other', standing: 'ROSTER', source: 'WEB' } });
+      await runTick(now);
+      expect(await listed()).toEqual(['r-other']);
+      await db.raid.update({ where: { id: 'rr' }, data: { status: 'SCHEDULED', startsAt: new Date('2099-05-01T20:00:00.000Z') } });
+      await runTick(now);
+      expect(await listed()).toEqual(['r-other']);
+    });
+
+    it('a non-core member who withdraws loses the row; a core member keeps an unanswered one', async () => {
+      await members();
+      await db.signup.createMany({ data: [{ raidId: 'rr', userId: 'r-other', standing: 'ROSTER', response: 'ACCEPT', source: 'WEB' }, { raidId: 'rr', userId: 'r-core', standing: 'ROSTER', response: 'ACCEPT', source: 'WEB' }] });
+      for (const userId of ['r-other', 'r-core']) await db.$transaction((tx) => withdrawSignup(tx, 'rr', userId, null));
+      expect(await listed()).toEqual(['r-core']);
+      expect(await db.signup.findUniqueOrThrow({ where: { raidId_userId: { raidId: 'rr', userId: 'r-core' } } })).toMatchObject({ standing: 'ROSTER', response: null });
+    });
+
+    it("the bot's signups list returns an unanswered core member and no unanswered non-core member (so /broadcast No response matches only core)", async () => {
+      await members();
+      await db.signup.create({ data: { raidId: 'rr', userId: 'r-other', standing: 'ROSTER', source: 'WEB' } });
+      await runTick(now);
+      const officer = (await db.user.findUniqueOrThrow({ where: { id: 'r-officer' } })).discordId;
+      const res = await BOT_SIGNUPS(new Request(`http://localhost/api/bot/raids/rr/signups?byDiscordId=${officer}`, { headers: { authorization: `Bearer ${SECRET}` } }), { params: Promise.resolve({ id: 'rr' }) });
+      expect(res.status).toBe(200);
+      const { signups } = (await res.json()) as { signups: { discordId: string; response: string | null; standing: string }[] };
+      const core = (await db.user.findUniqueOrThrow({ where: { id: 'r-core' } })).discordId;
+      const other = (await db.user.findUniqueOrThrow({ where: { id: 'r-other' } })).discordId;
+      expect(signups.find((s) => s.discordId === core)).toEqual({ discordId: core, response: null, standing: 'ROSTER' });
+      expect(signups.find((s) => s.discordId === other)).toBeUndefined();
+    });
+  });
+
   describe('character levels', () => {
     const now = new Date('2099-06-01T12:00:00.000Z');
     const ago = (ms: number) => new Date(now.getTime() - ms);

@@ -49,7 +49,10 @@ export async function rosterUserIds(): Promise<string[]> {
   return users.filter((u) => isRosterRank(u.rank)).map((u) => u.id);
 }
 
-/** Capture the main when an unanswered roster sign-up is first created. */
+/**
+ * Capture the main when an unanswered roster sign-up is first created. Callers pass only core
+ * members: a raid lists someone who hasn't answered only if they are core on it (SYNC-SPEC §14).
+ */
 export async function rosterSignups(userIds: string[]) {
   const mains = await db.character.findMany({ where: { userId: { in: userIds }, isMain: true }, select: { id: true, userId: true } });
   const byUser = new Map(mains.map((c) => [c.userId, c.id]));
@@ -68,6 +71,7 @@ export async function generateInstances(now: Date, roster: string[], seriesId?: 
   for (const s of seriesList) {
     // A core member who can no longer sign up (left the guild, now view-only) is left off the new raid's list.
     const core = (await coreCandidates(db, s.core.map((c) => c.characterId))).filter((c) => c.canSignUp);
+    const coreIds = new Set(core.map((c) => c.userId));
     const addition = fitTitleAddition(s.template.name, s.titleAddition);
     const wanted = occurrences({ weekday: s.weekday, startTime: s.startTime, horizonWeeks: s.horizonWeeks }, now);
     for (const startsAt of missingOccurrences(wanted, s.raids.map((r) => r.startsAt), s.skippedDates)) {
@@ -85,7 +89,7 @@ export async function generateInstances(now: Date, roster: string[], seriesId?: 
             lockInHours: s.lockInHours,
             seriesId: s.id,
             core: { create: core.map((c) => ({ characterId: c.id, userId: c.userId })) },
-            signups: { create: await rosterSignups(roster) },
+            signups: { create: await rosterSignups(roster.filter((id) => coreIds.has(id))) },
           },
         });
         generated += 1;
@@ -112,18 +116,20 @@ export async function runTick(now = new Date()): Promise<TickCounts> {
   // 1. Generate instances for every active series.
   counts.generated = await generateInstances(now, roster);
 
-  // 1b. Roster changes: add new roster members to every future SCHEDULED raid; drop the
-  // unanswered rows of anyone who left the roster. Answered rows and rows an officer moved are kept.
-  const future = await db.raid.findMany({ where: { status: 'SCHEDULED', startsAt: { gt: now } }, select: { id: true, signups: { select: { userId: true, response: true, standing: true, movedOffAt: true } } } });
+  // 1b. Roster changes: give every core member on a future SCHEDULED raid an unanswered row, and
+  // drop the unanswered rows of anyone who isn't core on it (or left the roster). Answered rows,
+  // rows an officer moved and a released core member's row are kept.
+  const future = await db.raid.findMany({ where: { status: 'SCHEDULED', startsAt: { gt: now } }, select: { id: true, core: { select: { userId: true } }, signups: { select: { userId: true, response: true, standing: true, movedOffAt: true } } } });
   const rosterSet = new Set(roster);
   for (const raid of future) {
+    const coreIds = new Set(raid.core.map((c) => c.userId));
     const have = new Set(raid.signups.map((s) => s.userId));
-    const missing = roster.filter((u) => !have.has(u));
+    const missing = roster.filter((u) => coreIds.has(u) && !have.has(u));
     if (missing.length > 0) {
       await db.signup.createMany({ data: (await rosterSignups(missing)).map((signup) => ({ raidId: raid.id, ...signup })), skipDuplicates: true });
       counts.rosterAdded += missing.length;
     }
-    const gone = raid.signups.filter((s) => s.standing === 'ROSTER' && s.response === null && s.movedOffAt === null && !rosterSet.has(s.userId)).map((s) => s.userId);
+    const gone = raid.signups.filter((s) => s.standing === 'ROSTER' && s.response === null && s.movedOffAt === null && (!rosterSet.has(s.userId) || !coreIds.has(s.userId))).map((s) => s.userId);
     if (gone.length > 0) {
       const removed = await db.signup.deleteMany({ where: { raidId: raid.id, userId: { in: gone }, response: null, movedOffAt: null } });
       counts.rosterRemoved += removed.count;
