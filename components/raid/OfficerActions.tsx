@@ -28,6 +28,8 @@ type Props = {
   /** Loot is on, so Edit shows the Reserves allowed switch. */
   lootOn: boolean;
   openUntilStart?: boolean;
+  /** Manage sign-ups is offered: until the raid is marked done, past the start, when only "Remove" is left. Defaults to the raid being ahead. */
+  manageable?: boolean;
 };
 
 async function patchRaid(id: string, body: unknown): Promise<Response> {
@@ -54,7 +56,7 @@ export function seriesNameFor(startsAt: string, template: { name: string } | nul
   return `${WEEKDAY_NAMES[zonedParts(new Date(startsAt), GUILD_TIMEZONE).weekday]} ${template ? titleBase(template.name, raid.titleAddition ?? null) : raid.name}`;
 }
 
-export function OfficerActions({ raid, past, threadUrl, fromSeries, template, templates, lootOn, openUntilStart }: Props) {
+export function OfficerActions({ raid, past, threadUrl, fromSeries, template, templates, lootOn, openUntilStart, manageable }: Props) {
   const router = useRouter();
   const setToast = useToast();
   const [open, setOpen] = useState(false);
@@ -64,7 +66,7 @@ export function OfficerActions({ raid, past, threadUrl, fromSeries, template, te
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const { on: managing, setOn: setManaging } = useManageSignups();
-  const canManage = !past && !raid.cancelled;
+  const canManage = manageable ?? (!past && !raid.cancelled);
   const sheetId = useId();
   const reasonId = useId();
 
@@ -132,7 +134,7 @@ export function OfficerActions({ raid, past, threadUrl, fromSeries, template, te
           label={
             <span className="flex flex-col">
               <span className="font-semibold text-fg">{OFFICER_ACTIONS.manage}</span>
-              <span className="text-small text-fg-3">{OFFICER_ACTIONS.manageHint}</span>
+              <span className="text-small text-fg-3">{past ? OFFICER_ACTIONS.manageHintStarted : OFFICER_ACTIONS.manageHint}</span>
             </span>
           }
           checked={managing}

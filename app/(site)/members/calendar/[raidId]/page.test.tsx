@@ -1,17 +1,17 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ session: null as null | { discordId: string; role: string }, raid: vi.fn(), user: vi.fn(), characters: vi.fn() }));
+const mocks = vi.hoisted(() => ({ session: null as null | { discordId: string; role: string }, raid: vi.fn(), user: vi.fn(), characters: vi.fn(), reserves: vi.fn() }));
 class NotFound extends Error {}
 vi.mock('next/navigation', () => ({ notFound: () => { throw new NotFound(); }, useRouter: () => ({ refresh: vi.fn(), replace: vi.fn() }) }));
 vi.mock('@/components/time/useViewerTimeZone', () => ({ useViewerTimeZone: () => null }));
 vi.mock('@/lib/session', () => ({ getSession: async () => mocks.session }));
-vi.mock('@/lib/db', () => ({ db: { raid: { findUnique: mocks.raid }, user: { findUnique: mocks.user, findMany: async () => [] }, character: { findMany: mocks.characters } } }));
+vi.mock('@/lib/db', () => ({ db: { raid: { findUnique: mocks.raid }, user: { findUnique: mocks.user, findMany: async () => [] }, character: { findMany: mocks.characters }, reserve: { groupBy: mocks.reserves } } }));
 vi.mock('@/lib/raid-cards', () => ({ loadActiveTemplates: async () => [] }));
 import RaidDetailPage, { generateMetadata } from './page';
 
 const params = () => Promise.resolve({ raidId: 'raid-1' });
-beforeEach(() => { vi.clearAllMocks(); mocks.raid.mockResolvedValue(null); mocks.user.mockResolvedValue(null); mocks.characters.mockResolvedValue([]); });
+beforeEach(() => { vi.clearAllMocks(); mocks.raid.mockResolvedValue(null); mocks.user.mockResolvedValue(null); mocks.characters.mockResolvedValue([]); mocks.reserves.mockResolvedValue([]); });
 
 it.each([null, 'social'])('gives %s the not-found page and title before reading the raid', async (role) => {
   mocks.session = role ? { discordId: 'viewer', role } : null;
@@ -197,4 +197,29 @@ it('has no No response list: a member with no answer and no core slot is not lis
   expect(html).toContain('member1');
   expect(html).toContain('Not answered');
   expect(html).toContain('Absent');
+});
+
+describe('officers\' Remove lasts until the raid is marked done (#734)', () => {
+  const started = { startsAt: new Date(Date.now() - 3_600_000), locksAt: new Date(Date.now() - 3 * 3_600_000), status: 'LOCKED' };
+  it('offers Manage sign-ups after the start and reads the reserve counts', async () => {
+    viewer(9, 'officer');
+    mocks.raid.mockResolvedValue(pageRaid({ ...started, signups: [signup(1)] }));
+    const html = await render();
+    expect(html).toContain('Manage sign-ups');
+    expect(mocks.reserves).toHaveBeenCalledWith(expect.objectContaining({ by: ['userId'], where: { raidId: 'raid-1' } }));
+  });
+
+  it.each([['marked done', { status: 'DONE' }], ['cancelled', { cancelledAt: new Date(), status: 'CANCELLED' }]])('offers no Manage sign-ups on a raid %s', async (_, over) => {
+    viewer(9, 'officer');
+    mocks.raid.mockResolvedValue(pageRaid({ ...started, ...over, signups: [signup(1)] }));
+    expect(await render()).not.toContain('Manage sign-ups');
+    expect(mocks.reserves).not.toHaveBeenCalled();
+  });
+
+  it('never reads reserve counts for a member', async () => {
+    viewer(1);
+    mocks.raid.mockResolvedValue(pageRaid({ signups: [signup(1)] }));
+    await render();
+    expect(mocks.reserves).not.toHaveBeenCalled();
+  });
 });

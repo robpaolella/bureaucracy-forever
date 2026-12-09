@@ -12,6 +12,7 @@ import { ManageGate } from './ManageSignups';
 import { MoveToStandbyButton } from './MoveToStandbyModal';
 import { AddSomeone, type Addable } from './AddSomeone';
 import { Nudge, RosterLists } from './RosterLists';
+import { RemoveSignup, type RemoveInfo } from './RemoveSignup';
 import { isUnderRaidLevel, levelText, raidRowMeta } from '@/lib/roster-level';
 
 type Props = {
@@ -44,7 +45,13 @@ type Props = {
   addable?: Addable[] | null;
   /** Officers only: each role's "over by N" (null for members, who never see it). */
   over?: Composition | null;
+  /** Officers get "Remove" on every row once Manage sign-ups is on, until the raid is marked done (also after it starts). Null otherwise. */
+  remove?: RemoveInfo | null;
 };
+
+/** The Manage column's width on desktop, so every row's buttons line up under the heading: Change and Move to stand-by, then Remove. */
+const manageWidth = (canMove: boolean, remove: boolean) => (canMove && remove ? 'md:w-[300px]' : canMove ? 'md:w-[248px]' : 'md:w-11');
+const headWidth = (canMove: boolean, remove: boolean) => (canMove && remove ? 'w-[300px]' : canMove ? 'w-[248px]' : 'w-11');
 
 /**
  * A row's second line: "Character · Class · Spec" (and the level under 60). A role the member chose
@@ -71,7 +78,7 @@ const ANSWER_TONE: Record<string, string> = { accept: 'text-ok', tentative: 'tex
  * and core characters holding a slot with no answer yet ("Not answered"). An answered member without a main
  * lands in "No main set". Members who declined are in the Absent list below.
  */
-export function RosterByRole({ raidId, rows, now, canAnswerFor, showAttendance, officer, posted, open, requirements, coreUnanswered, lockedIn, live, me, standby = [], canMove = false, addable = null, over = null }: Props) {
+export function RosterByRole({ raidId, rows, now, canAnswerFor, showAttendance, officer, posted, open, requirements, coreUnanswered, lockedIn, live, me, standby = [], canMove = false, addable = null, over = null, remove = null }: Props) {
   const at = new Date(now);
   const groups = groupByRole(rows);
   const { absent } = splitStanding(rows);
@@ -134,24 +141,24 @@ export function RosterByRole({ raidId, rows, now, canAnswerFor, showAttendance, 
                       <span className="w-[132px]">{ROSTER.answer}</span>
                       <span className="w-28">{ROSTER.via}</span>
                       <span className="w-20 text-right">{ROSTER.updated}</span>
-                      {canMove && <ManageGate managing={<span className="w-[248px]" />} viewing={null} />}
+                      {(canMove || remove) && <ManageGate managing={<span className={headWidth(canMove, !!remove)} />} viewing={null} />}
                     </li>
                     {group.rows.map((row) => (
-                      <Row key={row.userId} raidId={raidId} row={row} at={at} canAnswerFor={canAnswerFor} showAttendance={showAttendance} mine={row.userId === me} canMove={canMove} load={load} move={canMove && group.role !== 'none' && (row.response === 'accept' || row.response === 'tentative' || row.held) ? { role: group.role, ...replacementChoices(standby, group.role) } : null} />
+                      <Row key={row.userId} raidId={raidId} row={row} at={at} canAnswerFor={canAnswerFor} showAttendance={showAttendance} mine={row.userId === me} canMove={canMove} remove={remove} load={load} move={canMove && group.role !== 'none' && (row.response === 'accept' || row.response === 'tentative' || row.held) ? { role: group.role, ...replacementChoices(standby, group.role) } : null} />
                     ))}
                   </ul>
                 )}
               </div>
             );
           })}
-          <RosterLists raidId={raidId} absent={absent} canAnswerFor={canAnswerFor} />
+          <RosterLists raidId={raidId} absent={absent} canAnswerFor={canAnswerFor} remove={remove} />
         </>
       )}
     </section>
   );
 }
 
-function Row({ raidId, row, at, canAnswerFor, showAttendance, mine, canMove, load, move }: { raidId: string; row: DetailRow; at: Date; canAnswerFor: boolean; showAttendance: boolean; mine: boolean; canMove: boolean; load: { taken: Composition; slots: Composition }; move: { role: CompositionRole; rows: DetailRow[]; next: string | null } | null }) {
+function Row({ raidId, row, at, canAnswerFor, showAttendance, mine, canMove, remove, load, move }: { raidId: string; row: DetailRow; at: Date; canAnswerFor: boolean; showAttendance: boolean; mine: boolean; canMove: boolean; remove: RemoveInfo | null; load: { taken: Composition; slots: Composition }; move: { role: CompositionRole; rows: DetailRow[]; next: string | null } | null }) {
   const color = row.wowClass ? CLASS_COLORS[row.wowClass].onInk : undefined;
   const answer = <span className={cn('text-sm font-semibold', row.response ? ANSWER_TONE[row.response] : 'text-fg-3')}>{row.response ? ANSWER_LABEL[row.response] : row.held ? ROSTER.notAnswered : ROSTER.noAnswer}</span>;
   return (
@@ -190,13 +197,14 @@ function Row({ raidId, row, at, canAnswerFor, showAttendance, mine, canMove, loa
         <time dateTime={row.updatedAt} className="text-small text-fg-3 empty:hidden md:w-20 md:text-right md:empty:block">
           {row.response === null ? '' : relativeDate(new Date(row.updatedAt), at)}
         </time>
-        {canMove && (
+        {(canMove || remove) && (
           <ManageGate
             managing={
-              // Rows with no answer keep the column's space, and rows without Change keep its place, so every row's buttons line up under the heading.
-              <div className="flex basis-full items-center gap-2 empty:hidden md:w-[248px] md:basis-auto md:empty:flex">
-                {canChangeBringing(row) ? <ChangeBringing raidId={raidId} row={row} load={load} mine={mine} /> : move && <span aria-hidden className="hidden w-[92px] shrink-0 md:block" />}
+              // Rows with no answer keep the column's space, and rows without Change or Move keep their places, so every row's buttons line up under the heading; Remove keeps the right end.
+              <div className={cn('flex basis-full items-center gap-2 empty:hidden md:basis-auto md:empty:flex', manageWidth(canMove, !!remove))}>
+                {canMove && (canChangeBringing(row) ? <ChangeBringing raidId={raidId} row={row} load={load} mine={mine} /> : move && <span aria-hidden className="hidden w-[92px] shrink-0 md:block" />)}
                 {move && <div className="md:w-[148px]"><MoveToStandbyButton raidId={raidId} row={row} role={move.role} choices={move.rows} next={move.next} /></div>}
+                {remove && <RemoveSignup raidId={raidId} row={row} info={remove} className="ml-auto" />}
               </div>
             }
             viewing={null}

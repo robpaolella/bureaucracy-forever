@@ -1036,6 +1036,22 @@ https://github.com/robpaolella/bureaucracy-forever/issues/713.
   officer who wants fewer people lowers the role's number). The member moved off gets
   `movedOffAt` and `raid.standby.moved`, and is never moved back automatically for that raid.
   Moving off a core member ends their hold (`OFFICER`).
+- **New (734):** **Officers** may also remove anyone from a raid, from any list (roster, a core
+  member who hasn't answered, stand-by, Absent), until it is marked done (`DONE`), so also after
+  it starts; a `DONE` or cancelled raid is refused (409 "This raid is over."). Officer route only,
+  `DELETE /api/raids/:id/signups/:userId` (401 signed out, 403 not an officer, 404 unknown raid or
+  member, `200 { raidId, userId, removed }`). In one transaction, under the member's sign-up lock,
+  the reserve tier lock and the raid slot lock, it deletes the member's sign-up on that raid, their
+  reserves on it and their core entry on it, released or not (that raid only: the series' core list
+  and other raids are untouched). A slot they held, or held for them, fills by the rules above (the
+  next stand-by Accept gets `raid.slot.given`, before the start only); an occupying core hold gets
+  the officers' `core_slot` post with reason `removed`; the raid's post refreshes
+  (`raid.update`) when posted. Nobody is told about the removal itself: no DM and no new job. A
+  member with no sign-up and no core entry there returns `removed: false` and changes nothing.
+  The member may answer again like anyone not on the raid, or an officer adds them back; since the
+  core entry is gone they answer as an ordinary member and the tick gives them no unanswered row
+  (§6 step 1b). A later officer save of the series' core list for future raids (Core-list edits
+  below) can put the core entry back on this raid, since that list is its source.
 - Changing role numbers or the core list never moves anyone off by itself, with one
   exception below (removing a Tentative core member). A role over its number shows "over by N"
   for officers to sort out. Raising a number fills the new slots.
@@ -1799,6 +1815,14 @@ are in §13 Rendering, so the contract reads in one place.
    member the window adds that their core slot with that character ends. **Cancel**, Escape and the
    backdrop write nothing. The approved design
    (https://github.com/robpaolella/bureaucracy-forever/issues/613) decides the details.
+   **New (734):** with **Manage sign-ups** on, officers also get **Remove** (a × at the row's end) on
+   every row: roster, core "Not answered", stand-by and Absent. It opens "Remove <name> from this
+   raid?" saying which list they come off, that a slot opens (and, before the start, that the first
+   stand-by Accept moves up), that a core member's core slot ends for this raid only, how many loot
+   reserves are deleted, and that they aren't told. **Remove** sends `DELETE
+   /api/raids/:id/signups/:userId` (§7); a refusal shows inside the window. **Keep them**, Escape and
+   the backdrop write nothing. Unlike Add someone and the moves, Remove lasts until the raid is marked
+   done, so the **Manage sign-ups** switch stays on offer after the start, with only Remove left.
    **New (713; reworked in 728):** the viewer's **Bringing** choice lists one line per
    character, "Name · Class", plus " · Level N" for a character known to be under level 60,
    with a **Role** choice under it showing only the brought character's roles (Tank, Healer,
@@ -2426,4 +2450,14 @@ unchanged and the bot needs no change.
   Consumer: `bureaucracy-forever-discord-bot` copies the §3, §6, §7, §9.5 and §14 wording word for word
   into its `package/713-signup-role` copy, with no code change, in
   https://github.com/robpaolella/bureaucracy-forever-discord-bot/issues/523. The add-on and helper
+  (`ADDON-SPEC.md`) do not read it.
+- **Officers remove someone from a raid** (site https://github.com/robpaolella/bureaucracy-forever/issues/734):
+  §7 gains the officers' removal rule and its route, `DELETE /api/raids/:id/signups/:userId` (site
+  officers only, not the bot's API), and §9.5 gains the **Remove** control beside **Add someone** and the
+  moves. No bot endpoint, field, job type or status changes: a removal queues only existing jobs
+  (`raid.update`, `raid.slot.given` for whoever moves up, and the officers' `core_slot` post with reason
+  `removed`), and `GET /raids/:id/signups` and the bot's raid post simply stop showing the member.
+  Consumer: `bureaucracy-forever-discord-bot` copies the §7 and §9.5 wording word for word into its
+  `package/713-signup-role` copy, with no code change, in
+  https://github.com/robpaolella/bureaucracy-forever-discord-bot/issues/527. The add-on and helper
   (`ADDON-SPEC.md`) do not read it.
