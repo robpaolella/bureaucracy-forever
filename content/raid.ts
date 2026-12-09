@@ -186,7 +186,7 @@ export const REMOVE = {
   fromHeld: (name: string, role: string | null) => (role ? `${name} hasn't answered yet. They come off the roster and give up the ${role} slot held for them.` : `${name} hasn't answered yet. They come off the roster.`),
   fromStandby: (name: string) => `${name} comes off stand-by.`,
   fromAbsent: (name: string) => `${name} comes off the Absent list.`,
-  movesUp: (role: string) => `If that frees a ${role} slot, the next in line on stand-by moves up and gets a message.`,
+  movesUp: (role: string) => `If that frees a ${role} slot and a raider who accepted is waiting on stand-by, the first one moves up and gets a message.`,
   core: (character: string) => `Their core slot with ${character} ends for this raid only. They stay core for later raids.`,
   reserves: (n: number) => (n === 1 ? 'Their loot reserve for this raid is deleted.' : `Their ${n} loot reserves for this raid are deleted.`),
   quiet: "They aren't told. They can answer again, or you can add them back with Add someone.",

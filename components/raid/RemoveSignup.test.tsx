@@ -19,7 +19,8 @@ const row = (name: string, over: Partial<DetailRow> = {}): DetailRow => ({
 });
 const ahead: RemoveInfo = { started: false, reserves: {} };
 const QUIET = "They aren't told. They can answer again, or you can add them back with Add someone.";
-const MOVES_UP = 'If that frees a Healer slot, the next in line on stand-by moves up and gets a message.';
+// Conditional: a role over its number frees no slot, and Tentatives, socials and moved-off members never move up by themselves.
+const MOVES_UP = 'If that frees a Healer slot and a raider who accepted is waiting on stand-by, the first one moves up and gets a message.';
 
 describe('removeLines', () => {
   it('for a roster Accept: the slot opens and stand-by moves up', () => {
