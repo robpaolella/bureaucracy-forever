@@ -31,7 +31,7 @@ async function send(url: string, method: string, body: unknown): Promise<{ ok: b
 }
 
 /** A new template starts at 40 players and three hours, with the four needs left for the officer to fill. */
-const BLANK_TEMPLATE: TemplateInput = { name: '', short: '', size: 40, durationMin: 180, requirements: { tank: 0, healer: 0, dps: 0 }, active: true };
+const BLANK_TEMPLATE: TemplateInput = { name: '', short: '', size: 40, durationMin: 180, requirements: { tank: 0, healer: 0, dps: 0 }, active: true, instance: null };
 
 const failure = (r: { status: number; json: Record<string, unknown> }) => (r.status === 400 || r.status === 409 ? String(r.json.error ?? SAVE_FAILED) : SAVE_FAILED);
 
@@ -145,8 +145,12 @@ function Planner({ templates, series, canDeleteTemplates }: Props) {
                     {t.name} <span className="text-fg-3">· {t.short}</span>
                   </span>
                   <span className="tabular text-[13px] text-fg-3">
-                    {t.size}-player · {t.durationMin} min · {COMPOSITION_ROLES.map((r) => `${COMPOSITION_LABELS[r]} ${t.requirements[r]}`).join(' · ')}
+                    {t.size}-player · {t.durationMin} min · {COMPOSITION_ROLES.map((r) => `${COMPOSITION_LABELS[r]} ${t.requirements[r]}`).join(' · ')} · {t.instance === null ? TEMPLATES.instanceNone : TEMPLATES.instanceSet(t.instance)}
                   </span>
+                  {t.instance === null && <span className="text-[13px] text-warn">{TEMPLATES.instanceMissingNote}</span>}
+                  {t.active && t.instance !== null && activeTemplates.some((o) => o.id !== t.id && o.instance === t.instance) && (
+                    <span className="text-[13px] text-warn">{TEMPLATES.instanceSharedNote}</span>
+                  )}
                 </div>
                 <StatusPill tone={t.active ? 'ok' : 'closed'}>{t.active ? TEMPLATES.active : TEMPLATES.inactive}</StatusPill>
                 <Button variant="secondary" size="sm" onClick={() => setEditingTemplate(t)} aria-label={`${TEMPLATES.edit} ${t.name}`}>

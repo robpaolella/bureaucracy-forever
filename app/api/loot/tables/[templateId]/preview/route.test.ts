@@ -3,9 +3,11 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ role: 'officer' as string | null, enabled: true, template: vi.fn(), cached: vi.fn(), refresh: vi.fn(), reserves: vi.fn(), awards: vi.fn() }));
 vi.mock('@/lib/session', () => ({ getSession: async () => mocks.role ? { role: mocks.role } : null }));
 vi.mock('@/lib/flags', () => ({ lootEnabled: () => mocks.enabled, openUntilStart: () => false }));
-vi.mock('@/lib/db', () => ({ db: { raidTemplate: { findUnique: mocks.template }, lootItem: { findMany: mocks.cached }, reserve: { findMany: mocks.reserves }, lootAward: { findMany: mocks.awards } } }));
+vi.mock('@/lib/db', () => ({ db: { $transaction: (fn: (tx: unknown) => unknown) => fn({ $queryRaw: vi.fn(), raidTemplate: { findUnique: mocks.template }, lootItem: { findMany: mocks.cached }, reserve: { findMany: mocks.reserves }, lootAward: { findMany: mocks.awards }, lootBoss: { create: async () => ({ id: 'new' }) }, lootTableEntry: { createMany: vi.fn() }, lootTableLoad: { create: vi.fn() } }), raidTemplate: { findUnique: mocks.template }, lootItem: { findMany: mocks.cached }, reserve: { findMany: mocks.reserves }, lootAward: { findMany: mocks.awards } } }));
 vi.mock('@/lib/loot-items', () => ({ refreshItems: mocks.refresh }));
 import { POST } from './route';
+import { parseIdsFile } from '@/lib/loot-import';
+import { applyLootTable } from '@/lib/loot-load';
 
 const file = (ids: number[]) => ({ bosses: [{ name: 'Ragnaros', items: ids }] });
 const call = (body: unknown) => POST(new Request('https://example.test/api/loot/tables/mc/preview', { method: 'POST', body: JSON.stringify(body) }), { params: Promise.resolve({ templateId: 'mc' }) });
@@ -106,5 +108,23 @@ describe('loot table preview route', () => {
     const body = await (await call({ file: file([1]), replace: true })).json();
     expect(body.preview).toMatchObject({ removed: 1, kept: 1, bosses: [{ remove: [5], kept: [{ id: 6, has: 'reserves' }], absent: null }] });
     expect(mocks.cached).toHaveBeenLastCalledWith(expect.objectContaining({ where: { id: { in: [1, 5, 6] } } }));
+  });
+  it('checks boss names against the template’s instance only when asked', async () => {
+    mocks.template.mockResolvedValue({ id: 'mc', instance: 3065, lootBosses: [], reserveSettings: [] });
+    const two = { bosses: [{ name: 'Magmatus', items: [1] }, { name: 'Plunder', items: [2] }] };
+    expect(await (await call({ file: two })).json()).not.toHaveProperty('bossCheck');
+    const body = await (await call({ file: two, checkNames: true })).json();
+    expect(body.bossCheck).toEqual({ kind: 'checked', flagged: ['Magmatus'], unmatched: ['Faldrim Anvilmar', 'Infurnus', 'Durgen Dirgehammer'] });
+    mocks.template.mockResolvedValue({ id: 'mc', instance: null, lootBosses: [], reserveSettings: [] });
+    expect((await (await call({ file: two, checkNames: true })).json()).bossCheck).toEqual({ kind: 'unchecked', reason: 'no-instance' });
+  });
+  it.each([3065, null])('gives a token the real apply accepts (instance %s)', async (instance) => {
+    const row: Record<string, unknown> = { id: 'mc', instance, lootBosses: [], reserveSettings: [] };
+    // Like Prisma: return only the fields the query selects.
+    mocks.template.mockImplementation(async ({ select }: { select: Record<string, unknown> }) => Object.fromEntries(Object.keys(select).map((key) => [key, row[key]])));
+    mocks.cached.mockResolvedValue([{ id: 1, source: 'FOREVER' }]);
+    const { preview } = await (await call({ file: file([1]) })).json();
+    const applied = await applyLootTable({ templateId: 'mc', file: parseIdsFile(file([1])), source: 'FOREVER', token: preview.token, sourceName: 'sample.json', officerId: 'o', officerName: 'O' });
+    expect(applied).toMatchObject({ ok: true, added: 1 });
   });
 });

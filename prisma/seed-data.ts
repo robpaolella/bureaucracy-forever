@@ -386,13 +386,35 @@ export function buildApplications(): SeedApplication[] {
   return apps;
 }
 
-export type SeedTemplate = { name: string; short: string; size: number; durationMin: number; requirements: Record<CompositionRole, number> };
+/** `id` is set only where a migration fixes it. */
+export type SeedTemplate = { id?: string; name: string; short: string; size: number; durationMin: number; requirements: Record<CompositionRole, number>; instance: number | null };
+
+/**
+ * The max-level Forever dungeons (#700) with their instance ids, as the
+ * 20261205120000_forever_dungeon_templates migration inserts them; a test keeps the two in step.
+ */
+const party = { tank: 1, healer: 1, dps: 3 };
+export const FOREVER_DUNGEON_TEMPLATES: SeedTemplate[] = [
+  { id: 'tpl-st', name: 'Sunken Temple', short: 'ST', size: 5, durationMin: 120, requirements: party, instance: 109 },
+  { id: 'tpl-brd', name: 'Blackrock Depths', short: 'BRD', size: 5, durationMin: 180, requirements: party, instance: 230 },
+  { id: 'tpl-lbrs', name: 'Lower Blackrock Spire', short: 'LBRS', size: 5, durationMin: 120, requirements: party, instance: 229 },
+  { id: 'tpl-ubrs', name: 'Upper Blackrock Spire', short: 'UBRS', size: 10, durationMin: 120, requirements: { tank: 2, healer: 2, dps: 6 }, instance: 229 },
+  { id: 'tpl-dme', name: 'Dire Maul East', short: 'DME', size: 5, durationMin: 120, requirements: party, instance: 429 },
+  { id: 'tpl-dmn', name: 'Dire Maul North', short: 'DMN', size: 5, durationMin: 120, requirements: party, instance: 429 },
+  { id: 'tpl-dmw', name: 'Dire Maul West', short: 'DMW', size: 5, durationMin: 120, requirements: party, instance: 429 },
+  { id: 'tpl-scholo', name: 'Scholomance', short: 'Scholo', size: 5, durationMin: 120, requirements: party, instance: 289 },
+  { id: 'tpl-strat-mg', name: 'Stratholme Main Gate', short: 'Strat MG', size: 5, durationMin: 120, requirements: party, instance: 329 },
+  { id: 'tpl-strat-sg', name: 'Stratholme Service Gate', short: 'Strat SG', size: 5, durationMin: 120, requirements: party, instance: 329 },
+  { id: 'tpl-bmh', name: 'Blackmaw Hold', short: 'BMH', size: 5, durationMin: 120, requirements: party, instance: 2974 },
+  { id: 'tpl-terrace', name: "The Shaper's Terrace", short: 'Terrace', size: 5, durationMin: 120, requirements: party, instance: 3001 },
+];
 
 /** SYNC-SPEC §3: mirrors the raid templates configured in production. Order is tank/healer/DPS. */
 export function buildRaidTemplates(): SeedTemplate[] {
   return [
-    { name: 'Barrow Deeps', short: 'BD', size: 10, durationMin: 180, requirements: { tank: 2, healer: 2, dps: 6 } },
-    { name: 'Hyjal Summit', short: 'HS', size: 20, durationMin: 180, requirements: { tank: 2, healer: 3, dps: 15 } },
-    { name: "Onyxia's Lair", short: 'Ony', size: 40, durationMin: 60, requirements: { tank: 3, healer: 12, dps: 25 } },
+    { name: 'Barrow Deeps', short: 'BD', size: 10, durationMin: 180, requirements: { tank: 2, healer: 2, dps: 6 }, instance: null },
+    { name: 'Hyjal Summit', short: 'HS', size: 20, durationMin: 180, requirements: { tank: 2, healer: 3, dps: 15 }, instance: null },
+    { name: "Onyxia's Lair", short: 'Ony', size: 40, durationMin: 60, requirements: { tank: 3, healer: 12, dps: 25 }, instance: null },
+    ...FOREVER_DUNGEON_TEMPLATES.map((t) => ({ ...t, requirements: { ...t.requirements } })),
   ];
 }

@@ -18,7 +18,6 @@ import { runTick } from './tick';
 // Raids on the calendar are written the way main's code wrote them, then the package's three
 // migrations run, then the new tick runs as the bot would call it straight after the deploy:
 // nobody is messaged, and a raid already locked or starting during the deploy is left as it was.
-// Migrations from later packages run after the package's, as a deploy applies them.
 const PACKAGE = ['20261201120000_standby_signups', '20261201130000_core_characters', '20261201140000_officer_thread'];
 const MEMBER_JOBS = ['raid.remind', 'raid.slot.given', 'raid.standby.moved', 'raid.core.released', 'raid.core.remind', 'raid.officers.post'];
 const HOUR = 3_600_000;
@@ -63,7 +62,6 @@ describe.skipIf(process.env.LAUNCH_INTEGRATION !== '1')('switching existing raid
   };
   const discordId = (user: string) => `1000000000000000${String(LINEUP.findIndex(([u]) => u === user)).padStart(2, '0')}`;
   let oldJob: string;
-  let later: string[];
   const signups = async () => (await pool.query<{ raidId: string; userId: string; standing: string; response: string | null }>(
     'SELECT "raidId", "userId", standing, response FROM "Signup" ORDER BY "raidId", "userId"')).rows;
   const newJobs = async () => (await db.outboxJob.findMany({ where: { id: { not: oldJob } }, orderBy: { createdAt: 'asc' } })).map((j) => [j.type, (j.payload as { raidId?: string }).raidId]);
@@ -80,10 +78,10 @@ describe.skipIf(process.env.LAUNCH_INTEGRATION !== '1')('switching existing raid
         await new Promise((resolve) => setTimeout(resolve, 250));
       }
     }
+    // Later migrations (after the launch) run once the package's three have, in their order.
     const folders = readdirSync('prisma/migrations').filter((f) => /^\d/.test(f)).sort();
     const start = folders.indexOf(PACKAGE[0]);
     expect(folders.slice(start, start + PACKAGE.length)).toEqual(PACKAGE);
-    later = folders.slice(start + PACKAGE.length);
     for (const folder of folders.slice(0, start)) await pool.query(readFileSync(`prisma/migrations/${folder}/migration.sql`, 'utf8'));
 
     for (const [id, status, starts, closes, sent72] of RAIDS) {
@@ -102,7 +100,7 @@ describe.skipIf(process.env.LAUNCH_INTEGRATION !== '1')('switching existing raid
     // The old site's 24-hour reminder for "soon", queued just before the deploy and not yet sent.
     oldJob = (await pool.query(`INSERT INTO "OutboxJob" (id, type, payload) VALUES ('old-remind', 'raid.remind', '{"raidId":"soon","hours":24}') RETURNING id`)).rows[0].id;
 
-    for (const folder of [...PACKAGE, ...later]) await pool.query(readFileSync(`prisma/migrations/${folder}/migration.sql`, 'utf8'));
+    for (const folder of folders.slice(start)) await pool.query(readFileSync(`prisma/migrations/${folder}/migration.sql`, 'utf8'));
     db = new PrismaClient({ adapter: new PrismaPg(pool) }); state.db = db;
   }, 120_000);
   afterAll(async () => { await db?.$disconnect(); await pool?.end(); if (container) docker('stop', container); });

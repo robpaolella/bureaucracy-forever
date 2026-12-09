@@ -162,6 +162,8 @@ export type ReserveWindowData = {
 export type AwardView = {
   id: string;
   itemId: number;
+  /** The award's own cached item, so an item that isn't on the loot table still has a name. */
+  item: ItemView;
   bossName: string | null;
   /** Null for disenchant/bank. */
   winner: { name: string | null; characterName: string; wowClass: WowClass | null } | null;
@@ -172,6 +174,8 @@ export type AwardView = {
   recordedBy: string | null;
   voidedAt: string | null;
   voidReason: string | null;
+  /** Set for an add-on award only; a hand-typed one has none. */
+  addon: { handedOutBy: string | null; via: 'helper' | 'import' | null; confirmed: boolean; practice: boolean } | null;
 };
 
 /** A raid's loot records, newest first, voided ones included (the caller decides who sees them). */
@@ -181,14 +185,17 @@ export async function loadAwards(raidId: string): Promise<AwardView[]> {
     orderBy: { createdAt: 'desc' },
     select: {
       id: true, itemId: true, bossName: true, characterName: true, method: true, roll: true, note: true, createdAt: true, recordedById: true, voidedAt: true, voidReason: true,
+      source: true, handedOutByName: true, deliveredVia: true, confirmation: true, practice: true,
       user: { select: { discordName: true } },
       character: { select: { class: true } },
+      item: { select: { id: true, name: true, quality: true, icon: true, tooltipHtml: true } },
     },
   });
   const officers = new Map((await db.user.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.recordedById))] } }, select: { id: true, discordName: true } })).map((u) => [u.id, u.discordName]));
   return rows.map((r) => ({
     id: r.id,
     itemId: r.itemId,
+    item: toItemView(r.item),
     bossName: r.bossName,
     winner: r.characterName ? { name: r.user?.discordName ?? null, characterName: r.characterName, wowClass: r.character ? (lower(r.character.class) as WowClass) : null } : null,
     method: r.method,
@@ -198,6 +205,7 @@ export async function loadAwards(raidId: string): Promise<AwardView[]> {
     recordedBy: officers.get(r.recordedById) ?? null,
     voidedAt: r.voidedAt?.toISOString() ?? null,
     voidReason: r.voidReason,
+    addon: r.source === 'ADDON' ? { handedOutBy: r.handedOutByName, via: r.deliveredVia === null ? null : r.deliveredVia === 'HELPER' ? 'helper' : 'import', confirmed: r.confirmation !== 'NOT_CONFIRMED', practice: r.practice } : null,
   }));
 }
 

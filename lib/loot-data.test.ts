@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ signups: vi.fn(), awards: vi.fn(), reserves: vi.fn(), bosses: vi.fn(), blocked: vi.fn(), limits: vi.fn(), raid: vi.fn() }));
-vi.mock('@/lib/db', () => ({ db: { signup: { findMany: mocks.signups }, lootAward: { findMany: mocks.awards }, reserve: { findMany: mocks.reserves }, lootBoss: { findMany: mocks.bosses }, raid: { findUnique: mocks.raid } } }));
+const mocks = vi.hoisted(() => ({ signups: vi.fn(), awards: vi.fn(), reserves: vi.fn(), bosses: vi.fn(), blocked: vi.fn(), limits: vi.fn(), raid: vi.fn(), users: vi.fn() }));
+vi.mock('@/lib/db', () => ({ db: { signup: { findMany: mocks.signups }, lootAward: { findMany: mocks.awards }, reserve: { findMany: mocks.reserves }, lootBoss: { findMany: mocks.bosses }, raid: { findUnique: mocks.raid }, user: { findMany: mocks.users } } }));
 vi.mock('@/lib/loot-blocks', () => ({ blockedItemIds: mocks.blocked, winLimits: mocks.limits }));
 
-import { hrAwardsFor, loadActiveReserves, loadLootTable, loadReserveTargets } from './loot-data';
+import { hrAwardsFor, loadActiveReserves, loadAwards, loadLootTable, loadReserveTargets } from './loot-data';
 import { decideReserve, resolveDrop, REASONS } from './loot-rules';
 
 const user = (id: string, discordId: string, chars = [{ id: `${id}-c`, name: id, class: 'MAGE', isMain: true }], reserves: { characterId: string; itemId: number; kind: 'HR' | 'SR' }[] = []) => ({ id, discordId, discordName: id, characters: chars, reserves });
@@ -176,5 +176,19 @@ describe('loadActiveReserves', () => {
     mocks.reserves.mockResolvedValue([]);
     await loadActiveReserves('r1');
     expect(mocks.reserves.mock.calls[0][0].where).toEqual({ raidId: 'r1', raid: { reservesAllowed: true }, user: { signups: { some: { raidId: 'r1', response: { in: ['ACCEPT', 'TENTATIVE'] } } } } });
+  });
+});
+
+describe('loadAwards', () => {
+  it('returns the award’s own cached item, so an item off the loot table still has a name', async () => {
+    mocks.awards.mockResolvedValue([{
+      id: 'a1', itemId: 248713, bossName: null, characterName: 'Notary Public', method: 'OPEN_ROLL', roll: 64, note: null, createdAt: new Date('2026-10-14T21:41:00Z'), recordedById: 'o1', voidedAt: null, voidReason: null,
+      source: 'ADDON', handedOutByName: 'Ledgerline', deliveredVia: 'HELPER', confirmation: 'CONFIRMED', practice: false,
+      user: null, character: null, item: { id: 248713, name: 'Gnarled Branch', quality: 2, icon: 'inv_branch', tooltipHtml: '<b>Gnarled Branch</b>' },
+    }]);
+    mocks.users.mockResolvedValue([{ id: 'o1', discordName: 'ledgerline' }]);
+    const [award] = await loadAwards('r1');
+    expect(award.item).toMatchObject({ id: 248713, name: 'Gnarled Branch', quality: 2, icon: 'inv_branch' });
+    expect(mocks.awards.mock.calls.at(-1)![0].select.item).toBeTruthy();
   });
 });
