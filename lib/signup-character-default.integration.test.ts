@@ -188,8 +188,15 @@ describe.skipIf(process.env.SIGNUP_DEFAULT_INTEGRATION !== '1')('default sign-up
     });
     it('keepCharacter is accepted with forUserId and with a null response', async () => {
       expect((await web({ response: 'accept', keepCharacter: true, forUserId: 'member' }, 'officer')).status).toBe(200);
+      // Not core on this raid: withdrawing removes the row (#731).
       expect((await web({ response: null, keepCharacter: true })).status).toBe(200);
-      expect(await row()).toMatchObject({ response: null, characterId: 'main' });
+      expect(await row()).toBeNull();
+    });
+    it('a core member withdrawing with keepCharacter keeps an unanswered row holding the character', async () => {
+      await db.raidCore.create({ data: { raidId: 'raid', userId: 'member', characterId: 'main' } });
+      await db.signup.update({ where: { raidId_userId: { raidId: 'raid', userId: 'member' } }, data: { response: 'ACCEPT', characterId: 'alt' } });
+      expect((await web({ response: null, keepCharacter: true })).status).toBe(200);
+      expect(await row()).toMatchObject({ response: null, characterId: 'alt' });
     });
     it('makeDefault saves the chosen character as the default in the same write', async () => {
       const result = await web({ response: 'accept', characterId: 'alt', makeDefault: true });
