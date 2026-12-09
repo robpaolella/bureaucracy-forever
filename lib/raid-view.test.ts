@@ -19,10 +19,38 @@ beforeEach(() => {
   mocks.characters.mockReset().mockResolvedValue([{ ...main, isMain: true }]);
 });
 
-it('adds only the brought character for a main-only member', async () => {
+const mage = { id: 'mage', name: 'Samplemage', class: 'MAGE', spec: 'Frost', raidRole: 'RANGED' };
+const druid = { id: 'druid', name: 'Sampledruid', class: 'DRUID', spec: 'Restoration', raidRole: 'HEALER' };
+it('adds only the brought character for a member whose lone character has one role, a Mage', async () => {
+  mocks.raid.mockResolvedValue(raid(mage, [mage]));
+  mocks.characters.mockResolvedValue([{ ...mage, isMain: true }]);
   const view = await loadRaidView('raid', 'member');
-  expect(view?.viewer?.character).toEqual({ id: 'main', name: 'Samplemain', wowClass: 'warrior', spec: 'Protection', raidRole: 'tank', level: null, underRaidLevel: false });
+  expect(view?.viewer?.character).toEqual({ id: 'mage', name: 'Samplemage', wowClass: 'mage', spec: 'Frost', raidRole: 'ranged', level: null, underRaidLevel: false });
+  expect(view?.viewer).toMatchObject({ role: 'dps', roleChosen: false });
   expect(view?.viewer).not.toHaveProperty('characters');
+});
+it('sends a lone Druid its one character with every role it can play, its own first (SYNC-SPEC §4, Chosen role)', async () => {
+  mocks.raid.mockResolvedValue(raid(druid, [druid]));
+  mocks.characters.mockResolvedValue([{ ...druid, isMain: true }]);
+  const view = await loadRaidView('raid', 'member');
+  expect(view?.viewer?.characters).toEqual([{ id: 'druid', name: 'Sampledruid', wowClass: 'druid', spec: 'Restoration', raidRole: 'healer', level: null, underRaidLevel: false, isMain: true, roles: ['healer', 'tank', 'dps'] }]);
+  expect(view?.viewer).toMatchObject({ role: 'healer', roleChosen: false });
+});
+it.each([
+  ['a chosen role it can play', 'TANK', 'tank', true],
+  ["a stored choice of the character's own role", 'HEALER', 'healer', true],
+  ["a stored choice the class can't play, counted as the default", 'TANK', 'healer', false],
+])('gives the role the sign-up counts in, and whether it is chosen: %s', async (label, chosenRole, role, roleChosen) => {
+  const character = label.includes("can't") ? { ...druid, class: 'PRIEST' } : druid;
+  const view = raid(character, [character]);
+  view.signups[0] = { ...view.signups[0], chosenRole } as typeof view.signups[0];
+  mocks.raid.mockResolvedValue(view);
+  expect((await loadRaidView('raid', 'member'))?.viewer).toMatchObject({ role, roleChosen });
+});
+it('gives no role to a sign-up that brings no character', async () => {
+  mocks.raid.mockResolvedValue(raid(null, []));
+  mocks.characters.mockResolvedValue([]);
+  expect((await loadRaidView('raid', 'member'))?.viewer).toMatchObject({ character: null, role: null, roleChosen: false });
 });
 it('reports the saved alt and requests the complete list in main-first, name order', async () => {
   mocks.raid.mockResolvedValue(raid(alt));
@@ -30,11 +58,16 @@ it('reports the saved alt and requests the complete list in main-first, name ord
   const view = await loadRaidView('raid', 'member');
   expect(view?.viewer?.character).toEqual({ id: 'alt', name: 'Samplealt', wowClass: 'priest', spec: 'Holy', raidRole: 'healer', level: null, underRaidLevel: false });
   expect(view?.viewer?.characters).toEqual([
-    { id: 'main', name: 'Samplemain', wowClass: 'warrior', spec: 'Protection', raidRole: 'tank', isMain: true },
-    { id: 'alt', name: 'Samplealt', wowClass: 'priest', spec: 'Holy', raidRole: 'healer', isMain: false },
+    { id: 'main', name: 'Samplemain', wowClass: 'warrior', spec: 'Protection', raidRole: 'tank', level: null, underRaidLevel: false, isMain: true, roles: ['tank', 'dps'] },
+    { id: 'alt', name: 'Samplealt', wowClass: 'priest', spec: 'Holy', raidRole: 'healer', level: null, underRaidLevel: false, isMain: false, roles: ['healer', 'dps'] },
   ]);
   expect(mocks.characters).toHaveBeenCalledWith(expect.objectContaining({ where: { user: { discordId: 'member' } }, orderBy: [{ isMain: 'desc' }, { name: 'asc' }] }));
   expect(view?.bars).toEqual({ tank: 0, healer: 1, dps: 0 });
+});
+it("gives each of the viewer's characters its level, as the Bringing menu shows it (SYNC-SPEC §8)", async () => {
+  mocks.raid.mockResolvedValue(raid(main, [main]));
+  mocks.characters.mockResolvedValue([{ ...main, isMain: true, level: 60, levelCheckedAt: new Date() }, { ...alt, isMain: false, level: 54, levelCheckedAt: new Date() }]);
+  expect((await loadRaidView('raid', 'member'))?.viewer?.characters?.map((c) => [c.id, c.level, c.underRaidLevel])).toEqual([['main', 60, false], ['alt', 54, true]]);
 });
 it('falls back to the main for a legacy null choice, never an arbitrary alt', async () => {
   mocks.raid.mockResolvedValue(raid(null));

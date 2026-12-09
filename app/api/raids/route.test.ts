@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/session', () => ({ getSession: async () => mocks.session }));
 vi.mock('@/lib/raid-cards', () => ({ loadRaidCards: mocks.cards }));
-vi.mock('@/lib/tick', () => ({ rosterUserIds: async () => [], rosterSignups: async () => [] }));
+vi.mock('@/lib/tick', () => ({ rosterUserIds: async () => ['u1', 'u3'], rosterSignups: async (ids: string[]) => ids.map((userId) => ({ userId })) }));
 vi.mock('@/lib/db', () => ({ db: { raidTemplate: { findFirst: mocks.findTemplate }, raid: { create: mocks.create }, character: { findMany: mocks.characters }, raidCore: { findMany: mocks.coreElsewhere } } }));
 
 import { GET, POST } from './route';
@@ -175,6 +175,14 @@ describe('POST /api/raids', () => {
       expect(res.status).toBe(201);
       expect(mocks.create.mock.calls[0][0].data.core).toEqual({ create: [{ characterId: 'c1', userId: 'u1' }, { characterId: 'c2', userId: 'u2' }] });
       expect((await res.json()).warnings).toEqual([]);
+    });
+
+    it('gives an unanswered row only to the roster members who are core, and none when the raid has no core list (#731)', async () => {
+      mocks.characters.mockResolvedValue([character('c1', 'u1'), character('c2', 'u2')]);
+      await post({ core: ['c1', 'c2'] });
+      expect(mocks.create.mock.calls[0][0].data.signups).toEqual({ create: [{ userId: 'u1' }] });
+      await post();
+      expect(mocks.create.mock.calls[1][0].data.signups).toEqual({ create: [] });
     });
 
     it('refuses a second character for the same member, and saves nothing', async () => {

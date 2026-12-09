@@ -1,0 +1,36 @@
+{
+  "design_issue": 714,
+  "covers": [
+    719,
+    720
+  ],
+  "revision": 1,
+  "versions": {
+    "approved": "index.html"
+  },
+  "states": [
+    "member-menu",
+    "member-chosen",
+    "member-lone-druid",
+    "member-lone-mage",
+    "member-closed",
+    "member-error",
+    "warn-role-full",
+    "warn-core",
+    "warn-under-60",
+    "officer-view",
+    "officer-manage",
+    "officer-choosing",
+    "officer-over",
+    "officer-standby",
+    "officer-reserves",
+    "officer-own-warn",
+    "officer-under-60",
+    "officer-error",
+    "officer-closed",
+    "officer-max"
+  ],
+  "themes": [
+    "default"
+  ]
+}

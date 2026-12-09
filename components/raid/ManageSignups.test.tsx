@@ -14,7 +14,7 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn(), replac
 vi.mock('./AnswerFor', () => ({ AnswerFor: ({ name }: { name: string }) => <select aria-label={`Answer for ${name}`} /> }));
 
 const row = (name: string, over: Partial<DetailRow> = {}): DetailRow => ({
-  userId: name, name, character: `${name} Quill`, wowClass: 'mage', spec: 'Fire', role: 'ranged', level: null, standing: 'ROSTER',
+  userId: name, name, character: `${name} Quill`, wowClass: 'mage', spec: 'Fire', role: 'dps', level: null, standing: 'ROSTER',
   response: 'accept', attended: null, source: 'web', reason: null, setBy: null, updatedAt: '2030-01-01T00:00:00Z', ...over,
 });
 const raid = { id: 'r', name: 'Onyxia', startsAt: '2030-01-01T20:00:00Z', durationMin: 180, notes: null, cancelled: false, requirements: { tank: 2, healer: 8, dps: 25 }, counts: { tank: 0, healer: 0, melee: 0, ranged: 0 }, mine: null, locksAt: null } as unknown as RaidCard;
@@ -26,8 +26,8 @@ function Page({ officer = true, past = false, cancelled = false }: { officer?: b
   return (
     <ToastHost>
       <ManageSignupsProvider>
-        {officer && <OfficerActions raid={{ ...raid, cancelled }} members={[{ id: 'm', label: 'Mum' }]} past={past} threadUrl={null} fromSeries={false} template={null} templates={[]} lootOn={false} />}
-        <RosterByRole raidId="r" rows={[row('Rostered'), row('Quiet', { response: null }), row('Away', { response: 'absent' }), row('Held', { response: null, core: true, held: true })]} now="2030-01-02T00:00:00Z" canAnswerFor={live} showAttendance={past} officer={officer} posted open requirements={{ tank: 2, healer: 8, dps: 25 }} coreUnanswered={1} lockedIn={false} live={!past && !cancelled} canMove={live} standby={[row('Benched', { standing: 'BENCH' })]} />
+        {officer && <OfficerActions raid={{ ...raid, cancelled }} past={past} threadUrl={null} fromSeries={false} template={null} templates={[]} lootOn={false} />}
+        <RosterByRole raidId="r" rows={[row('Rostered'), row('Quiet', { response: null }), row('Away', { response: 'absent' }), row('Held', { response: null, core: true, held: true })]} now="2030-01-02T00:00:00Z" canAnswerFor={live} showAttendance={past} officer={officer} posted open requirements={{ tank: 2, healer: 8, dps: 25 }} coreUnanswered={1} lockedIn={false} live={!past && !cancelled} canMove={live} addable={live ? [{ id: 'm', name: 'Mum', rank: 'Raider' }] : null} standby={[row('Benched', { standing: 'BENCH' })]} />
         <StandbyCard raidId="r" rows={[row('Benched', { standing: 'BENCH' })]} showOrder={officer} officer={live} />
       </ManageSignupsProvider>
     </ToastHost>
@@ -59,19 +59,19 @@ describe('Manage sign-ups', () => {
     await openLists();
     expect(switches()[0].getAttribute('aria-checked')).toBe('false');
     expect(answers()).toHaveLength(0);
-    expect(host.querySelector('form[aria-label="Answer for someone not listed"]')).toBeNull();
+    expect(button('Add someone')).toBeUndefined();
     expect(button('Move to roster')).toBeUndefined();
     expect(button('Nudge core members')).toBeDefined();
     expect(host.textContent).toContain('Accept');
   });
 
-  it('on: the roster, both lists, stand-by and Answer for someone appear', async () => {
+  it('on: the roster, the Absent list, stand-by and Add someone appear', async () => {
     await render();
     await openLists();
     await flip();
     expect(switches().every((s) => s.getAttribute('aria-checked') === 'true')).toBe(true);
-    expect([...answers()].map((a) => a.getAttribute('aria-label'))).toEqual(['Answer for Rostered', 'Answer for Held', 'Answer for Quiet', 'Answer for Away', 'Answer for Benched']);
-    expect(host.querySelector('form[aria-label="Answer for someone not listed"]')).not.toBeNull();
+    expect([...answers()].map((a) => a.getAttribute('aria-label'))).toEqual(['Answer for Rostered', 'Answer for Held', 'Answer for Away', 'Answer for Benched']);
+    expect(button('Add someone')).toBeDefined();
     expect(button('Move to roster')).toBeDefined();
     expect(button('Nudge core members')).toBeDefined();
   });
@@ -86,7 +86,7 @@ describe('Manage sign-ups', () => {
 
   it('on: every slot row and the heading keep the move column\'s space, so rows line up', async () => {
     await render();
-    const column = () => host.querySelectorAll('[class~="w-[148px]"], [class~="md:w-[148px]"]').length;
+    const column = () => host.querySelectorAll('[class~="w-[248px]"], [class~="md:w-[248px]"]').length;
     expect(column()).toBe(0);
     await flip();
     // The heading's spacer plus the answered row and the held core row.

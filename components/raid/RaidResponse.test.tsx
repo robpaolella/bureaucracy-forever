@@ -104,7 +104,7 @@ describe('RaidResponseControl character choice', () => {
     fetcher.mockResolvedValue(response(409, { error: 'Sign-ups are locked.' }));
     await render(); await choose('alt');
     expect(host.querySelector('select')).toBeNull();
-    expect(host.textContent).toContain('You answered Accept');
+    expect(host.textContent).toContain('You answered Accepted');
     expect(host.textContent).toContain('Bringing Redtape');
     expect(host.textContent).toContain('Sign-ups are locked.');
   });
@@ -454,5 +454,109 @@ describe('RaidResponseControl give-up warning', () => {
     await render();
     await choose('alt');
     expect(dialog().textContent).toContain('Give up your core slot?');
+  });
+});
+
+describe('RaidResponseControl Bringing and Role', () => {
+  const druid = { id: 'druid', name: 'Quill Case', wowClass: 'druid' as const, spec: 'Balance', role: 'ranged' as const, isMain: false, level: 60 };
+  const family = [characters[0], druid, characters[1]];
+  const roleButtons = () => [...host.querySelectorAll('[role="radiogroup"][aria-label="Role"] button')] as HTMLButtonElement[];
+  const click = (el: Element) => act(async () => { el.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+  const bodies = () => fetcher.mock.calls.map((call) => JSON.parse(call[1].body));
+  const refusal = (error: string) => response(409, { error, needsConfirm: true });
+  const reply = (id: string, wowClass: string, raidRole: string, role: string) => response(200, { character: { id, name: 'X', class: wowClass, spec: 's', raidRole }, removed: [], role });
+
+  it('lists each character once, main first, with the level under 60', async () => {
+    await render({ characters: [characters[0], { ...druid, level: 54 }, characters[1]] });
+    expect([...select().options].map((o) => o.textContent)).toEqual(['Redtape · Warrior', 'Quill Case · Druid · Level 54', 'Triplicate · Mage']);
+  });
+
+  it('shows only the brought character\'s roles in Tank, Healer, DPS order, the current one selected', async () => {
+    await render({ characters: family, broughtId: 'druid', raid: card({ signupRole: 'healer' }) });
+    expect(roleButtons().map((b) => [b.textContent, b.getAttribute('aria-checked')])).toEqual([['Tank', 'false'], ['Healer', 'true'], ['DPS', 'false']]);
+    await render({ characters: family, broughtId: 'main', raid: card({ signupRole: 'tank' }) });
+    expect(roleButtons().map((b) => b.textContent)).toEqual(['Tank', 'DPS']);
+  });
+
+  it('shows the character\'s own role when no role is chosen', async () => {
+    await render({ characters: family, broughtId: 'druid', raid: card({ signupRole: 'ranged' }) });
+    expect(roleButtons().find((b) => b.getAttribute('aria-checked') === 'true')?.textContent).toBe('DPS');
+  });
+
+  it('shows only Role for a lone Druid, and neither for a lone Mage', async () => {
+    await render({ characters: [druid], broughtId: 'druid', raid: card({ signupRole: 'ranged' }) });
+    expect(host.querySelector('select')).toBeNull();
+    expect(roleButtons()).toHaveLength(3);
+    await render({ characters: [characters[1]], broughtId: 'alt', raid: card({ signupRole: 'ranged' }) });
+    expect(host.querySelector('select')).toBeNull();
+    expect(roleButtons()).toHaveLength(0);
+  });
+
+  it('shows neither before an answer or after Absent', async () => {
+    await render({ characters: family, raid: card({ mine: 'absent' }) });
+    expect(roleButtons()).toHaveLength(0);
+  });
+
+  it('sends no role when a character is picked, and shows the role the reply says', async () => {
+    fetcher.mockResolvedValue(reply('druid', 'DRUID', 'RANGED', 'healer'));
+    await render({ characters: family });
+    await choose('druid');
+    expect(bodies()).toEqual([{ characterId: 'druid' }]);
+    expect(roleButtons().find((b) => b.getAttribute('aria-checked') === 'true')?.textContent).toBe('Healer');
+  });
+
+  it('sends the brought character with the role a button picks', async () => {
+    fetcher.mockResolvedValue(reply('main', 'WARRIOR', 'TANK', 'dps'));
+    await render({ characters: family });
+    await click(roleButtons().find((b) => b.textContent === 'DPS')!);
+    expect(bodies()).toEqual([{ characterId: 'main', role: 'dps' }]);
+    expect(refresh).toHaveBeenCalledOnce();
+    await click(roleButtons().find((b) => b.textContent === 'Tank')!);
+    expect(bodies()[1]).toEqual({ characterId: 'main', role: 'tank' });
+  });
+
+  it('opens the server\'s warning for a role change, Keep restores the saved choice, Confirm resends with confirm', async () => {
+    const text = "DPS are full. Switching to DPS gives up your Tank slot, and you'll go on stand-by for DPS.";
+    fetcher.mockResolvedValueOnce(refusal(text)).mockResolvedValueOnce(refusal(text)).mockResolvedValueOnce(reply('main', 'WARRIOR', 'TANK', 'dps'));
+    await render({ characters: family });
+    const dps = () => roleButtons().find((b) => b.textContent === 'DPS')!;
+    await click(dps());
+    const dialog = [...host.querySelectorAll('dialog')].find((d) => d.textContent?.includes('Keep my slot'))!;
+    expect(dialog.open).toBe(true);
+    expect(dialog.querySelector('p:last-child')?.textContent).toBe(text);
+    expect(roleButtons().find((b) => b.getAttribute('aria-checked') === 'true')?.textContent).toBe('Tank');
+    await click([...dialog.querySelectorAll('button')].find((b) => b.textContent === 'Keep my slot')!);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    await click(dps());
+    await click([...dialog.querySelectorAll('button')].find((b) => b.textContent === 'Confirm')!);
+    expect(bodies()).toEqual([{ characterId: 'main', role: 'dps' }, { characterId: 'main', role: 'dps' }, { characterId: 'main', role: 'dps', confirm: true }]);
+    expect(roleButtons().find((b) => b.getAttribute('aria-checked') === 'true')?.textContent).toBe('DPS');
+  });
+
+  it('shows the route\'s message in a toast and restores the saved choice on an error', async () => {
+    fetcher.mockResolvedValue(response(400, { error: "Quill Case is a Druid and can't play Tank." }));
+    await render({ characters: family });
+    await choose('druid');
+    expect(host.textContent).toContain("Quill Case is a Druid and can't play Tank.");
+    expect(select().value).toBe('main');
+    expect(roleButtons().find((b) => b.getAttribute('aria-checked') === 'true')?.textContent).toBe('Tank');
+  });
+
+  it('says "Couldn\'t save that" when an error has no message', async () => {
+    fetcher.mockResolvedValue(response(500, null));
+    await render({ characters: family });
+    await click(roleButtons().find((b) => b.textContent === 'DPS')!);
+    expect(host.textContent).toContain("Couldn't save that");
+  });
+
+  it('after close, names the role only when it is not the character\'s own', async () => {
+    await render({ characters: family, broughtId: 'druid', raid: card({ status: 'LOCKED', signupRole: 'healer' }) });
+    expect(host.querySelector('select')).toBeNull();
+    expect(host.textContent).toContain('Bringing Quill Case as Healer');
+    await render({ characters: family, broughtId: 'druid', raid: card({ status: 'LOCKED', signupRole: 'ranged' }) });
+    expect(host.textContent).toContain('Bringing Quill Case');
+    expect(host.textContent).not.toContain('as DPS');
+    await render({ characters: [characters[1]], broughtId: 'alt', raid: card({ status: 'LOCKED', signupRole: 'ranged' }) });
+    expect(host.textContent).not.toContain('Bringing');
   });
 });

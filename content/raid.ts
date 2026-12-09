@@ -7,8 +7,10 @@ export const BACK_TO_CALENDAR = 'Back to the calendar';
 
 export const SUMMARY = {
   heading: 'Sign-ups',
-  slotsFilled: 'slots filled',
+  accepted: 'accepted',
   of: 'of',
+  tentative: (n: number) => `${n} tentative`,
+  coreNotAnswered: (n: number) => `${n} core not answered`,
   classes: 'Classes on the roster',
   onStandby: (n: number) => `${n} on stand-by`,
   lockIn: 'Roster lock-in',
@@ -42,7 +44,8 @@ export const OFFICER_ACTIONS = {
   heading: 'Officer actions',
   headingManaging: 'Officer actions · Managing sign-ups',
   manage: 'Manage sign-ups',
-  manageHint: 'Shows answer controls and moves on each row and on stand-by.',
+  manageHint: 'Shows answer controls, moves and a × to remove someone on each row and on stand-by.',
+  manageHintEnded: 'Shows a × to remove someone on each row. Answers and moves closed when the raid ended.',
   edit: 'Edit raid',
   editTitle: 'Edit raid',
   save: 'Save changes',
@@ -66,12 +69,6 @@ export const OFFICER_ACTIONS = {
   deleteConfirm: 'Delete the raid',
   finished: 'This raid has finished.',
   restoreFirst: 'Restore the raid to edit it.',
-  onBehalf: 'Answer for someone not listed',
-  member: 'Member',
-  response: 'Response',
-  clear: 'Clear their answer',
-  apply: 'Set',
-  choose: 'Choose a member…',
 };
 
 export const RAID_TOASTS = {
@@ -87,13 +84,15 @@ export function onBehalfToast(name: string, response: string | null): string {
 /** The roster grouped by role (SYNC-SPEC §9.5). */
 export const ROSTER = {
   heading: 'Roster',
-  empty: 'Nobody is on this roster yet. The roster comes from rank: raiders, trials and officers.',
+  empty: 'Nobody has signed up for this raid yet.',
   noRole: 'No main set',
-  slotsFilled: (filled: number, total: number) => `${filled} of ${total} slots filled`,
+  /** Screen readers hear why a row names a role in place of the spec. */
+  chosenFor: (usually: string) => ` (chosen for this raid; usually ${usually})`,
+  accepted: (accepted: number, total: number) => `${accepted} of ${total} accepted`,
+  tentative: (n: number) => `${n} tentative`,
   coreNotAnswered: (n: number) => `${n} core not answered`,
   open: (n: number) => `· ${n} open`,
   emptyRole: { tank: 'No tanks have signed up yet.', healer: 'No healers have signed up yet.', dps: 'No DPS have signed up yet.' },
-  noResponse: 'No response',
   absent: 'Absent',
   noAbsent: 'Nobody has declined.',
   member: 'Member',
@@ -159,11 +158,42 @@ export const PLACE_PILL = {
 export const NO_SLOTS_LINE = "Accept to join stand-by; we'll message you if a slot opens.";
 
 export const UNANSWERED = {
-  empty: 'Everyone on the roster has answered.',
   nudge: 'Nudge core members',
   nudgeHint: (n: number) => `Sends a Discord DM to each of the ${n} core member${n === 1 ? '' : 's'} who haven't answered.`,
   nudged: (n: number) => (n === 1 ? 'Nudged 1 member in Discord' : `Nudged ${n} members in Discord`),
   noThread: 'The raid is not posted to Discord yet.',
+};
+
+/** "Add someone" on the roster heading: an officer answers for a member who isn't on the raid. */
+export const ADD_SOMEONE = {
+  button: 'Add someone',
+  title: 'Add someone to this raid',
+  lede: 'Pick a raider, trial or officer who has not answered, and set their answer. They show up on the raid as soon as you add them.',
+  member: 'Member',
+  choose: 'Choose a member…',
+  answer: 'Their answer',
+  add: 'Add',
+  cancel: 'Cancel',
+  close: 'Close',
+  empty: 'Every raider, trial and officer is already on this raid.',
+};
+
+/** "Remove" on every row, Add someone's pair: an officer takes a member off the raid, quietly. */
+export const REMOVE = {
+  label: (name: string) => `Remove ${name} from this raid`,
+  title: (name: string) => `Remove ${name} from this raid?`,
+  fromRoster: (name: string, role: string | null) => (role ? `${name} comes off the roster and gives up their ${role} slot.` : `${name} comes off the roster.`),
+  fromHeld: (name: string, role: string | null) => (role ? `${name} hasn't answered yet. They come off the roster and give up the ${role} slot held for them.` : `${name} hasn't answered yet. They come off the roster.`),
+  fromStandby: (name: string) => `${name} comes off stand-by.`,
+  fromAbsent: (name: string) => `${name} comes off the Absent list.`,
+  movesUp: (role: string) => `If that frees a ${role} slot and a raider who accepted is waiting on stand-by, the first one moves up and gets a message.`,
+  core: (character: string) => `Their core slot with ${character} ends for this raid only. They stay core for later raids.`,
+  reserves: (n: number) => (n === 1 ? 'Their loot reserve for this raid is deleted.' : `Their ${n} loot reserves for this raid are deleted.`),
+  quiet: "They aren't told. They can answer again, or you can add them back with Add someone.",
+  quietStarted: "They aren't told.",
+  keep: 'Keep them',
+  confirm: 'Remove',
+  removed: (name: string) => `${name} removed from this raid`,
 };
 
 export const ATTENDANCE = {
@@ -177,6 +207,9 @@ export const ATTENDANCE = {
 
 export const RESPONSE_NOTES = {
   bringing: 'Bringing',
+  role: 'Role',
+  /** "Bringing Quill Case as Healer" once sign-ups close; the role only when it isn't the character's own. */
+  bringingAs: 'as',
   characterChanged: 'Character changed',
   locked: 'Sign-ups are closed. Ask an officer if something changed.',
   youAnswered: 'You answered',
@@ -191,6 +224,10 @@ export const GIVE_UP = {
   coreTitle: 'Give up your core slot?',
   keep: 'Keep my slot',
   confirm: 'Confirm',
+  /** The overlap variant: an answer for a raid that overlaps one the member is core in. */
+  overlapTitle: 'Answer for an overlapping raid?',
+  overlapBack: 'Go back',
+  overlapConfirm: 'Answer anyway',
   /** The window's title: a core slot is named as one. */
   titleFor: (warning: string) => (/ core slot\b/.test(warning) ? GIVE_UP.coreTitle : GIVE_UP.title),
   /** The warning as the site words it. */
@@ -220,4 +257,24 @@ export const UNDER_60 = {
   bringBody: (name: string, level: number) => `${name} is level ${level}, not yet ${RAID_LEVEL}. Bring ${name} anyway?`,
   keep: (name: string) => `Keep ${name}`,
   bring: (name: string) => `Bring ${name}`,
+};
+
+/** An officer changing the character and role someone brings (design 714, officer-choosing). */
+export const CHANGE = {
+  button: 'Change',
+  buttonLabel: (name: string) => `Change what ${name} brings`,
+  title: (name: string) => `What is ${name} bringing?`,
+  character: 'Character',
+  role: 'Role',
+  /** Who is told; left out on the officer's own row, which follows the member rules. */
+  dm: (name: string) => `${name} gets a Discord message saying what they're bringing.`,
+  over: (plural: string, name: string, over: number) => `${plural} are full. ${name} keeps a slot, so ${plural} will be over by ${over}.`,
+  standby: (name: string, role: string) => `${name} moves to the end of the ${role} stand-by line.`,
+  plays: (name: string, role: string) => `${name} plays ${role}.`,
+  under: (name: string, level: number) => `${name} is level ${level}, not yet ${RAID_LEVEL}.`,
+  cancel: 'Cancel',
+  save: 'Save',
+  bring: (character: string) => `Bring ${character}`,
+  toast: (name: string, character: string, role: string) => `${name} now brings ${character} as ${role}`,
+  toastDetail: "They'll get a Discord message.",
 };

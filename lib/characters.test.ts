@@ -1,12 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Prisma } from '@/lib/generated/prisma/client';
 
-const mocks = vi.hoisted(() => ({ transaction: vi.fn(), lookup: vi.fn(), settled: vi.fn() }));
+const mocks = vi.hoisted(() => ({ transaction: vi.fn(), lookup: vi.fn(), settled: vi.fn(), lockRaids: vi.fn() }));
 vi.mock('@/lib/db', () => ({ db: { $transaction: mocks.transaction } }));
 vi.mock('@/lib/armory-store', () => ({ queueLevelLookup: mocks.lookup }));
 vi.mock('@/lib/roles-sync', () => ({ refreshPostedRaidsForCharacter: vi.fn() }));
 // Records which writes settle sign-ups, then runs the write; the slot rules are tested on PostgreSQL.
-vi.mock('@/lib/signup-fill', () => ({ settleSignups: (tx: unknown, userIds: string[], change: () => unknown) => { mocks.settled(tx, userIds); return change(); } }));
+vi.mock('@/lib/signup-fill', () => ({ lockMembersRaids: mocks.lockRaids, settleSignups: (tx: unknown, userIds: string[], change: () => unknown) => { mocks.settled(tx, userIds); return change(); } }));
 import { addAlt, addMain, changeMain, editCharacter, removeCharacter } from './characters';
 
 const valid = { name: 'Sample Name', wowClass: 'paladin', spec: 'Protection', role: 'tank' };
@@ -27,6 +27,17 @@ it.each(['P2002', 'P2034', 'P2025'])('retries %s without guessing which constrai
   expect(await removeCharacter('member', 'character')).toEqual(result);
   expect(mocks.transaction).toHaveBeenCalledTimes(2);
   expect(mocks.transaction).toHaveBeenLastCalledWith(expect.any(Function), { isolationLevel: 'Serializable' });
+});
+it('retries a serialization failure on a raw query, as on the sign-up row lock (#757)', async () => {
+  const cause = new Error('TransactionWriteConflict', { cause: { kind: 'TransactionWriteConflict' } });
+  cause.name = 'DriverAdapterError';
+  const error = new Prisma.PrismaClientKnownRequestError('Raw query failed', { code: 'P2010', clientVersion: 'test', meta: { driverAdapterError: cause } });
+  mocks.transaction.mockRejectedValueOnce(error).mockResolvedValueOnce({ status: 200, character: { id: 'alt' } });
+  expect(await editCharacter('member', 'alt', valid)).toEqual({ status: 200, character: { id: 'alt' } });
+  expect(mocks.transaction).toHaveBeenCalledTimes(2);
+  const other = new Prisma.PrismaClientKnownRequestError('Raw query failed', { code: 'P2010', clientVersion: 'test', meta: { code: '42P01' } });
+  mocks.transaction.mockRejectedValueOnce(other);
+  await expect(editCharacter('member', 'alt', valid)).rejects.toBe(other);
 });
 it('retries a pg adapter serialization failure at commit', async () => {
   const error = new Error('TransactionWriteConflict', { cause: { kind: 'TransactionWriteConflict' } });
@@ -76,7 +87,7 @@ it('does not swallow unexpected database failures', async () => {
 
 describe('member.classes.sync', () => {
   const tx = {
-    user: { findUnique: vi.fn(), findUniqueOrThrow: vi.fn() }, signup: { updateMany: vi.fn() }, outboxJob: { create: vi.fn() },
+    user: { findUnique: vi.fn(), findUniqueOrThrow: vi.fn() }, signup: { updateMany: vi.fn(), count: vi.fn() }, outboxJob: { create: vi.fn() }, $queryRaw: vi.fn(),
     character: { findUnique: vi.fn(), findFirst: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn(), count: vi.fn() },
   };
   const druidMain = { id: 'main', userId: 'member', name: 'Main Name', class: 'DRUID', isMain: true, raidRole: 'TANK' };
@@ -162,6 +173,44 @@ describe('member.classes.sync', () => {
     expect(await removeCharacter('member', 'main')).toMatchObject({ status: 409, reason: 'main' });
     expect(tx.outboxJob.create).not.toHaveBeenCalled();
   });
+  it('clears the chosen roles a deletion or a class change leaves unplayable, settling only when one is cleared (#722)', async () => {
+    const mine = { userId: 'member', OR: [{ characterId: 'main' }, { characterId: null }] };
+    tx.character.findFirst.mockResolvedValue(druidMain);
+    tx.character.count.mockResolvedValue(0);
+    tx.character.delete.mockResolvedValue(druidMain);
+    await removeCharacter('member', 'main');
+    expect(tx.signup.updateMany).toHaveBeenCalledExactlyOnceWith({ where: { ...mine, chosenRole: { not: null } }, data: { chosenRole: null } });
+    tx.signup.updateMany.mockClear();
+    mocks.settled.mockClear();
+    // Druid tank to Warrior tank: Healer is no longer playable. No such choice stored: nothing cleared or settled.
+    const unfit = { ...mine, chosenRole: { not: null, notIn: ['TANK', 'DPS'] } };
+    tx.character.findFirst.mockReset().mockResolvedValueOnce(druidMain).mockResolvedValueOnce(null);
+    tx.character.update.mockResolvedValue({ ...druidMain, class: 'WARRIOR' });
+    tx.signup.count.mockResolvedValue(0);
+    await editCharacter('member', 'main', { ...valid, wowClass: 'warrior', spec: 'Protection', role: 'tank' });
+    // The class change first locks the member's raids, then their sign-up rows, so a role switch can't overlap it (#757).
+    expect(mocks.lockRaids).toHaveBeenCalledExactlyOnceWith(tx, ['member'], expect.any(Date));
+    expect(tx.$queryRaw).toHaveBeenCalledOnce();
+    expect(mocks.lockRaids.mock.invocationCallOrder[0]).toBeLessThan(tx.$queryRaw.mock.invocationCallOrder[0]);
+    expect(tx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(tx.signup.count.mock.invocationCallOrder[0]);
+    expect(tx.signup.count).toHaveBeenCalledWith({ where: unfit });
+    expect(tx.signup.updateMany).not.toHaveBeenCalled();
+    expect(mocks.settled).not.toHaveBeenCalled();
+    tx.character.findFirst.mockResolvedValueOnce(druidMain).mockResolvedValueOnce(null);
+    tx.signup.count.mockResolvedValue(1);
+    await editCharacter('member', 'main', { ...valid, wowClass: 'warrior', spec: 'Protection', role: 'tank' });
+    expect(tx.signup.updateMany).toHaveBeenCalledExactlyOnceWith({ where: unfit, data: { chosenRole: null } });
+    expect(mocks.settled).toHaveBeenCalledExactlyOnceWith(tx, ['member']);
+    // An edit that keeps the class never looks.
+    tx.signup.count.mockClear();
+    tx.character.findFirst.mockResolvedValueOnce({ ...druidMain, isMain: false }).mockResolvedValueOnce(null);
+    mocks.lockRaids.mockClear();
+    tx.$queryRaw.mockClear();
+    await editCharacter('member', 'main', { ...valid, wowClass: 'druid', spec: 'Feral', role: 'tank' });
+    expect(tx.signup.count).not.toHaveBeenCalled();
+    expect(mocks.lockRaids).not.toHaveBeenCalled();
+    expect(tx.$queryRaw).not.toHaveBeenCalled();
+  });
   it('settles the member\'s sign-ups around a raid-role change, a deletion and a first main, and only those (#624)', async () => {
     tx.character.findFirst.mockResolvedValueOnce(druidMain).mockResolvedValueOnce(null);
     tx.character.update.mockResolvedValue({ ...druidMain, raidRole: 'HEALER' });
@@ -189,7 +238,7 @@ describe('member.classes.sync', () => {
 
 describe('level lookups (#569)', () => {
   const tx = {
-    user: { findUnique: vi.fn(), findUniqueOrThrow: vi.fn() }, signup: { updateMany: vi.fn() }, outboxJob: { create: vi.fn() },
+    user: { findUnique: vi.fn(), findUniqueOrThrow: vi.fn() }, signup: { updateMany: vi.fn(), count: vi.fn() }, outboxJob: { create: vi.fn() }, $queryRaw: vi.fn(),
     character: { findUnique: vi.fn(), findFirst: vi.fn(), create: vi.fn(), update: vi.fn() },
   };
   const main = { id: 'main', userId: 'member', name: 'Sample Name', class: 'PALADIN', spec: 'Protection', isMain: true, raidRole: 'TANK' };

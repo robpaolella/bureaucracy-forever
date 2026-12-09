@@ -15,7 +15,8 @@ import type { Prisma } from '@/lib/generated/prisma/client';
 import { enqueue } from '@/lib/outbox';
 import type { Composition } from '@/lib/raids';
 import type { Standing } from '@/lib/signup-rules';
-import { slotRole } from '@/lib/signup-slots';
+import { LONGEST_RAID_MS, withoutDate } from '@/lib/signup-placement';
+import { characterSlotRole } from '@/lib/signup-slots';
 import { formatClock, formatShortDate } from '@/lib/time';
 
 type Tx = Prisma.TransactionClient;
@@ -71,8 +72,6 @@ export function overWarnings(requirements: Composition, list: CoreCandidate[]): 
   }));
 }
 
-/** The longest a raid runs, so the overlap search only reads raids that could overlap. */
-const LONGEST_MS = 8 * 3600_000;
 
 /**
  * A member core in another raid at an overlapping time (a hold not ended, a raid not cancelled).
@@ -85,7 +84,7 @@ export async function overlapWarnings(client: Reader, raid: { id?: string; start
   const elsewhere = await client.raidCore.findMany({
     where: {
       userId: { in: list.map((c) => c.userId) }, releasedAt: null,
-      raid: { cancelledAt: null, startsAt: { gt: new Date(start - LONGEST_MS), lt: new Date(end) }, ...(raid.id ? { id: { not: raid.id } } : {}) },
+      raid: { cancelledAt: null, startsAt: { gt: new Date(start - LONGEST_RAID_MS), lt: new Date(end) }, ...(raid.id ? { id: { not: raid.id } } : {}) },
     },
     select: { userId: true, raid: { select: { id: true, name: true, startsAt: true, durationMin: true } } },
     orderBy: { raid: { startsAt: 'asc' } },
@@ -99,9 +98,6 @@ export async function overlapWarnings(client: Reader, raid: { id?: string; start
   }
   return warnings;
 }
-
-/** A raid's name ends in its date ("Onyxia's Lair — Wed Nov 4", lib/series.ts); the note shows the date once, so it comes off. */
-const withoutDate = (name: string) => name.replace(/ — (?:Sun|Mon|Tue|Wed|Thu|Fri|Sat) [A-Z][a-z]{2} \d{1,2}$/, '');
 
 type Signed = HoldSignup & { standing: Standing };
 
@@ -162,13 +158,13 @@ export async function editCoreList(tx: Tx, raidId: string, next: CoreCandidate[]
     const role = core.character.raidRole.toLowerCase() as Role;
     const effect = removalEffect({ userId: core.userId, characterId: core.characterId, role, releasedAt: core.releasedAt }, row);
     await tx.raidCore.delete({ where: { id: core.id } });
-    // A hold that occupied a slot is called out in the officers' thread, whatever became of the slot.
-    if (effect !== 'none') ended.push({ userId: core.userId, characterName: core.character.name, role: slotRole(role), reason: 'removed' });
-    if (effect === 'free') freed.push(slotRole(role));
+    // A hold that occupied a slot is called out in the officers' thread, whatever became of the slot: an answered one's slot is its sign-up's.
+    if (effect !== 'none') ended.push({ userId: core.userId, characterName: core.character.name, role: effect !== 'free' && row ? row.role : characterSlotRole(role), reason: 'removed' });
+    if (effect === 'free') freed.push(characterSlotRole(role));
     if (effect === 'standby' && row) {
       await tx.signup.update({ where: { id: row.id }, data: { standing: 'BENCH' } });
       row.standing = 'BENCH';
-      freed.push(slotRole(row.role));
+      freed.push(row.role);
       warnings.push({ kind: 'tentative_removed', characterId: core.characterId, message: `${core.user.discordName} is Tentative. Removing ${core.character.name} moved them to stand-by.` });
     }
   }
@@ -195,8 +191,8 @@ async function giveSlot(tx: Tx, raidId: string, row: SlotRow): Promise<GivenSlot
   await tx.signup.update({ where: { id: row.id }, data: { standing: 'ROSTER', movedOffAt: null } });
   row.standing = 'ROSTER';
   row.movedOffAt = null;
-  await enqueue('raid.slot.given', { raidId, discordId: row.discordId, characterName: row.characterName, role: slotRole(row.role), byOfficer: true }, tx);
-  return { row, role: slotRole(row.role), byOfficer: true };
+  await enqueue('raid.slot.given', { raidId, discordId: row.discordId, characterName: row.characterName, role: row.role, byOfficer: true }, tx);
+  return { row, role: row.role, byOfficer: true };
 }
 
 /** Whether two lists name the same characters, whatever the order. */

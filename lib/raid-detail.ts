@@ -1,16 +1,45 @@
 /**
  * Raid detail (SYNC-SPEC §9.5): the roster grouped by role with Answer and Via columns,
- * stand-by, the No response and Absent lists, and who can be marked attended. Pure, so the grouping
+ * stand-by, the Absent list, and who can be marked attended. Pure, so the grouping
  * and the attendance defaults are unit-tested instead of improvised in the page.
  */
-import { CLASSES, compositionRole, COMPOSITION_ROLES, type CompositionRole, type Role, type WowClass } from '@/lib/design/class-colors';
+import { characterRoles } from '@/lib/class-roles';
+import { freshLevel } from '@/lib/character-level';
+import { CLASSES, COMPOSITION_ROLES, compositionRole, type CompositionRole, type Role, type WowClass } from '@/lib/design/class-colors';
 import type { Composition, RaidResponse, SignupSource } from '@/lib/raids';
 import { NO_SLOTS_LINE, PLACE_PILL } from '@/content/raid';
 import type { HoldState } from '@/lib/core-hold';
 import { placementSentence, type Placed } from '@/lib/signup-placement';
-import { compareStandby, holdsSlot, isRaider, overBy, slotRole, type Rank } from '@/lib/signup-slots';
+import { compareStandby, holdsSlot, isRaider, overBy, type Rank } from '@/lib/signup-slots';
 
 export type Standing = 'ROSTER' | 'BENCH';
+
+/** A character an officer can pick for a row: its fresh level, and the slot roles it can play in Tank, Healer, DPS order. Officers' pages only. */
+export type RowCharacter = { id: string; name: string; wowClass: WowClass; level: number | null; /** The role the character plays by default. */ ownRole: CompositionRole; roles: CompositionRole[] };
+
+/**
+ * The row member's characters for "Change", main first. Members never get them (their page loads
+ * only each row's main), so this is empty for anyone but an officer.
+ */
+export function rowCharacters(officer: boolean, characters: readonly { id: string; name: string; class: string; raidRole: string; level: number | null; levelCheckedAt: Date | null }[]): RowCharacter[] | undefined {
+  if (!officer) return undefined;
+  return characters.map((c) => {
+    const playable = characterRoles(c);
+    return {
+      id: c.id,
+      name: c.name,
+      wowClass: c.class.toLowerCase() as WowClass,
+      level: freshLevel(c),
+      ownRole: compositionRole(c.raidRole.toLowerCase() as Role),
+      roles: COMPOSITION_ROLES.filter((role) => playable.includes(role)),
+    };
+  });
+}
+
+/** What an officer's Change can set: "Change" shows only on an Accept or Tentative row with more than one character-and-role choice. */
+export function canChangeBringing(row: Pick<DetailRow, 'response' | 'characters'>): boolean {
+  return (row.response === 'accept' || row.response === 'tentative') && (row.characters ?? []).reduce((n, c) => n + c.roles.length, 0) > 1;
+}
 
 /** One Signup row as the detail page shows it. Roster members who have not answered have `response: null`. */
 export type DetailRow = {
@@ -21,7 +50,10 @@ export type DetailRow = {
   character: string | null;
   wowClass: WowClass | null;
   spec: string | null;
-  role: Role | null;
+  /** The role the row counts in (lib/signup-slots.ts signupRole); a held core slot's is the core character's own. */
+  role: CompositionRole | null;
+  /** The brought character's own role as a slot role; a held core row has none. `role` differing from it means the member chose the role (`chosenRole`). */
+  ownRole?: CompositionRole | null;
   /** The brought character's fresh level; null is unknown. Raid page rows show it only under 60. */
   level: number | null;
   standing: Standing;
@@ -32,6 +64,10 @@ export type DetailRow = {
   /** The officer who answered on the member's behalf, if any. */
   setBy: string | null;
   updatedAt: string;
+  /** The brought character's id; null for a held core slot or a member with no main. */
+  characterId?: string | null;
+  /** Officers only: every character the member has, for "Change". Never sent to members. */
+  characters?: RowCharacter[];
   /** The member's rank; stand-by shows "Social" for socials and orders raiders ahead of them. */
   rank?: Rank | null;
   /** The sign-up row's id, which breaks a tie in stand-by's order exactly as the server does (lib/signup-slots.ts compareStandby). */
@@ -45,6 +81,11 @@ export type DetailRow = {
   /** An active core hold with no answer: the row holds a slot in its role and reads "Not answered". */
   held?: boolean;
 };
+
+/** The role a member chose for this raid when it isn't their character's own, else null. */
+export function chosenRole(row: Pick<DetailRow, 'role' | 'ownRole' | 'held'>): CompositionRole | null {
+  return !row.held && row.role && row.ownRole && row.role !== row.ownRole ? row.role : null;
+}
 
 export type RoleGroupKey = CompositionRole | 'none';
 export type RoleGroup = { role: RoleGroupKey; rows: DetailRow[] };
@@ -65,8 +106,7 @@ function compareSlotRows(a: DetailRow, b: DetailRow): number {
 }
 
 /**
- * Slot holders (roster rows with Accept or Tentative, and held core slots) by the role of the character each brings (melee and
- * ranged together as DPS) in raid order. Tank, Healer and DPS always appear, even empty, so the page
+ * Slot holders (roster rows with Accept or Tentative, and held core slots) by the role each counts in, in raid order. Tank, Healer and DPS always appear, even empty, so the page
  * can say nobody has signed up; answered members without a character land last under `none`, which
  * appears only when someone is in it.
  */
@@ -74,13 +114,13 @@ export function groupByRole(rows: DetailRow[]): RoleGroup[] {
   const groups: RoleGroup[] = [...COMPOSITION_ROLES, 'none' as const].map((role) => ({ role, rows: [] }));
   for (const row of rows) {
     if (row.standing !== 'ROSTER' || (!row.held && row.response !== 'accept' && row.response !== 'tentative')) continue;
-    groups.find((g) => g.role === (row.role ? compositionRole(row.role) : 'none'))!.rows.push(row);
+    groups.find((g) => g.role === (row.role ?? 'none'))!.rows.push(row);
   }
   for (const g of groups) g.rows.sort(compareSlotRows);
   return groups.filter((g) => g.role !== 'none' || g.rows.length > 0);
 }
 
-export type Split = { roster: DetailRow[]; standby: DetailRow[]; noResponse: DetailRow[]; absent: DetailRow[] };
+export type Split = { roster: DetailRow[]; standby: DetailRow[]; absent: DetailRow[] };
 
 const byName = (a: DetailRow, b: DetailRow) => a.name.localeCompare(b.name);
 
@@ -88,24 +128,38 @@ const byName = (a: DetailRow, b: DetailRow) => a.name.localeCompare(b.name);
 const onStandby = (r: DetailRow) => r.standing === 'BENCH' && (r.response === 'accept' || r.response === 'tentative');
 
 /**
- * The roster (slot holders plus the No response and Absent lists, the two lists under the role
- * groups) and stand-by. A BENCH row with no answer or a Decline is not stand-by, so it lands in
- * those lists: nobody who answered is dropped.
+ * The roster (slot holders plus the Absent list under the role groups) and stand-by. A BENCH row
+ * with a Decline is not stand-by, so it lands in the Absent list: nobody who answered is dropped.
+ * Members who haven't answered are listed only when core, as held slots (SYNC-SPEC §14).
  */
 export function splitStanding(rows: DetailRow[]): Split {
   const roster = rows.filter((r) => !onStandby(r));
   return {
     roster,
     standby: rows.filter(onStandby).sort(compareRows),
-    noResponse: roster.filter((r) => r.response === null && !r.held).sort(byName),
     absent: roster.filter((r) => r.response === 'absent').sort(byName),
   };
+}
+
+const RANK_LABEL: Record<string, string> = { RAIDER: 'Raider', TRIAL: 'Trial', OFFICER: 'Officer' };
+
+/**
+ * Who "Add someone" offers (SYNC-SPEC §9.5): in-guild Raiders, Trials and Officers who are on none
+ * of the raid's lists, meaning no answer and no core slot (a stale unanswered row counts as none),
+ * by name. `members` is already limited to the guild's roster ranks and Guild Members.
+ */
+export function addableMembers(members: readonly { id: string; discordName: string; rank: string }[], rows: readonly Pick<DetailRow, 'userId' | 'response' | 'held'>[]): { id: string; name: string; rank: string }[] {
+  const listed = new Set(rows.filter((r) => r.response !== null || r.held).map((r) => r.userId));
+  return members
+    .filter((m) => !listed.has(m.id))
+    .map((m) => ({ id: m.id, name: m.discordName, rank: RANK_LABEL[m.rank] ?? m.rank }))
+    .sort((a, b) => a.name.localeCompare(b.name));
 }
 
 export type StandbyGroup = { role: RoleGroupKey; rows: DetailRow[] };
 
 /**
- * Stand-by grouped by the role of the character each brings, in raid order (SYNC-SPEC §7): officers get each
+ * Stand-by grouped by the role each counts in, in raid order (SYNC-SPEC §7): officers get each
  * role's line in order, members the same names alphabetically so the order is never shown. Roles nobody
  * waits in are left out.
  */
@@ -113,7 +167,7 @@ export function standbyByRole(standby: DetailRow[], officer: boolean): StandbyGr
   const queue = (r: DetailRow) => ({ id: r.signupId ?? r.userId, standing: r.standing, response: r.response, role: r.role, rank: r.rank ?? null, queuedAt: r.queuedAt ? new Date(r.queuedAt) : null, movedOffAt: null, inGuild: true });
   const groups: StandbyGroup[] = [...COMPOSITION_ROLES, 'none' as const].map((role) => ({
     role,
-    rows: standby.filter((r) => (r.role ? compositionRole(r.role) : 'none') === role),
+    rows: standby.filter((r) => (r.role ?? 'none') === role),
   }));
   for (const g of groups) g.rows.sort(officer ? (a, b) => compareStandby(queue(a), queue(b)) : byName);
   return groups.filter((g) => g.rows.length > 0);
@@ -134,20 +188,33 @@ export function replacementChoices(standby: DetailRow[], role: CompositionRole):
  * Slots taken per role (SYNC-SPEC §3): the slot rows (Accept or Tentative on the roster) plus the slots held
  * for core characters who haven't answered (`held`, lib/core-hold.ts heldSlots). A row with no character takes none.
  */
-export function takenSlots(held: Composition, rows: { standing: Standing; response: RaidResponse | null; role: Role | null }[]): Composition {
+export function takenSlots(held: Composition, rows: { standing: Standing; response: RaidResponse | null; role: CompositionRole | null }[]): Composition {
   const out: Composition = { ...held };
   for (const row of rows) {
-    const role = slotRole(row.role);
-    if (role && holdsSlot(row)) out[role] += 1;
+    if (row.role && holdsSlot(row)) out[row.role] += 1;
   }
   return out;
 }
 
-/** Roster people per class: the rows `takenSlots` counts (a slot row, or a core row whose slot is held), by the class they bring. Every class is present; a row with no class is skipped. */
-export function classCounts(rows: { standing: Standing; response: RaidResponse | null; held?: boolean; wowClass: WowClass | null }[]): Record<WowClass, number> {
+/** Slots taken by Accepts only, per role: the roster Accepts, with no held core slot and no Tentative. The count the page and the calendar show; `takenSlots` still decides who can take a slot. */
+export function acceptedSlots(rows: { standing: Standing; response: RaidResponse | null; role: CompositionRole | null }[]): Composition {
+  const out: Composition = { tank: 0, healer: 0, dps: 0 };
+  for (const row of rows) {
+    if (row.role && row.standing === 'ROSTER' && row.response === 'accept') out[row.role] += 1;
+  }
+  return out;
+}
+
+/** Tentatives holding a roster slot: a Tentative on stand-by is in the stand-by line, and one with no character holds none. */
+export function tentativeSlots(rows: { standing: Standing; response: RaidResponse | null; role: CompositionRole | null }[]): number {
+  return rows.filter((row) => row.role && row.standing === 'ROSTER' && row.response === 'tentative').length;
+}
+
+/** Roster Accepts per class, the same people `acceptedSlots` counts. Every class is present; a row with no class is skipped. */
+export function classCounts(rows: { standing: Standing; response: RaidResponse | null; wowClass: WowClass | null }[]): Record<WowClass, number> {
   const out = Object.fromEntries(CLASSES.map((c) => [c, 0])) as Record<WowClass, number>;
   for (const row of rows) {
-    if (row.wowClass && (row.held || holdsSlot(row))) out[row.wowClass] += 1;
+    if (row.wowClass && row.standing === 'ROSTER' && row.response === 'accept') out[row.wowClass] += 1;
   }
   return out;
 }

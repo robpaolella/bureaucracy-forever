@@ -5,12 +5,14 @@ import { useState } from 'react';
 import { Button, ClassAvatar, useToast } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { CLASS_COLORS, COMPOSITION_LABELS } from '@/lib/design/class-colors';
-import { raidRowMeta } from '@/lib/roster-level';
-import { standbyByRole, type DetailRow } from '@/lib/raid-detail';
+import { canChangeBringing, standbyByRole, type DetailRow } from '@/lib/raid-detail';
 import { SAVE_FAILED } from '@/content/calendar';
-import { ANSWER_LABEL, ROSTER, STANDBY, UNKNOWN_MAIN } from '@/content/raid';
+import { ANSWER_LABEL, ROSTER, STANDBY } from '@/content/raid';
 import { AnswerFor } from './AnswerFor';
+import { ChangeBringing } from './ChangeBringing';
 import { useManageSignups } from './ManageSignups';
+import { RemoveSignup, type RemoveInfo } from './RemoveSignup';
+import { RowMeta } from './RosterByRole';
 
 type Props = {
   raidId: string;
@@ -21,12 +23,14 @@ type Props = {
   officer: boolean;
   /** The viewer's own row is tinted and marked "(you)". */
   me?: string;
+  /** Officers get "Remove" on each row once Manage sign-ups is on, until the raid is marked done (also after it ends). */
+  remove?: RemoveInfo | null;
 };
 
 const ANSWER_TONE: Record<string, string> = { accept: 'text-ok', tentative: 'text-warn', absent: 'text-stop' };
 
 /** Stand-by (SYNC-SPEC §3, §9.5): members signed up but not in a slot, by role, with "Move to roster" for officers. */
-export function StandbyCard({ raidId, rows, showOrder, officer, me }: Props) {
+export function StandbyCard({ raidId, rows, showOrder, officer, me, remove = null }: Props) {
   const router = useRouter();
   const toast = useToast();
   const [moving, setMoving] = useState<string | null>(null);
@@ -77,10 +81,10 @@ export function StandbyCard({ raidId, rows, showOrder, officer, me }: Props) {
             <List className="divide-y divide-line-faint">
               {group.rows.map((row, index) => {
                 const color = row.wowClass ? CLASS_COLORS[row.wowClass].onInk : undefined;
-                const meta = row.wowClass ? raidRowMeta([row.character, CLASS_COLORS[row.wowClass].label, row.spec], row.level) : UNKNOWN_MAIN;
-                const facts = [row.response ? ANSWER_LABEL[row.response] : '', row.rank === 'SOCIAL' ? STANDBY.social : ''].filter(Boolean).join(' · ');
+                // With Manage on the answer shows once, in its select below.
+                const facts = [row.response && !manage ? ANSWER_LABEL[row.response] : '', row.rank === 'SOCIAL' ? STANDBY.social : ''].filter(Boolean).join(' · ');
                 return (
-                  <li key={row.userId} className={cn('flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 py-2', row.userId === me && 'bg-teal-wash')}>
+                  <li key={row.userId} className={cn('flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1', manage ? 'py-5' : 'py-2', row.userId === me && 'bg-teal-wash')}>
                     {showOrder && (
                       <span className="tabular w-5 shrink-0 text-right text-sm font-semibold text-fg-3">
                         <span className="sr-only">{STANDBY.place(index + 1)}</span>
@@ -93,18 +97,19 @@ export function StandbyCard({ raidId, rows, showOrder, officer, me }: Props) {
                         <span className="text-[15px] font-semibold [overflow-wrap:anywhere]" style={{ color }}>{row.name}</span>
                         {row.userId === me && <span className="text-small text-fg-3">{ROSTER.you}</span>}
                       </span>
-                      <span className="text-small text-fg-3 [overflow-wrap:anywhere]">{meta}</span>
-                      <span className={cn('text-small font-semibold', row.response ? ANSWER_TONE[row.response] : '')}>{facts}</span>
+                      <span className="text-small text-fg-3 [overflow-wrap:anywhere]"><RowMeta row={row} /></span>
+                      {facts && <span className={cn('text-small font-semibold', row.response ? ANSWER_TONE[row.response] : '')}>{facts}</span>}
                     </div>
+                    {/* The actions line below is full, so Remove sits at the end of the name line. */}
+                    {remove && on && <RemoveSignup raidId={raidId} row={row} info={remove} />}
                     {manage && (
-                      <>
+                      <div className="flex basis-full items-center gap-2">
+                        <AnswerFor raidId={raidId} userId={row.userId} name={row.name} current={row.response} className="min-w-0 flex-1" />
+                        {canChangeBringing(row) ? <ChangeBringing raidId={raidId} row={row} mine={row.userId === me} /> : <span aria-hidden className="w-[92px] shrink-0" />}
                         <Button variant="secondary" size="sm" className="shrink-0" loading={moving === row.userId} onClick={() => moveToRoster(row)}>
                           {STANDBY.moveToRoster}
                         </Button>
-                        <div className="basis-full pl-9">
-                          <AnswerFor raidId={raidId} userId={row.userId} name={row.name} current={row.response} />
-                        </div>
-                      </>
+                      </div>
                     )}
                   </li>
                 );

@@ -144,7 +144,7 @@ describe.skipIf(process.env.SIGNUP_CHARACTER_INTEGRATION !== '1')('sign-up chara
     expect((await signup('no-main', member.id)).characterId).toBeNull();
     expect((await signup('no-main-bot', member.id)).characterId).toBeNull();
   });
-  it('officer scheduling, recurring instances and tick roster additions capture mains or null', async () => {
+  it('officer scheduling, recurring instances and tick roster additions capture a core main and add no row for non-core members', async () => {
     const member = await user('roster'), empty = await user('roster-empty', false);
     await db.user.updateMany({ where: { id: { in: [member.id, empty.id] } }, data: { inGuild: true, rank: 'RAIDER' } });
     state.discordId = 'officer'; state.role = 'officer';
@@ -153,14 +153,17 @@ describe.skipIf(process.env.SIGNUP_CHARACTER_INTEGRATION !== '1')('sign-up chara
     expect(result.status).toBe(201);
     const scheduled = (await result.json()).id;
     const series = await db.raidSeries.create({ data: { templateId: template.id, weekday: 2, startTime: '20:00', durationMin: 180, horizonWeeks: 1, createdById: 'officer' } });
+    await db.raidSeriesCore.create({ data: { seriesId: series.id, characterId: member.characters[0].id, userId: member.id } });
     expect(await generateInstances(new Date('2099-05-01'), [member.id, empty.id], series.id)).toBeGreaterThan(0);
     const generated = await db.raid.findFirstOrThrow({ where: { seriesId: series.id } });
     await db.raidSeries.update({ where: { id: series.id }, data: { active: false } });
     await raid('tick-added');
+    // Unanswered rows exist only for core members (#731): the tick tops up the core member and leaves the other alone.
+    for (const id of [scheduled, 'tick-added']) await db.raidCore.create({ data: { raidId: id, characterId: member.characters[0].id, userId: member.id } });
     await runTick(new Date('2099-05-01'));
     for (const id of [scheduled, generated.id, 'tick-added']) {
       expect(await signup(id, member.id)).toMatchObject({ characterId: member.characters[0].id, response: null });
-      expect((await signup(id, empty.id)).characterId).toBeNull();
+      expect(await db.signup.findUnique({ where: { raidId_userId: { raidId: id, userId: empty.id } } })).toBeNull();
     }
     await db.character.update({ where: { id: member.characters[0].id }, data: { isMain: false } });
     await db.character.create({ data: { ...character('RosterReplacement'), userId: member.id } });

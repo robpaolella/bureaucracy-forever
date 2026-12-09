@@ -11,14 +11,14 @@ vi.mock('@/lib/db', () => ({ db: {
   character: { findUnique: mocks.findUnique }, $transaction: mocks.transaction,
 } }));
 vi.mock('@/lib/roles-sync', () => ({ setRankFromWeb: mocks.rank, refreshPostedRaidsForCharacter: mocks.refresh }));
-vi.mock('@/lib/signup-fill', () => ({ settleSignups: (_tx: unknown, _userIds: string[], change: () => unknown) => change() }));
+vi.mock('@/lib/signup-fill', () => ({ lockMembersRaids: vi.fn(), settleSignups: (_tx: unknown, _userIds: string[], change: () => unknown) => change() }));
 import { GET, POST } from './route';
 import { PATCH, DELETE } from './[characterId]/route';
 import { OFFICER_RANK_ERROR } from '@/content/roster-editor';
 
 const body = { userId: 'member', name: 'Sample Name', wowClass: 'paladin', spec: 'Protection', role: 'tank', rank: 'raider' };
 const character = { id: 'character', userId: 'member', name: 'Sample Name', class: 'PALADIN', isMain: false, raidRole: 'TANK', rank: 'RAIDER' };
-const tx = { user: { findUnique: mocks.user, findUniqueOrThrow: mocks.discordId }, outboxJob: { create: mocks.job }, character: {
+const tx = { user: { findUnique: mocks.user, findUniqueOrThrow: mocks.discordId }, signup: { updateMany: vi.fn(), count: vi.fn() }, $queryRaw: vi.fn(), outboxJob: { create: mocks.job }, character: {
   findFirst: mocks.findFirst, create: mocks.create, update: mocks.update, delete: mocks.remove, count: mocks.count,
 } };
 /** The member.classes.sync payloads queued, in order. */
