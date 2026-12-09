@@ -362,7 +362,9 @@ migrated database, so the package can be rolled back without undoing a migration
   is unchanged. `CoreRelease` is new, so no older code reads it.
 - `standing` keeps a meaning the old page can show: the old page's role groups (ROSTER rows
   that accepted or are tentative) are exactly the slot holders, its Bench card is stand-by, and
-  its No response and Absent lists are the unanswered and declined `ROSTER` rows.
+  its No response and Absent lists are the unanswered and declined `ROSTER` rows. **Changed (731):**
+  the new page has no No response list, and unanswered `ROSTER` rows exist only for core members
+  (§6, §14), so the old page's No response list shows only them.
 - `counts.bench` in `GET /raids/:id` stays, as a copy of `counts.standby`, for older bots.
 - Every other change is a new nullable or defaulted column, or a new table, which older code
   ignores. `remind72At` and `remind24At` stay.
@@ -748,7 +750,8 @@ Runs every 60 s, called by the bot. Each step is idempotent and bounded.
    from now to `horizonWeeks` ahead. Compute `startsAt` from weekday + `startTime` in
    `GUILD_TZ` for that date (this is what keeps 8 PM at 8 PM across DST). `locksAt =
    startsAt − lockMinutesBefore`. Create Signup rows (`standing ROSTER, response null`) for
-   every roster-derived user. Skip dates that already have a raid for the series.
+   every roster-derived user. **Changed (731):** only for those who are on the new raid's core list;
+   anyone else has no row until they answer. Skip dates that already have a raid for the series.
    **New (609):** a new raid copies the series' `lockInHours` and its core list (one
    `RaidCore` row per `RaidSeriesCore` row).
 2. **Post.** Raids with `postedAt null` and `startsAt − now ≤ postAheadDays` → enqueue
@@ -921,6 +924,16 @@ adds them to every SCHEDULED future raid. Rank leaving the roster removes their 
 rows only; answered rows are kept. **Changed (609):** an unanswered row with `movedOffAt` set is kept
 too, so an officer's move off is never lost (§7, Who answers).
 
+**Changed (731): unanswered rows are for core members only.** On every future `SCHEDULED` raid the
+same tick step gives an unanswered `ROSTER` row (`response null`) to each roster member who has a
+`RaidCore` row on that raid, and only to them, so a member newly added to a raid's core gets theirs on
+the next tick. It also deletes the unanswered `ROSTER` rows (`response null`, `movedOffAt null`) of
+every member with no `RaidCore` row on the raid. Answered rows, Absent rows, rows an officer moved off
+and the row of a core member whose hold was released are never touched, and past, cancelled and
+`LOCKED` raids are not changed. A non-core member who withdraws their answer has their row deleted
+instead of reset to unanswered; a core member's withdraw still resets it (§7, Who answers). Nothing
+else changes, so a missed or doubled tick changes only timing.
+
 **Free-slot officer post (new, 609)** is not a tick step, so it goes out once per change and
 never on every tick. After lock-in and before the start, a change that frees a slot in a role,
 or adds someone to that role's stand-by, queues `raid.officers.post` (kind `slot_free`) in its
@@ -951,11 +964,13 @@ https://github.com/robpaolella/bureaucracy-forever/issues/713.
   "Sign-ups are locked"; officers may still change anyone via the web (`setByUserId`
   recorded, shown as "set by X"), and an officer answering for someone follows the same rules
   as the member, without the go-ahead.
-- Withdrawing an answer (the site's Undo, `response: null`) sets a roster-rank member's row to
+- Withdrawing an answer (the site's Undo, `response: null`) sets a core member's row to
   `ROSTER` + `null` and deletes anyone else's row, except a row with `movedOffAt` set: that
   one always stays, as `ROSTER` + `null` with `movedOffAt` kept, so an officer's move off
-  holds for the rest of the raid whatever the member's rank later. It never needs the go-ahead.
-  A slot it gives up fills; for a core member, see Core characters.
+  holds for the rest of the raid. **Changed (731):** before, a roster-rank member's row also
+  went back to unanswered; now only a core member's does, so nobody else is left listed without
+  an answer (§6). It never needs the go-ahead. A slot it gives up fills; for a core member, see
+  Core characters.
 - Every response records `source` (WEB or DISCORD). Shown on every row on the web.
 
 **Slots and stand-by** (decisions 2–5, finding 3)
@@ -969,7 +984,7 @@ https://github.com/robpaolella/bureaucracy-forever/issues/713.
 
   | Answer | Core character (hold active) | Raider | Social |
   |---|---|---|---|
-  | No answer | Slot held until lock-in, shown on the roster as not answered | No response list | not listed |
+  | No answer | Slot held until lock-in, shown on the roster as not answered | not listed (**changed (731):** no row, so no No response list) | not listed |
   | Accept | Roster, always, even past the role's number | Roster if the role has a free slot, otherwise stand-by | Stand-by; officers move them in |
   | Tentative | Keeps the slot until an officer decides, even after lock-in | Stand-by, below raiders' Accepts | Stand-by |
   | Decline | Absent; the hold ends and the slot fills | Absent; any slot it held fills | Absent |
@@ -1742,16 +1757,16 @@ are in §13 Rendering, so the contract reads in one place.
    (https://github.com/robpaolella/bureaucracy-forever/issues/613) decides the details.
 5. **Raid detail** — viewer's own response control first; composition bars; roster grouped
    by role (Tanks, Healers, DPS, plus "No main set") listing only members who accepted or are
-   tentative, with Answer and Via columns; below them two collapsible lists, closed by
-   default, **No response** (roster members with no answer, holding **Nudge in Discord**,
-   which enqueues `raid.remind`) and **Absent** (with reasons); Bench card with "Move to
-   roster"; "Answer for them" per member and "Move to roster" (officers, behind a **Manage sign-ups** switch that is off whenever the page opens); "Mark attendance" after the raid ends; Cancel with reason (officers).
+   tentative, with Answer and Via columns; below them one collapsible list, closed by
+   default, **Absent** (with reasons); Bench card with "Move to
+   roster"; "Answer for them" per member and "Move to roster" (officers, behind a **Manage sign-ups** switch that is off whenever the page opens; **changed (731):** core members who haven't answered show in the roster as "Not answered" and "Answer for them" works on them; with the switch on, the roster heading also has **Add someone**, a window where an officer picks a Raider, Trial or Officer who is on none of the raid's lists (no answer and no core slot) and sets their answer — Accept, Tentative or Absent — through `PUT /api/raids/:id/signup` with `forUserId`, under the same rules as "Answer for them"; with nobody left to add it says so, and it isn't shown on a past or cancelled raid); "Mark attendance" after the raid ends; Cancel with reason (officers).
    **Changed (609):** the viewer's control shows their place: a status pill and the placement
    sentence (§8), and for a member who hasn't answered while every slot is taken, "Accept to join
    stand-by; we'll message you if a slot opens." (site only: Discord has no line before an answer).
    The role groups show each role's slots, filled and open ("Healer 12 of 12 slots", "· 2 open"),
    with core characters tagged **Core** for everyone and core slots that haven't answered shown as
-   "Not answered"; officers also see a role holding more members than slots as "Healer 13 of 12 slots"
+   "Not answered", and members who haven't answered and aren't core not listed at all (**changed (731):** there is no No response
+   list); officers also see a role holding more members than slots as "Healer 13 of 12 slots"
    with an **Over by N** pill and a warning line ("13 Healers hold 12 slots, so Healers are over by 1.
    Move someone to stand-by, or add a Healer slot in Edit raid."), and the same pill and a
    warning-coloured meter in the summary card when Accepts alone exceed the slots; members never see it. The summary card counts roster
@@ -2272,7 +2287,9 @@ before.
 
 A member matching any ticked status is included once. Past and cancelled raids are not topped up with
 roster rows (the tick adds them only to future `SCHEDULED` raids), so "No response" on those means only
-the rows that exist.
+the rows that exist. **Changed (731):** unanswered `ROSTER` rows exist only for core members (§6), so
+"No response" means core members who haven't answered; the rule in the table is unchanged and the bot
+needs no change.
 
 ## Contract follow-ups
 
@@ -2397,3 +2414,14 @@ the rows that exist.
   status changes. Consumer: `bureaucracy-forever-discord-bot` copies the §9.4 and §9.5 wording word
   for word into its final package copy, with no code change, in
   https://github.com/robpaolella/bureaucracy-forever-discord-bot/issues/523.
+- **Only core members are listed without an answer** (site https://github.com/robpaolella/bureaucracy-forever/issues/731):
+  §6 step 1 creates, tops up and removes unanswered `ROSTER` rows for core members only; §7's
+  withdraw rule deletes a non-core member's row; §9.5's raid detail loses the No response list, shows
+  core members who haven't answered as "Not answered" and gains **Add someone**; §7's per-answer table and
+  §3's compatibility note follow; §14's "No response" now means core members who haven't answered. No
+  endpoint, field, route or status changes: `GET /raids/:id/signups` simply stops returning the
+  removed rows, and the §14 rule (`standing` is `ROSTER` and `response` is `null`) is unchanged.
+  Consumer: `bureaucracy-forever-discord-bot` copies the §3, §6, §7, §9.5 and §14 wording word for word
+  into its `package/713-signup-role` copy, with no code change, in
+  https://github.com/robpaolella/bureaucracy-forever-discord-bot/issues/523. The add-on and helper
+  (`ADDON-SPEC.md`) do not read it.
