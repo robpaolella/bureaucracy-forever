@@ -72,7 +72,9 @@ export function RosterByRole({ raidId, rows, now, canAnswerFor, showAttendance, 
   const at = new Date(now);
   const groups = groupByRole(rows);
   const { noResponse, absent } = splitStanding(rows);
-  const filled = groups.reduce((n, g) => (g.role === 'none' ? n : n + g.rows.length), 0);
+  const slotRows = groups.filter((g) => g.role !== 'none').flatMap((g) => g.rows);
+  const accepted = slotRows.filter((r) => r.response === 'accept').length;
+  const tentative = slotRows.filter((r) => r.response === 'tentative').length;
   const total = requirements.tank + requirements.healer + requirements.dps;
   const pending = coreUnanswered > 0 && !lockedIn;
   // How full each role is, for the "over by" note in an officer's Change window.
@@ -83,7 +85,8 @@ export function RosterByRole({ raidId, rows, now, canAnswerFor, showAttendance, 
         <h2 id="roster-heading" className="flex items-baseline gap-2 text-label font-semibold uppercase tracking-[0.12em] text-fg-3">
           {ROSTER.heading}
           <span className="tabular text-fg-2 normal-case tracking-normal">
-            {ROSTER.slotsFilled(filled, total)}
+            {ROSTER.accepted(accepted, total)}
+            {tentative > 0 && ` · ${ROSTER.tentative(tentative)}`}
             {pending && ` · ${ROSTER.coreNotAnswered(coreUnanswered)}`}
           </span>
         </h2>

@@ -182,11 +182,25 @@ export function takenSlots(held: Composition, rows: { standing: Standing; respon
   return out;
 }
 
-/** Roster people per class: the rows `takenSlots` counts (a slot row, or a core row whose slot is held), by the class they bring. Every class is present; a row with no class is skipped. */
-export function classCounts(rows: { standing: Standing; response: RaidResponse | null; held?: boolean; wowClass: WowClass | null }[]): Record<WowClass, number> {
+/** Slots taken by Accepts only, per role: the roster Accepts, with no held core slot and no Tentative. The count the page and the calendar show; `takenSlots` still decides who can take a slot. */
+export function acceptedSlots(rows: { standing: Standing; response: RaidResponse | null; role: CompositionRole | null }[]): Composition {
+  const out: Composition = { tank: 0, healer: 0, dps: 0 };
+  for (const row of rows) {
+    if (row.role && row.standing === 'ROSTER' && row.response === 'accept') out[row.role] += 1;
+  }
+  return out;
+}
+
+/** Tentatives holding a roster slot: a Tentative on stand-by is in the stand-by line, and one with no character holds none. */
+export function tentativeSlots(rows: { standing: Standing; response: RaidResponse | null; role: CompositionRole | null }[]): number {
+  return rows.filter((row) => row.role && row.standing === 'ROSTER' && row.response === 'tentative').length;
+}
+
+/** Roster Accepts per class, the same people `acceptedSlots` counts. Every class is present; a row with no class is skipped. */
+export function classCounts(rows: { standing: Standing; response: RaidResponse | null; wowClass: WowClass | null }[]): Record<WowClass, number> {
   const out = Object.fromEntries(CLASSES.map((c) => [c, 0])) as Record<WowClass, number>;
   for (const row of rows) {
-    if (row.wowClass && (row.held || holdsSlot(row))) out[row.wowClass] += 1;
+    if (row.wowClass && row.standing === 'ROSTER' && row.response === 'accept') out[row.wowClass] += 1;
   }
   return out;
 }

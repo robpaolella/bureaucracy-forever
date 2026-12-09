@@ -6,9 +6,13 @@ import { countTone, totalCounts, type Composition } from '@/lib/raids';
 import { OVER, SUMMARY } from '@/content/raid';
 
 type Props = {
-  /** Slots taken per role: Accept and Tentative on the roster, and core slots held (SYNC-SPEC §3). */
-  taken: Composition;
-  /** Roster people per class, the same people `taken` counts. */
+  /** Roster Accepts per role: Tentatives and held core slots are not counted (lib/raid-detail.ts acceptedSlots). */
+  accepted: Composition;
+  /** Roster Tentatives holding a slot, said under the number. */
+  tentative: number;
+  /** Core members with a held slot who haven't answered; said under the number until lock-in. */
+  coreUnanswered: number;
+  /** Roster Accepts per class, the same people `accepted` counts. */
   classes: Record<WowClass, number>;
   requirements: Composition;
   /** How many are on stand-by. */
@@ -31,14 +35,15 @@ type Props = {
 const TONE_TEXT = { ok: 'text-ok', warn: 'text-warn', stop: 'text-stop' } as const;
 
 /**
- * The summary card (docs/04 § Raid detail, design 613): slots filled against the requirement as a
- * large tabular figure, a 6px track per role, the stand-by count and the web / Discord split so
+ * The summary card (docs/04 § Raid detail, design 613): Accepts against the requirement as a
+ * large tabular figure, with the Tentatives and unanswered core members under it, a 6px track per role, the stand-by count and the web / Discord split so
  * officers see which surface answers came from, the roster lock-in (raids with core members), when
  * sign-ups close, then the officer's notes as prose.
  */
-export function RaidSummary({ taken: counts, classes, requirements, standby, split, notes, cancelled, status, locksAt, core, lockedIn, lockInAt, over = null }: Props) {
+export function RaidSummary({ accepted: counts, tentative, coreUnanswered, classes, requirements, standby, split, notes, cancelled, status, locksAt, core, lockedIn, lockInAt, over = null }: Props) {
   const total = totalCounts(counts);
   const required = totalCounts(requirements);
+  const unsettled = [tentative > 0 && SUMMARY.tentative(tentative), coreUnanswered > 0 && !lockedIn && SUMMARY.coreNotAnswered(coreUnanswered)].filter(Boolean);
   return (
     <aside className="flex flex-col gap-5 rounded-card border border-line bg-ink-850 p-5" aria-labelledby="raid-summary">
       <div className="flex flex-col gap-1">
@@ -48,9 +53,10 @@ export function RaidSummary({ taken: counts, classes, requirements, standby, spl
         <p className="flex items-baseline gap-2">
           <span className={cn('tabular font-display text-[40px] font-medium leading-none', TONE_TEXT[countTone(total, required)])}>{total}</span>
           <span className="text-sm text-fg-3">
-            {SUMMARY.of} <span className="tabular font-semibold text-fg-2">{required}</span> {SUMMARY.slotsFilled}
+            {SUMMARY.of} <span className="tabular font-semibold text-fg-2">{required}</span> {SUMMARY.accepted}
           </span>
         </p>
+        {unsettled.length > 0 && <p className="tabular text-small text-fg-3">{unsettled.join(' · ')}</p>}
         {cancelled && <p className="text-sm text-stop">{SUMMARY.cancelled}</p>}
         {!cancelled && status === 'LOCKED' && <p className="text-sm text-warn">{SUMMARY.locked}</p>}
         {!cancelled && status === 'DONE' && <p className="text-sm text-fg-3">{SUMMARY.done}</p>}

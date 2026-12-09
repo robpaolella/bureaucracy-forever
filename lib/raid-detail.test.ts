@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { attendanceCandidates, canChangeBringing, chosenRole, classCounts, groupByRole, overByRole, replacementChoices, rowCharacters, signupsClosed, splitStanding, standbyByRole, takenSlots, viewerPlace, type DetailRow } from './raid-detail';
+import { attendanceCandidates, canChangeBringing, chosenRole, classCounts, groupByRole, overByRole, replacementChoices, rowCharacters, signupsClosed, splitStanding, standbyByRole, acceptedSlots, takenSlots, tentativeSlots, viewerPlace, type DetailRow } from './raid-detail';
 import { signupRole } from './signup-slots';
 
 const row = (over: Partial<DetailRow>): DetailRow => ({
@@ -205,7 +205,7 @@ describe('classCounts', () => {
     expect(classCounts([])).toEqual(nine);
   });
 
-  it('counts Accept, Tentative and held core rows by class; stand-by, Decline, Absent, No response and no class do not count', () => {
+  it('counts roster Accepts by class; Tentative, held core, stand-by, Decline, Absent, No response and no class do not count', () => {
     const rows = [
       row({ wowClass: 'warrior' }),
       row({ wowClass: 'mage', response: 'tentative' }),
@@ -215,14 +215,27 @@ describe('classCounts', () => {
       row({ wowClass: 'druid', response: null }),
       row({ wowClass: null }),
     ];
-    expect(classCounts(rows)).toEqual({ ...nine, warrior: 1, mage: 2 });
+    expect(classCounts(rows)).toEqual({ ...nine, warrior: 1 });
   });
 
   it("adds up to the role bars' total when every counted row has a class and a role", () => {
-    const rows = [row({ role: 'tank' }), row({ role: 'healer', wowClass: 'priest', response: 'tentative' }), row({ role: melee, wowClass: 'rogue', response: null, held: true }), row({ role: ranged, wowClass: 'mage', standing: 'BENCH' })];
+    const rows = [row({ role: 'tank' }), row({ role: 'healer', wowClass: 'priest', response: 'tentative' }), row({ role: melee, wowClass: 'rogue' }), row({ role: ranged, wowClass: 'mage', response: null, held: true }), row({ role: ranged, wowClass: 'mage', standing: 'BENCH' })];
     const total = Object.values(classCounts(rows)).reduce((a, b) => a + b, 0);
-    const taken = takenSlots({ tank: 0, healer: 0, dps: 0 }, rows.filter((r) => !r.held));
-    expect(total).toBe(Object.values(taken).reduce((a, b) => a + b, 0) + 1);
+    expect(total).toBe(Object.values(acceptedSlots(rows)).reduce((a, b) => a + b, 0));
+    expect(total).toBe(2);
+  });
+});
+
+describe('acceptedSlots and tentativeSlots', () => {
+  const rows = [row({ role: 'tank' }), row({ role: melee }), row({ role: ranged, response: 'tentative' }), row({ role: 'healer', response: null, held: true }), row({ role: 'tank', standing: 'BENCH' }), row({ role: 'healer', standing: 'BENCH', response: 'tentative' }), row({ role: null }), row({ role: 'tank', response: 'absent' })];
+
+  it('counts roster Accepts by role, with melee and ranged as DPS; Tentatives, held core slots, stand-by, no-character and declined rows add nothing', () => {
+    expect(acceptedSlots(rows)).toEqual({ tank: 1, healer: 0, dps: 1 });
+  });
+
+  it('counts only the Tentatives holding a roster slot, not a stand-by one', () => {
+    expect(tentativeSlots(rows)).toBe(1);
+    expect(tentativeSlots([])).toBe(0);
   });
 });
 
