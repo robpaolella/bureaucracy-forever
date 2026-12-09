@@ -19,6 +19,7 @@ import { LocalTime } from '@/components/time/LocalTime';
 import { ToastHost } from '@/components/ui';
 import { db } from '@/lib/db';
 import { freshLevel } from '@/lib/character-level';
+import { buildRaidRows } from '@/lib/raid-rows';
 import { characterBrought, MAIN_CHARACTER } from '@/lib/signup-character';
 import type { Role, WowClass } from '@/lib/design/class-colors';
 import { isStagingDeployment } from '@/lib/deploy-env';
@@ -28,9 +29,9 @@ import { loadActiveReserves, loadAwards, loadLootLogContext, loadLootTable, load
 import { reservesLockAt, reservesLocked } from '@/lib/loot-rules';
 import { loadActiveTemplates } from '@/lib/raid-cards';
 import { heldSlots, holdState } from '@/lib/core-hold';
-import { acceptedSlots, addableMembers, classCounts, overByRole, rowCharacters, signupsClosed, splitStanding, tentativeSlots, viewerPlace, type DetailRow } from '@/lib/raid-detail';
+import { acceptedSlots, addableMembers, classCounts, overByRole, signupsClosed, splitStanding, tentativeSlots, viewerPlace } from '@/lib/raid-detail';
 import { countAccepted, isUpcoming, linkOpensReserves, parseRequirements, RESERVES_PARAM, sourceSplit, type RaidCard, type RaidResponse } from '@/lib/raids';
-import { characterSlotRole, freeSlots, signupCountRole, signupRole } from '@/lib/signup-slots';
+import { freeSlots, signupCountRole, signupRole } from '@/lib/signup-slots';
 import { lockInAt } from '@/lib/tick-rules';
 import { ROSTER_RANKS } from '@/lib/series';
 import { getSession } from '@/lib/session';
@@ -132,49 +133,7 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
       })
     : [];
 
-  const holdOf = new Map(raid.core.map((c) => [c.userId, c]));
-  // A core member holds a slot in the core character's role until they answer, whether or not they have a sign-up row.
-  const toRow = (s: (typeof raid.signups)[number]): DetailRow => {
-    const hold = holdOf.get(s.userId);
-    const held = !!hold && hold.releasedAt === null && s.response === null;
-    const main = held ? hold.character : characterBrought(s);
-    return {
-      userId: s.userId,
-      signupId: s.id,
-      characterId: main?.id ?? null,
-      characters: rowCharacters(changeOpen, rowCharacterList.filter((c) => c.userId === s.userId)),
-      name: s.user.discordName,
-      character: main?.name ?? null,
-      wowClass: (main?.class.toLowerCase() as WowClass | undefined) ?? null,
-      spec: main?.spec ?? null,
-      // A held core slot counts in the core character's own role; a sign-up in the role it counts in.
-      role: held ? characterSlotRole(hold.character.raidRole.toLowerCase() as Role) : signupRole(s.chosenRole, main),
-      ownRole: held || !main ? null : characterSlotRole(main.raidRole.toLowerCase() as Role),
-      level: main ? freshLevel(main) : null,
-      standing: held ? 'ROSTER' : s.standing,
-      response: (s.response?.toLowerCase() as RaidResponse | undefined) ?? null,
-      attended: s.attended,
-      source: s.source.toLowerCase() as 'web' | 'discord',
-      reason: s.reason,
-      setBy: s.setBy?.discordName ?? null,
-      updatedAt: s.updatedAt.toISOString(),
-      rank: s.user.rank,
-      queuedAt: s.queuedAt?.toISOString() ?? null,
-      movedOff: s.movedOffAt !== null,
-      core: !!hold && hold.releasedAt === null && (held || main?.id === hold.characterId),
-      held,
-    };
-  };
-  const rows: DetailRow[] = raid.signups.map(toRow);
-  const signed = new Set(rows.map((r) => r.userId));
-  for (const c of raid.core) {
-    if (signed.has(c.userId) || c.releasedAt !== null) continue;
-    const { character: ch } = c;
-    rows.push({
-      userId: c.userId, name: c.user.discordName, character: ch.name, wowClass: ch.class.toLowerCase() as WowClass, spec: ch.spec, role: characterSlotRole(ch.raidRole.toLowerCase() as Role),
-      level: freshLevel(ch), standing: 'ROSTER', response: null, attended: null, source: 'web', reason: null, setBy: null, updatedAt: now.toISOString(), rank: null, queuedAt: null, core: true, held: true,
-    });
-  }
+  const rows = buildRaidRows(raid, changeOpen, rowCharacterList, now);
   const { roster, standby } = splitStanding(rows);
   const mine = raid.signups.find((s) => s.user.discordId === session.discordId);
   const requirements = parseRequirements(raid.requirements);
