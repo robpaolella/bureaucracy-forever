@@ -34,3 +34,22 @@ None needed: the behaviour was right. Added the missing test,
 `lib/signup-officer-change.integration.test.ts` ("warns a core officer changing their own row…"): 409 with the
 core sentence, nothing changed until confirm, then stand-by, hold released, no DM job. Run it with
 `OFFICER_CHANGE_INTEGRATION=1 npx vitest run lib/signup-officer-change.integration.test.ts` (15 pass).
+
+## #758: Change closes at the start time and on a DONE raid
+Same PR (the conductor added it to #756). `page.tsx` now loads and passes each row member's characters
+only while `changeOpen` (officer, raid not DONE, now before `startsAt`); without them no row draws Change,
+and the stand-by rows keep their invisible spacer. Page tests at 5 minutes before, exactly at the start, 30 minutes
+in, after the end, and DONE before its scheduled end.
+Local run (evidence `/tmp/verify-guild-U4kTe4`, Doctor and Cleanup PASS): dev officer, Onyxia's Lair, Manage sign-ups on.
+- Before the start (Thu Dec 10 8 PM): 19 "Change what … brings" buttons; `before-start-1440.png`, `before-start-390.png`.
+- I used **Edit raid** to move that raid to Wed Dec 9 12:00 PM (started an hour earlier, 3 hours long, not ended):
+  0 Change buttons, Move to stand-by (32) and the × Remove (36) as before; rows keep their layout.
+  `after-start-1440.png`, `after-start-390.png` (390 is a full-page capture, tall).
+- Comparison with approved `officer-closed`: that picture is sign-ups closed with the raid still ahead, so it still
+  shows Change (the "closed" row of the brief); the build's before-start page matches it. Once started the brief says the
+  control is gone like Manage's other controls: the after-start page has none and Move/× stay aligned in their column.
+  Verdict: matches the approved design.
+
+## #756 extra: the pre-save note on the officer's own row
+`ChangeBringing` no longer says "<name> keeps a slot, so DPS will be over by 1" when `mine`: the member rules
+take the slot, and the "Give up your … slot?" warning on Save says so. Component test added.

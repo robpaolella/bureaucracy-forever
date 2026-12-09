@@ -74,7 +74,8 @@ export function ChangeBringing({ raidId, row, load, mine = false }: Props) {
   if (under !== null) note = CHANGE.under(character.name, under);
   else if (role !== start.role) {
     if (row.standing === 'BENCH') note = CHANGE.standby(row.name, COMPOSITION_LABELS[role]);
-    else if (load && load.taken[role] >= load.slots[role]) note = CHANGE.over(CORE_PICKER.roles[role].plural, row.name, load.taken[role] + 1 - load.slots[role]);
+    // On their own row the officer follows the member rules: no slot is kept, so the "keeps a slot" promise is left out and the warning on Save says what is given up.
+    else if (!mine && load && load.taken[role] >= load.slots[role]) note = CHANGE.over(CORE_PICKER.roles[role].plural, row.name, load.taken[role] + 1 - load.slots[role]);
   }
 
   async function save(confirmed = false) {
