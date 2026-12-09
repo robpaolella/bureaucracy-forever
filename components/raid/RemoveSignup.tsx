@@ -30,7 +30,7 @@ export function removeLines(row: DetailRow, info: RemoveInfo): string[] {
       : REMOVE.fromRoster(row.name, role),
   ];
   if (slot && role && !info.started) lines.push(REMOVE.movesUp);
-  if (row.core && row.character) lines.push(REMOVE.core(row.name, row.character));
+  if (row.core && row.character) lines.push(REMOVE.core(row.character));
   const reserves = info.reserves[row.userId] ?? 0;
   if (reserves > 0) lines.push(REMOVE.reserves(reserves));
   lines.push(info.started ? REMOVE.quietStarted : REMOVE.quiet);
@@ -38,7 +38,8 @@ export function removeLines(row: DetailRow, info: RemoveInfo): string[] {
 }
 
 /**
- * "Remove" on a row (SYNC-SPEC §9.5), the pair of Add someone: a small × that opens a window naming
+ * "Remove" on a row (SYNC-SPEC §9.5), the pair of Add someone: a small × (muted until hovered or
+ * focused, so a full roster isn't a column of red) that opens a window naming
  * the member and what goes with them. Remove sends `DELETE /api/raids/:id/signups/:userId`; a refusal
  * shows inside the window and the row stays. Keep them, Escape and the backdrop write nothing.
  */
@@ -78,7 +79,7 @@ export function RemoveSignup({ raidId, row, info, className }: Props) {
 
   return (
     <>
-      <Button variant="ghost" iconOnly className={cn('shrink-0 text-stop', className)} aria-label={REMOVE.label(row.name)} title={REMOVE.label(row.name)} aria-haspopup="dialog" onClick={() => setOpen(true)}>
+      <Button variant="ghost" iconOnly className={cn('shrink-0 text-fg-3 hover:text-stop focus-visible:text-stop', className)} aria-label={REMOVE.label(row.name)} title={REMOVE.label(row.name)} aria-haspopup="dialog" onClick={() => setOpen(true)}>
         <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden>
           <path d="M2 2l10 10M12 2L2 12" />
         </svg>

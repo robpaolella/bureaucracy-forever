@@ -49,7 +49,6 @@ type Props = {
   remove?: RemoveInfo | null;
 };
 
-
 /**
  * A row's second line: "Character · Class · Spec" (and the level under 60). A role the member chose
  * for this raid takes the spec's place, and screen readers also hear what the character usually plays.

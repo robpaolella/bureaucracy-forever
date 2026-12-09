@@ -34,14 +34,14 @@ describe('removeLines', () => {
     expect(removeLines(row('lumen', { response: null, core: true, held: true }), ahead)).toEqual([
       "lumen hasn't answered yet. They come off the roster, and the Healer slot held for them opens.",
       MOVES_UP,
-      "lumen's core slot with lumen Quill ends for this raid only. They stay core for later raids.",
+      "Their core slot with lumen Quill ends for this raid only. They stay core for later raids.",
       QUIET,
     ]);
   });
 
   it('for stand-by and Absent, with reserves', () => {
     expect(removeLines(row('kaelm', { standing: 'BENCH' }), { started: false, reserves: { 'u-kaelm': 2 } })).toEqual(['kaelm comes off stand-by.', 'Their 2 loot reserves for this raid are deleted.', QUIET]);
-    expect(removeLines(row('away', { response: 'absent' }), { started: false, reserves: { 'u-away': 1 } })).toEqual(["away's Absent answer comes off the raid.", 'Their loot reserve for this raid is deleted.', QUIET]);
+    expect(removeLines(row('away', { response: 'absent' }), { started: false, reserves: { 'u-away': 1 } })).toEqual(["away comes off the Absent list.", 'Their loot reserve for this raid is deleted.', QUIET]);
   });
 
   it('after the start: nobody moves up and nobody can answer again', () => {
