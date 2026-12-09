@@ -262,6 +262,36 @@ async function moveUnansweredHold(tx: Tx, raid: SlotRaid, rows: SlotRow[], row: 
   return { ok: true, changed: true };
 }
 
+export type RemoveResult = { ok: true; removed: boolean } | { ok: false; status: 409; reason: string };
+
+/**
+ * An officer's removal (SYNC-SPEC §7, Officers), until the raid is marked done: the member's
+ * sign-up, their reserves and their core entry on this raid go (the series' list and other raids
+ * are untouched), quietly. A slot they held fills as any freed slot does, and an occupying core
+ * hold gets the officers' `core_slot` post (`removed`). Nothing on the raid: `removed: false`.
+ * Takes the member's sign-up lock, the reserve tier lock and the raid slot lock, in that order.
+ */
+export async function removeSignup(tx: Tx, input: { raidId: string; userId: string }): Promise<RemoveResult> {
+  await lockSignup(tx, input.raidId, input.userId);
+  const { templateId } = await tx.raid.findUniqueOrThrow({ where: { id: input.raidId }, select: { templateId: true } });
+  if (templateId) await lockReserveTier(tx, templateId);
+  await lockRaidSlots(tx, input.raidId);
+  const raid = await slotRaid(tx, input.raidId);
+  if (raid.cancelledAt || raid.status === 'DONE' || raid.status === 'CANCELLED') return { ok: false, status: 409, reason: MOVE_REASONS.over };
+  const rows = await slotRows(tx, raid.id);
+  const row = rows.find((r) => r.userId === input.userId) ?? null;
+  const hold = await ownHold(tx, raid.id, input.userId);
+  if (!row && !hold) return { ok: true, removed: false };
+  const now = new Date();
+  const { freed, ended } = await endOwnHold(tx, hold, row, 'removed', raid.lockedInAt !== null, now);
+  if (row) await tx.signup.delete({ where: { id: row.id } });
+  await tx.reserve.deleteMany({ where: { raidId: raid.id, userId: input.userId } });
+  const left = rows.filter((r) => r !== row);
+  await fillSlots(tx, raid, left, [row && holdsSlot(row) ? row.role : null, freed], now, { ended: [ended] });
+  if (raid.discordThreadId) await enqueue('raid.update', { raidId: raid.id }, tx);
+  return { ok: true, removed: true };
+}
+
 /**
  * The overlap go-ahead (SYNC-SPEC §7, Go-ahead): the refusal when a first Accept or Tentative, or
  * one after Absent, lands on a raid that overlaps another the member holds an active core slot in

@@ -44,7 +44,8 @@ export const OFFICER_ACTIONS = {
   heading: 'Officer actions',
   headingManaging: 'Officer actions · Managing sign-ups',
   manage: 'Manage sign-ups',
-  manageHint: 'Shows answer controls and moves on each row and on stand-by.',
+  manageHint: 'Shows answer controls, moves and a × to remove someone on each row and on stand-by.',
+  manageHintEnded: 'Shows a × to remove someone on each row. Answers and moves closed when the raid ended.',
   edit: 'Edit raid',
   editTitle: 'Edit raid',
   save: 'Save changes',
@@ -175,6 +176,24 @@ export const ADD_SOMEONE = {
   cancel: 'Cancel',
   close: 'Close',
   empty: 'Every raider, trial and officer is already on this raid.',
+};
+
+/** "Remove" on every row, Add someone's pair: an officer takes a member off the raid, quietly. */
+export const REMOVE = {
+  label: (name: string) => `Remove ${name} from this raid`,
+  title: (name: string) => `Remove ${name} from this raid?`,
+  fromRoster: (name: string, role: string | null) => (role ? `${name} comes off the roster and gives up their ${role} slot.` : `${name} comes off the roster.`),
+  fromHeld: (name: string, role: string | null) => (role ? `${name} hasn't answered yet. They come off the roster and give up the ${role} slot held for them.` : `${name} hasn't answered yet. They come off the roster.`),
+  fromStandby: (name: string) => `${name} comes off stand-by.`,
+  fromAbsent: (name: string) => `${name} comes off the Absent list.`,
+  movesUp: (role: string) => `If that frees a ${role} slot and a raider who accepted is waiting on stand-by, the first one moves up and gets a message.`,
+  core: (character: string) => `Their core slot with ${character} ends for this raid only. They stay core for later raids.`,
+  reserves: (n: number) => (n === 1 ? 'Their loot reserve for this raid is deleted.' : `Their ${n} loot reserves for this raid are deleted.`),
+  quiet: "They aren't told. They can answer again, or you can add them back with Add someone.",
+  quietStarted: "They aren't told.",
+  keep: 'Keep them',
+  confirm: 'Remove',
+  removed: (name: string) => `${name} removed from this raid`,
 };
 
 export const ATTENDANCE = {

@@ -11,6 +11,7 @@ import { ANSWER_LABEL, ROSTER, STANDBY } from '@/content/raid';
 import { AnswerFor } from './AnswerFor';
 import { ChangeBringing } from './ChangeBringing';
 import { useManageSignups } from './ManageSignups';
+import { RemoveSignup, type RemoveInfo } from './RemoveSignup';
 import { RowMeta } from './RosterByRole';
 
 type Props = {
@@ -22,12 +23,14 @@ type Props = {
   officer: boolean;
   /** The viewer's own row is tinted and marked "(you)". */
   me?: string;
+  /** Officers get "Remove" on each row once Manage sign-ups is on, until the raid is marked done (also after it ends). */
+  remove?: RemoveInfo | null;
 };
 
 const ANSWER_TONE: Record<string, string> = { accept: 'text-ok', tentative: 'text-warn', absent: 'text-stop' };
 
 /** Stand-by (SYNC-SPEC §3, §9.5): members signed up but not in a slot, by role, with "Move to roster" for officers. */
-export function StandbyCard({ raidId, rows, showOrder, officer, me }: Props) {
+export function StandbyCard({ raidId, rows, showOrder, officer, me, remove = null }: Props) {
   const router = useRouter();
   const toast = useToast();
   const [moving, setMoving] = useState<string | null>(null);
@@ -97,6 +100,8 @@ export function StandbyCard({ raidId, rows, showOrder, officer, me }: Props) {
                       <span className="text-small text-fg-3 [overflow-wrap:anywhere]"><RowMeta row={row} /></span>
                       {facts && <span className={cn('text-small font-semibold', row.response ? ANSWER_TONE[row.response] : '')}>{facts}</span>}
                     </div>
+                    {/* The actions line below is full, so Remove sits at the end of the name line. */}
+                    {remove && on && <RemoveSignup raidId={raidId} row={row} info={remove} />}
                     {manage && (
                       <div className="flex basis-full items-center gap-2">
                         <AnswerFor raidId={raidId} userId={row.userId} name={row.name} current={row.response} className="min-w-0 flex-1" />

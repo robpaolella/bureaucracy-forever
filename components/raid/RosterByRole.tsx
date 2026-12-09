@@ -12,6 +12,7 @@ import { ManageGate } from './ManageSignups';
 import { MoveToStandbyButton } from './MoveToStandbyModal';
 import { AddSomeone, type Addable } from './AddSomeone';
 import { Nudge, RosterLists } from './RosterLists';
+import { RemoveSignup, type RemoveInfo } from './RemoveSignup';
 import { isUnderRaidLevel, levelText, raidRowMeta } from '@/lib/roster-level';
 
 type Props = {
@@ -44,6 +45,8 @@ type Props = {
   addable?: Addable[] | null;
   /** Officers only: each role's "over by N" (null for members, who never see it). */
   over?: Composition | null;
+  /** Officers get "Remove" on every row once Manage sign-ups is on, until the raid is marked done (also after it ends). Null otherwise. */
+  remove?: RemoveInfo | null;
 };
 
 /**
@@ -71,7 +74,7 @@ const ANSWER_TONE: Record<string, string> = { accept: 'text-ok', tentative: 'tex
  * and core characters holding a slot with no answer yet ("Not answered"). An answered member without a main
  * lands in "No main set". Members who declined are in the Absent list below.
  */
-export function RosterByRole({ raidId, rows, now, canAnswerFor, showAttendance, officer, posted, open, requirements, coreUnanswered, lockedIn, live, me, standby = [], canMove = false, addable = null, over = null }: Props) {
+export function RosterByRole({ raidId, rows, now, canAnswerFor, showAttendance, officer, posted, open, requirements, coreUnanswered, lockedIn, live, me, standby = [], canMove = false, addable = null, over = null, remove = null }: Props) {
   const at = new Date(now);
   const groups = groupByRole(rows);
   const { absent } = splitStanding(rows);
@@ -135,29 +138,30 @@ export function RosterByRole({ raidId, rows, now, canAnswerFor, showAttendance, 
                       <span className="w-28">{ROSTER.via}</span>
                       <span className="w-20 text-right">{ROSTER.updated}</span>
                       {canMove && <ManageGate managing={<span className="w-[248px]" />} viewing={null} />}
+                      {remove && <ManageGate managing={<span className="w-11" />} viewing={null} />}
                     </li>
                     {group.rows.map((row) => (
-                      <Row key={row.userId} raidId={raidId} row={row} at={at} canAnswerFor={canAnswerFor} showAttendance={showAttendance} mine={row.userId === me} canMove={canMove} load={load} move={canMove && group.role !== 'none' && (row.response === 'accept' || row.response === 'tentative' || row.held) ? { role: group.role, ...replacementChoices(standby, group.role) } : null} />
+                      <Row key={row.userId} raidId={raidId} row={row} at={at} canAnswerFor={canAnswerFor} showAttendance={showAttendance} mine={row.userId === me} canMove={canMove} remove={remove} load={load} move={canMove && group.role !== 'none' && (row.response === 'accept' || row.response === 'tentative' || row.held) ? { role: group.role, ...replacementChoices(standby, group.role) } : null} />
                     ))}
                   </ul>
                 )}
               </div>
             );
           })}
-          <RosterLists raidId={raidId} absent={absent} canAnswerFor={canAnswerFor} />
+          <RosterLists raidId={raidId} absent={absent} canAnswerFor={canAnswerFor} remove={remove} />
         </>
       )}
     </section>
   );
 }
 
-function Row({ raidId, row, at, canAnswerFor, showAttendance, mine, canMove, load, move }: { raidId: string; row: DetailRow; at: Date; canAnswerFor: boolean; showAttendance: boolean; mine: boolean; canMove: boolean; load: { taken: Composition; slots: Composition }; move: { role: CompositionRole; rows: DetailRow[]; next: string | null } | null }) {
+function Row({ raidId, row, at, canAnswerFor, showAttendance, mine, canMove, remove, load, move }: { raidId: string; row: DetailRow; at: Date; canAnswerFor: boolean; showAttendance: boolean; mine: boolean; canMove: boolean; remove: RemoveInfo | null; load: { taken: Composition; slots: Composition }; move: { role: CompositionRole; rows: DetailRow[]; next: string | null } | null }) {
   const color = row.wowClass ? CLASS_COLORS[row.wowClass].onInk : undefined;
   const answer = <span className={cn('text-sm font-semibold', row.response ? ANSWER_TONE[row.response] : 'text-fg-3')}>{row.response ? ANSWER_LABEL[row.response] : row.held ? ROSTER.notAnswered : ROSTER.noAnswer}</span>;
   return (
     <li className={cn('flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2', row.response === 'absent' && 'opacity-60', mine && 'bg-teal-wash')}>
       <ClassAvatar name={row.name} wowClass={row.wowClass} />
-      <div className="flex min-w-0 basis-[calc(100%-36px)] flex-col md:flex-1 md:basis-0">
+      <div className={cn('flex min-w-0 flex-col md:flex-1 md:basis-0', remove ? 'flex-1 basis-0' : 'basis-[calc(100%-36px)]')}>
         <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <span className="text-[15px] font-semibold [overflow-wrap:anywhere]" style={{ color }}>
             {row.name}
@@ -172,6 +176,8 @@ function Row({ raidId, row, at, canAnswerFor, showAttendance, mine, canMove, loa
           </span>
         )}
       </div>
+      {/* Remove ends the name line on phones, where the actions line is full, and the row on desktop. */}
+      {remove && <ManageGate managing={<RemoveSignup raidId={raidId} row={row} info={remove} className="md:order-last" />} viewing={null} />}
       {/* Phones: the answer details wrap under the name, indented past the avatar. */}
       <div className="ml-9 flex w-[calc(100%-36px)] flex-wrap items-center gap-x-3 gap-y-1 md:ml-0 md:w-auto md:flex-nowrap">
         <div className="md:w-[132px]">
