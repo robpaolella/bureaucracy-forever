@@ -1,14 +1,14 @@
 // @vitest-environment happy-dom
-import { act } from 'react';
+import { act, useEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToastHost } from '@/components/ui';
 import type { DetailRow } from '@/lib/raid-detail';
-import { ManageSignupsProvider } from './ManageSignups';
+import { ManageSignupsProvider, useManageSignups } from './ManageSignups';
 import { StandbyCard } from './StandbyCard';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
-vi.mock('./AnswerFor', () => ({ AnswerFor: () => null }));
+vi.mock('./AnswerFor', () => ({ AnswerFor: () => <select /> }));
 
 const row = (name: string, over: Partial<DetailRow> = {}): DetailRow => ({
   userId: name, name, character: `${name} Quill`, wowClass: 'priest', spec: 'Holy', role: 'healer', level: null, standing: 'BENCH',
@@ -82,5 +82,44 @@ describe('StandbyCard', () => {
     const metas = [...host.querySelectorAll('li span.text-small')].map((n) => n.textContent);
     expect(metas).toContain('Amy Quill · Druid · Healer (chosen for this raid; usually DPS)');
     expect(metas).toContain('Bob Quill · Priest · Holy');
+  });
+});
+
+describe('StandbyCard with Manage sign-ups on', () => {
+  const druid = { id: 'c1', name: 'Quill Case', wowClass: 'druid' as const, level: 60, ownRole: 'healer' as const, roles: ['tank' as const, 'healer' as const, 'dps' as const] };
+  function Switch() {
+    const { setOn } = useManageSignups();
+    useEffect(() => setOn(true), [setOn]);
+    return null;
+  }
+  const renderManaging = (list: DetailRow[]) => act(async () => root.render(
+    <ToastHost><ManageSignupsProvider><Switch /><StandbyCard raidId="r" rows={list} showOrder officer /></ManageSignupsProvider></ToastHost>,
+  ));
+  const line = (name: string) => [...host.querySelectorAll('li')].find((l) => l.textContent?.includes(name))!;
+
+  it('shows the answer once, in its select, and not as a separate line', async () => {
+    await renderManaging([row('Zoe', { response: 'tentative' })]);
+    expect(line('Zoe').querySelector('span.text-small.font-semibold')).toBeNull();
+    expect(line('Zoe').textContent).not.toContain('Tentative');
+  });
+
+  it('keeps Social in the facts line', async () => {
+    await renderManaging([row('Cy', { rank: 'SOCIAL' })]);
+    expect(line('Cy').textContent).toContain('Social');
+  });
+
+  it('puts the actions in one full-width line: Answer for them, Change, Move to roster', async () => {
+    await renderManaging([row('Zoe', { characters: [druid], characterId: 'c1' })]);
+    const actions = line('Zoe').querySelector('.basis-full')!;
+    expect([...actions.children].filter((c) => c.tagName !== 'DIALOG').map((c) => (c.tagName === 'BUTTON' ? c.textContent : c.tagName))).toEqual(['SELECT', 'Change', 'Move to roster']);
+    expect(line('Zoe').className).toContain('py-5');
+  });
+
+  it('keeps an invisible Change on a row without one so Move to roster lines up', async () => {
+    await renderManaging([row('Zoe', { characters: [druid], characterId: 'c1' }), row('Mage', { wowClass: 'mage', characters: [{ ...druid, roles: ['dps'] }] })]);
+    const actions = line('Mage').querySelector('.basis-full')!;
+    expect([...actions.children].map((c) => c.tagName)).toEqual(['SELECT', 'SPAN', 'BUTTON']);
+    expect(actions.children[1].getAttribute('aria-hidden')).toBe('true');
+    expect(line('Mage').textContent).not.toContain('Change');
   });
 });
