@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { buildApplications, buildClassNeeds, buildBenchGuests, buildFixtureRaids, buildRaids, buildRaidTemplates, buildRoster, mondayIndex, officerNames, paintWeek, rng } from './seed-data';
+import { parseTemplateInput } from '@/lib/raid-series-rules';
+import { FOREVER_DUNGEON_TEMPLATES, buildApplications, buildClassNeeds, buildBenchGuests, buildFixtureRaids, buildRaids, buildRaidTemplates, buildRoster, mondayIndex, officerNames, paintWeek, rng } from './seed-data';
 
 describe('roster', () => {
   const roster = buildRoster();
@@ -90,10 +92,29 @@ describe('raids, needs, applications', () => {
 
   it('uses only the Forever raid templates configured in production', () => {
     expect(buildRaidTemplates()).toEqual([
-      { name: 'Barrow Deeps', short: 'BD', size: 10, durationMin: 180, requirements: { tank: 2, healer: 2, dps: 6 } },
-      { name: 'Hyjal Summit', short: 'HS', size: 20, durationMin: 180, requirements: { tank: 2, healer: 3, dps: 15 } },
-      { name: "Onyxia's Lair", short: 'Ony', size: 40, durationMin: 60, requirements: { tank: 3, healer: 12, dps: 25 } },
+      { name: 'Barrow Deeps', short: 'BD', size: 10, durationMin: 180, requirements: { tank: 2, healer: 2, dps: 6 }, instance: null },
+      { name: 'Hyjal Summit', short: 'HS', size: 20, durationMin: 180, requirements: { tank: 2, healer: 3, dps: 15 }, instance: null },
+      { name: "Onyxia's Lair", short: 'Ony', size: 40, durationMin: 60, requirements: { tank: 3, healer: 12, dps: 25 }, instance: null },
+      ...FOREVER_DUNGEON_TEMPLATES,
     ]);
+  });
+
+  it('seeds the max-level dungeons exactly as their migration inserts them, each one a valid template', () => {
+    const sql = readFileSync('prisma/migrations/20261205120000_forever_dungeon_templates/migration.sql', 'utf8');
+    const row = /\('([^']+)', '((?:[^']|'')+)', '([^']+)', (\d+), (\d+), '(\{[^']+\})', true, (\d+|NULL)\)/g;
+    const inserted = [...sql.matchAll(row)].map(([, id, name, short, size, durationMin, requirements, instance]) => ({
+      id, name: name.replace(/''/g, "'"), short, size: Number(size), durationMin: Number(durationMin), requirements: JSON.parse(requirements), instance: instance === 'NULL' ? null : Number(instance),
+    }));
+    expect(inserted).toEqual(FOREVER_DUNGEON_TEMPLATES);
+    expect(new Set(inserted.map((t) => t.name)).size).toBe(inserted.length);
+    for (const t of FOREVER_DUNGEON_TEMPLATES) expect(parseTemplateInput(t)).toMatchObject({ ok: true });
+  });
+
+  it('only adds templates and fills a missing instance, never changing anything else', () => {
+    const sql = readFileSync('prisma/migrations/20261205120000_forever_dungeon_templates/migration.sql', 'utf8').replace(/--.*$/gm, '');
+    expect(sql).not.toMatch(/\b(DELETE|DROP|TRUNCATE|ALTER)\b/i);
+    expect(sql.match(/\bUPDATE\b/gi)).toHaveLength(1);
+    expect(sql).toMatch(/ON CONFLICT \("name"\) DO UPDATE SET "instance" = EXCLUDED\."instance"\s+WHERE "RaidTemplate"\."instance" IS NULL;\s*$/);
   });
 
   it('expands class needs to one row per spec with unique class+spec', () => {
