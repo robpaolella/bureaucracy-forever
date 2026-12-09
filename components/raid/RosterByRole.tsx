@@ -49,9 +49,6 @@ type Props = {
   remove?: RemoveInfo | null;
 };
 
-/** The Manage column's width on desktop, so every row's buttons line up under the heading: Change and Move to stand-by, then Remove. */
-const manageWidth = (canMove: boolean, remove: boolean) => (canMove && remove ? 'md:w-[300px]' : canMove ? 'md:w-[248px]' : 'md:w-11');
-const headWidth = (canMove: boolean, remove: boolean) => (canMove && remove ? 'w-[300px]' : canMove ? 'w-[248px]' : 'w-11');
 
 /**
  * A row's second line: "Character · Class · Spec" (and the level under 60). A role the member chose
@@ -141,7 +138,8 @@ export function RosterByRole({ raidId, rows, now, canAnswerFor, showAttendance, 
                       <span className="w-[132px]">{ROSTER.answer}</span>
                       <span className="w-28">{ROSTER.via}</span>
                       <span className="w-20 text-right">{ROSTER.updated}</span>
-                      {(canMove || remove) && <ManageGate managing={<span className={headWidth(canMove, !!remove)} />} viewing={null} />}
+                      {canMove && <ManageGate managing={<span className="w-[248px]" />} viewing={null} />}
+                      {remove && <ManageGate managing={<span className="w-11" />} viewing={null} />}
                     </li>
                     {group.rows.map((row) => (
                       <Row key={row.userId} raidId={raidId} row={row} at={at} canAnswerFor={canAnswerFor} showAttendance={showAttendance} mine={row.userId === me} canMove={canMove} remove={remove} load={load} move={canMove && group.role !== 'none' && (row.response === 'accept' || row.response === 'tentative' || row.held) ? { role: group.role, ...replacementChoices(standby, group.role) } : null} />
@@ -164,7 +162,7 @@ function Row({ raidId, row, at, canAnswerFor, showAttendance, mine, canMove, rem
   return (
     <li className={cn('flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2', row.response === 'absent' && 'opacity-60', mine && 'bg-teal-wash')}>
       <ClassAvatar name={row.name} wowClass={row.wowClass} />
-      <div className="flex min-w-0 basis-[calc(100%-36px)] flex-col md:flex-1 md:basis-0">
+      <div className={cn('flex min-w-0 flex-col md:flex-1 md:basis-0', remove ? 'flex-1 basis-0' : 'basis-[calc(100%-36px)]')}>
         <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <span className="text-[15px] font-semibold [overflow-wrap:anywhere]" style={{ color }}>
             {row.name}
@@ -179,6 +177,8 @@ function Row({ raidId, row, at, canAnswerFor, showAttendance, mine, canMove, rem
           </span>
         )}
       </div>
+      {/* Remove ends the name line on phones, where the actions line is full, and the row on desktop. */}
+      {remove && <ManageGate managing={<RemoveSignup raidId={raidId} row={row} info={remove} className="md:order-last" />} viewing={null} />}
       {/* Phones: the answer details wrap under the name, indented past the avatar. */}
       <div className="ml-9 flex w-[calc(100%-36px)] flex-wrap items-center gap-x-3 gap-y-1 md:ml-0 md:w-auto md:flex-nowrap">
         <div className="md:w-[132px]">
@@ -197,14 +197,13 @@ function Row({ raidId, row, at, canAnswerFor, showAttendance, mine, canMove, rem
         <time dateTime={row.updatedAt} className="text-small text-fg-3 empty:hidden md:w-20 md:text-right md:empty:block">
           {row.response === null ? '' : relativeDate(new Date(row.updatedAt), at)}
         </time>
-        {(canMove || remove) && (
+        {canMove && (
           <ManageGate
             managing={
-              // Rows with no answer keep the column's space, and rows without Change or Move keep their places, so every row's buttons line up under the heading; Remove keeps the right end.
-              <div className={cn('flex basis-full items-center gap-2 empty:hidden md:basis-auto md:empty:flex', manageWidth(canMove, !!remove))}>
-                {canMove && (canChangeBringing(row) ? <ChangeBringing raidId={raidId} row={row} load={load} mine={mine} /> : move && <span aria-hidden className="hidden w-[92px] shrink-0 md:block" />)}
+              // Rows with no answer keep the column's space, and rows without Change keep its place, so every row's buttons line up under the heading.
+              <div className="flex basis-full items-center gap-2 empty:hidden md:w-[248px] md:basis-auto md:empty:flex">
+                {canChangeBringing(row) ? <ChangeBringing raidId={raidId} row={row} load={load} mine={mine} /> : move && <span aria-hidden className="hidden w-[92px] shrink-0 md:block" />}
                 {move && <div className="md:w-[148px]"><MoveToStandbyButton raidId={raidId} row={row} role={move.role} choices={move.rows} next={move.next} /></div>}
-                {remove && <RemoveSignup raidId={raidId} row={row} info={remove} className="ml-auto" />}
               </div>
             }
             viewing={null}

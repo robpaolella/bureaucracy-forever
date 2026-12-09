@@ -125,10 +125,16 @@ describe('Remove on each kind of row, with Manage sign-ups on', () => {
     expect(removeButtons().map((b) => b.getAttribute('aria-label'))).toEqual(['Remove notary from this raid', 'Remove lumen from this raid', 'Remove away from this raid', 'Remove kaelm from this raid']);
   });
 
-  it('puts Remove last on a roster row, after Move to stand-by', async () => {
+  it('puts Remove on the name line of a roster row (phones), ordered last on the row (desktop)', async () => {
     await page(true, ahead);
-    const cell = removeButtons()[0].parentElement!;
-    expect([...cell.children].filter((c) => c.tagName !== 'DIALOG' && !c.getAttribute('aria-hidden')).map((c) => c.querySelector('button')?.textContent ?? c.getAttribute('aria-label'))).toEqual(['Move to stand-by', 'Remove notary from this raid']);
+    const remove = removeButtons()[0];
+    const li = remove.closest('li')!;
+    expect(remove.parentElement).toBe(li);
+    expect(remove.className).toContain('md:order-last');
+    const kids = [...li.children].filter((c) => c.tagName !== 'DIALOG');
+    expect(kids.indexOf(remove)).toBe(2);
+    expect(kids[1].textContent).toContain('notary');
+    expect(kids[3].textContent).toContain('Move to stand-by');
   });
 
   it('keeps Remove after the start, when moves and answers are gone', async () => {
