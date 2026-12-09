@@ -3,7 +3,9 @@
  * stand-by, the No response and Absent lists, and who can be marked attended. Pure, so the grouping
  * and the attendance defaults are unit-tested instead of improvised in the page.
  */
-import { CLASSES, COMPOSITION_ROLES, type CompositionRole, type WowClass } from '@/lib/design/class-colors';
+import { characterRoles } from '@/lib/class-roles';
+import { freshLevel } from '@/lib/character-level';
+import { CLASSES, COMPOSITION_ROLES, compositionRole, type CompositionRole, type Role, type WowClass } from '@/lib/design/class-colors';
 import type { Composition, RaidResponse, SignupSource } from '@/lib/raids';
 import { NO_SLOTS_LINE, PLACE_PILL } from '@/content/raid';
 import type { HoldState } from '@/lib/core-hold';
@@ -11,6 +13,33 @@ import { placementSentence, type Placed } from '@/lib/signup-placement';
 import { compareStandby, holdsSlot, isRaider, overBy, type Rank } from '@/lib/signup-slots';
 
 export type Standing = 'ROSTER' | 'BENCH';
+
+/** A character an officer can pick for a row: its fresh level, and the slot roles it can play in Tank, Healer, DPS order. Officers' pages only. */
+export type RowCharacter = { id: string; name: string; wowClass: WowClass; level: number | null; /** The role the character plays by default. */ ownRole: CompositionRole; roles: CompositionRole[] };
+
+/**
+ * The row member's characters for "Change", main first. Members never get them (their page loads
+ * only each row's main), so this is empty for anyone but an officer.
+ */
+export function rowCharacters(officer: boolean, characters: readonly { id: string; name: string; class: string; raidRole: string; level: number | null; levelCheckedAt: Date | null }[]): RowCharacter[] | undefined {
+  if (!officer) return undefined;
+  return characters.map((c) => {
+    const playable = characterRoles(c);
+    return {
+      id: c.id,
+      name: c.name,
+      wowClass: c.class.toLowerCase() as WowClass,
+      level: freshLevel(c),
+      ownRole: compositionRole(c.raidRole.toLowerCase() as Role),
+      roles: COMPOSITION_ROLES.filter((role) => playable.includes(role)),
+    };
+  });
+}
+
+/** What an officer's Change can set: "Change" shows only on an Accept or Tentative row with more than one character-and-role choice. */
+export function canChangeBringing(row: Pick<DetailRow, 'response' | 'characters'>): boolean {
+  return (row.response === 'accept' || row.response === 'tentative') && (row.characters ?? []).reduce((n, c) => n + c.roles.length, 0) > 1;
+}
 
 /** One Signup row as the detail page shows it. Roster members who have not answered have `response: null`. */
 export type DetailRow = {
@@ -35,6 +64,10 @@ export type DetailRow = {
   /** The officer who answered on the member's behalf, if any. */
   setBy: string | null;
   updatedAt: string;
+  /** The brought character's id; null for a held core slot or a member with no main. */
+  characterId?: string | null;
+  /** Officers only: every character the member has, for "Change". Never sent to members. */
+  characters?: RowCharacter[];
   /** The member's rank; stand-by shows "Social" for socials and orders raiders ahead of them. */
   rank?: Rank | null;
   /** The sign-up row's id, which breaks a tie in stand-by's order exactly as the server does (lib/signup-slots.ts compareStandby). */

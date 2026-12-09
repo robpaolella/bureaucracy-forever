@@ -86,7 +86,7 @@ describe('Manage sign-ups', () => {
 
   it('on: every slot row and the heading keep the move column\'s space, so rows line up', async () => {
     await render();
-    const column = () => host.querySelectorAll('[class~="w-[148px]"], [class~="md:w-[148px]"]').length;
+    const column = () => host.querySelectorAll('[class~="w-[248px]"], [class~="md:w-[248px]"]').length;
     expect(column()).toBe(0);
     await flip();
     // The heading's spacer plus the answered row and the held core row.
