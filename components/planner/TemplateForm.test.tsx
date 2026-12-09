@@ -8,7 +8,7 @@ import { TemplateForm } from './TemplateForm';
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // As the officers' raids page loads it: a template saved in the older four-number shape.
-const old = { name: 'Onyxia’s Lair', short: 'Ony', size: 40, durationMin: 60, requirements: parseRequirements({ tank: 3, healer: 12, melee: 11, ranged: 14 }), active: true };
+const old = { name: 'Onyxia’s Lair', short: 'Ony', size: 40, durationMin: 60, requirements: parseRequirements({ tank: 3, healer: 12, melee: 11, ranged: 14 }), active: true, instance: null };
 
 let root: Root, host: HTMLDivElement;
 const onSubmit = vi.fn(async () => null);
@@ -50,5 +50,21 @@ describe('TemplateForm requirements', () => {
     await change(boxes()[2], '26');
     await submit();
     expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ requirements: { tank: 3, healer: 11, dps: 26 } }));
+  });
+});
+
+describe('TemplateForm instance number note', () => {
+  const input = () => host.querySelector('input[inputmode=numeric]:not([type=number])') as HTMLInputElement;
+  const note = () => host.querySelector(`[id="${input().getAttribute('aria-describedby')}"]`)?.textContent;
+
+  it('warns while the field is empty, swaps to the hint for a number, and still saves empty', async () => {
+    await render();
+    expect(note()).toContain('Without an instance number');
+    await change(input(), '249');
+    expect(note()).toContain('Optional.');
+    await change(input(), '');
+    expect(note()).toContain('Without an instance number');
+    await submit();
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ instance: null }));
   });
 });
