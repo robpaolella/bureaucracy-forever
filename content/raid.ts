@@ -226,3 +226,23 @@ export const UNDER_60 = {
   keep: (name: string) => `Keep ${name}`,
   bring: (name: string) => `Bring ${name}`,
 };
+
+/** An officer changing the character and role someone brings (design 714, officer-choosing). */
+export const CHANGE = {
+  button: 'Change',
+  buttonLabel: (name: string) => `Change what ${name} brings`,
+  title: (name: string) => `What is ${name} bringing?`,
+  character: 'Character',
+  role: 'Role',
+  /** Who is told; left out on the officer's own row, which follows the member rules. */
+  dm: (name: string) => `${name} gets a Discord message saying what they're bringing.`,
+  over: (plural: string, name: string, over: number) => `${plural} are full. ${name} keeps a slot, so ${plural} will be over by ${over}.`,
+  standby: (name: string, role: string) => `${name} moves to the end of the ${role} stand-by line.`,
+  plays: (name: string, role: string) => `${name} plays ${role}.`,
+  under: (name: string, level: number) => `${name} is level ${level}, not yet ${RAID_LEVEL}.`,
+  cancel: 'Cancel',
+  save: 'Save',
+  bring: (character: string) => `Bring ${character}`,
+  toast: (name: string, character: string, role: string) => `${name} now brings ${character} as ${role}`,
+  toastDetail: "They'll get a Discord message.",
+};
