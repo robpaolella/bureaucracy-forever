@@ -214,7 +214,7 @@ the site holds them now come separately, as the catch-up (3.4).
 | `instance` | The raid's in-game instance number, an integer: the raid template's instance id as `GetInstanceInfo()` returns it (2.1). **Absent** when the template has none (for example a custom raid whose officer hasn't filled it in); never `nil`. A raid without it is never suggested for the raid question (2.1). |
 | `generated` | When the site built this snapshot, Unix seconds |
 | `addon` | `{ version, url }`: the latest add-on version and where to download it |
-| `bosses` | In table order: `{ id, name, trash, items, encounter }`. `id` is the `LootBoss` id; `trash` is true for the Trash row; `items` are game item ids (the `LootTableEntry` rows, in position order). An item on several bosses appears under each. `encounter` is the game's encounter id, an integer: the number `ENCOUNTER_END` reports for that boss's kill, so the add-on can match a kill in any client language. It is **absent** (never `nil`) on the Trash row, on a boss the site's table doesn't know (an officer-added or renamed boss, for example), and on every boss of a raid whose `instance` is absent. The add-on matches a kill by `encounter` when the row has one and falls back to the name (ignoring case and spacing) when it doesn't. The site looks the id up by the raid's `instance` and the boss name (case and spacing ignored) in a table checked in at `lib/encounter-ids.ts`, taken from wago.tools' DungeonEncounter table (`https://wago.tools/db2/DungeonEncounter/csv?build=1.60.1.70374`), WoW Forever client build 1.60.1.70374; `instance` is that table's `MapID`. Added without a format change: no reader has shipped (section 6), and a reader that ignores an unknown field is unaffected. |
+| `bosses` | In table order: `{ id, name, trash, items, encounter }`. `id` is the `LootBoss` id; `trash` is true for the Trash row; `items` are game item ids (the `LootTableEntry` rows, in position order). `items` is empty (`[]`) for a row with no items yet. A raid whose tier has no boss rows, or no tier, has no bosses. An item on several bosses appears under each. `encounter` is the game's encounter id, an integer: the number `ENCOUNTER_END` reports for that boss's kill, so the add-on can match a kill in any client language. It is **absent** (never `nil`) on the Trash row, on a boss the site's table doesn't know (an officer-added or renamed boss, for example), and on every boss of a raid whose `instance` is absent. The add-on matches a kill by `encounter` when the row has one and falls back to the name (ignoring case and spacing) when it doesn't. The site looks the id up by the raid's `instance` and the boss name (case and spacing ignored) in a table checked in at `lib/encounter-ids.ts`, taken from wago.tools' DungeonEncounter table (`https://wago.tools/db2/DungeonEncounter/csv?build=1.60.1.70374`), WoW Forever client build 1.60.1.70374; `instance` is that table's `MapID`. Added without a format change: no reader has shipped (section 6), and a reader that ignores an unknown field is unaffected. |
 | `reserves` | Per item id, every holder: `{ user, char, kind, trial, blocked }` |
 | `awards` | The baseline: this raid's awards so far, voided ones included |
 | `roster`, `standby` | The raid's roster and its stand-by list: each a list of `{ user, char, role }`. **Sent only when asked for** (below); absent otherwise. |
@@ -787,8 +787,11 @@ per-officer raids, so it is every such raid for any officer. The response body i
 Unix seconds as in the snapshot and `instance` is the integer of 3.1 (absent when the raid
 template has none). The helper writes a snapshot
 and catch-up into the inbox for every entry; which raid is active is the add-on's
-choice (2.1). A raid without a loot table is listed, flagged
-`hasLootTable: false`; its snapshot has no bosses.
+choice (2.1). `hasLootTable` is true when
+the raid's tier has at least one boss row (Trash included), whether or not any row has
+items yet; the snapshot then lists every row in order, each with `items: []` where it has
+none. A raid whose tier has no boss rows, or that has no tier, is listed with
+`hasLootTable: false`, and its snapshot has no bosses.
 
 ### 7.6 Limits
 
@@ -835,6 +838,13 @@ The raid's roster and stand-by (3.1), from site#760:
   `role` in the inbox writer.
 - Add-on (`bureaucracy-forever-addon`): https://github.com/robpaolella/bureaucracy-forever-addon/issues/199 and https://github.com/robpaolella/bureaucracy-forever-addon/issues/200:
   reads both lists for the Roster tab and invites from them.
+
+A raid flagged `hasLootTable: true` may have bosses with empty `items`, from site#738:
+- Helper (`bureaucracy-forever-helper`): https://github.com/robpaolella/bureaucracy-forever-helper/issues/137:
+  accepts a snapshot whose bosses have empty `items`.
+- Add-on (`bureaucracy-forever-addon`): https://github.com/robpaolella/bureaucracy-forever-addon/issues/254:
+  offers an item-less boss for kills and awards.
+- Discord bot: none (`SYNC-SPEC.md` is unchanged).
 
 ## 8. Parsing
 
