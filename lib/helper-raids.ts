@@ -39,8 +39,7 @@ export async function listHelperRaids(env: SiteEnv, now: Date = new Date()): Pro
     where: { cancelledAt: null, startsAt: { lte: new Date(now.getTime() + RAIDS_AHEAD_MS), gt: new Date(now.getTime() - LONGEST_RAID_MS) } },
     select: {
       id: true, name: true, startsAt: true, durationMin: true, cancelledAt: true,
-      // A loot table is a tier with at least one item, as loadLootTable counts it.
-      template: { select: { instance: true, lootBosses: { where: { entries: { some: {} } }, select: { id: true }, take: 1 } } },
+      template: { select: { instance: true, lootBosses: { select: { id: true }, take: 1 } } },
     },
   });
   return helperRaids(rows.map(({ template, ...r }) => ({ ...r, hasLootTable: (template?.lootBosses.length ?? 0) > 0, instance: template?.instance })), env, now);

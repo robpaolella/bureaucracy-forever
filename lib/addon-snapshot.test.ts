@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AddonRelease } from '@/lib/addon-release';
 import { ADDON_PLACEHOLDER, buildSnapshot, loadSnapshot, raidCode, type SnapshotInput } from '@/lib/addon-snapshot';
 
@@ -23,7 +23,7 @@ const sample = (): SnapshotInput => ({
   awards: [{ id: '0001abcd', requestKey: null, bossId: 'lb_trash', itemId: 18861, characterName: 'Dee Holt', userId: 'u_dee', method: 'OPEN_ROLL', roll: 64, voidedAt: null }],
 });
 
-const mocks = vi.hoisted(() => ({ release: vi.fn(), raidExtra: vi.fn(() => ({}) as object) }));
+const mocks = vi.hoisted(() => ({ release: vi.fn(), raidExtra: vi.fn(() => ({}) as object), table: vi.fn() }));
 vi.mock('@/lib/addon-release', async (original) => ({ ...(await original<typeof import('@/lib/addon-release')>()), getAddonRelease: mocks.release }));
 vi.mock('@/lib/db', () => ({
   db: {
@@ -31,7 +31,8 @@ vi.mock('@/lib/db', () => ({
     lootAward: { findMany: async () => [] },
   },
 }));
-vi.mock('@/lib/loot-data', () => ({ loadActiveReserves: async () => [], loadLootTable: async () => null }));
+beforeEach(() => mocks.table.mockResolvedValue(null));
+vi.mock('@/lib/loot-data', () => ({ loadActiveReserves: async () => [], loadLootTable: mocks.table }));
 
 // The example's tree, with `instance` left out (#293) and `addon` the placeholder (#280).
 const expected = () => ({
@@ -189,6 +190,26 @@ describe('loadSnapshot', () => {
     mocks.raidExtra.mockReturnValueOnce({ template: { instance: null } });
     expect('instance' in (await loadSnapshot('cm9xr2k4a0001'))!).toBe(false);
     expect('instance' in (await loadSnapshot('cm9xr2k4a0001'))!).toBe(false);
+  });
+
+  it('lists a tier\'s boss rows with empty items when it has no items yet, and no bosses when it has no rows', async () => {
+    mocks.release.mockResolvedValue({ status: 'none' });
+    mocks.raidExtra.mockReturnValue({ templateId: 't1' });
+    const view = (bosses: object[]) => ({ bosses, items: {}, blocked: [], winLimits: {} });
+    mocks.table.mockResolvedValueOnce(view([
+      { id: 'lb_a', name: 'Rage Winterchill', isTrash: false, itemIds: [] },
+      { id: 'lb_t', name: 'Trash', isTrash: true, itemIds: [] },
+    ]));
+    const snap = (await loadSnapshot('cm9xr2k4a0001'))!;
+    expect(mocks.table).toHaveBeenCalledWith('t1', { allowEmpty: true });
+    expect(snap.bosses).toEqual([
+      { id: 'lb_a', name: 'Rage Winterchill', trash: false, items: [] },
+      { id: 'lb_t', name: 'Trash', trash: true, items: [] },
+    ]);
+    expect(snap.reserves).toEqual({});
+    mocks.table.mockResolvedValueOnce(view([]));
+    expect((await loadSnapshot('cm9xr2k4a0001'))!.bosses).toEqual([]);
+    mocks.raidExtra.mockReturnValue({});
   });
 
   it('reads the roster only when asked, and gives empty lists for a raid with no sign-ups', async () => {
