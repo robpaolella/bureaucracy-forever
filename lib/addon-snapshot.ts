@@ -142,7 +142,7 @@ export async function loadSnapshot(raidId: string, now: Date = new Date(), optio
   const raid = await db.raid.findUnique({ where: { id: raidId }, select: { id: true, name: true, startsAt: true, durationMin: true, templateId: true, template: { select: { instance: true } } } });
   if (!raid) return null;
   const [table, reserves, awards, addon, people] = await Promise.all([
-    raid.templateId ? loadLootTable(raid.templateId) : null,
+    raid.templateId ? loadLootTable(raid.templateId, { allowEmpty: true }) : null,
     loadActiveReserves(raid.id),
     db.lootAward.findMany({
       where: { raidId },
