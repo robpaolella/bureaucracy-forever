@@ -127,8 +127,8 @@ rule here compares a name.
   **loot master**, if master loot is on and they run the add-on; otherwise the **raid
   leader** (in a party, the party leader), if they run the add-on; otherwise the add-on user who comes first by name
   order (the names as the game shows them, compared byte by byte). Anyone running the
-  add-on counts as an officer: the snapshot carries no roster, so the add-on can't tell
-  officers from other players. Each add-on knows who runs the add-on from the `P`
+  add-on counts as an officer: the snapshot's roster (3.1) carries no ranks or officer
+  roles, so the add-on can't tell officers from other players. Each add-on knows who runs the add-on from the `P`
   messages of section 10, so all reach the same answer without a race; it waits **5
   seconds** after entering the instance or joining the group for them before it asks.
   If the chooser leaves the group or logs out with the question open, the rule is run
@@ -217,6 +217,35 @@ the site holds them now come separately, as the catch-up (3.4).
 | `bosses` | In table order: `{ id, name, trash, items, encounter }`. `id` is the `LootBoss` id; `trash` is true for the Trash row; `items` are game item ids (the `LootTableEntry` rows, in position order). An item on several bosses appears under each. `encounter` is the game's encounter id, an integer: the number `ENCOUNTER_END` reports for that boss's kill, so the add-on can match a kill in any client language. It is **absent** (never `nil`) on the Trash row, on a boss the site's table doesn't know (an officer-added or renamed boss, for example), and on every boss of a raid whose `instance` is absent. The add-on matches a kill by `encounter` when the row has one and falls back to the name (ignoring case and spacing) when it doesn't. The site looks the id up by the raid's `instance` and the boss name (case and spacing ignored) in a table checked in at `lib/encounter-ids.ts`, taken from wago.tools' DungeonEncounter table (`https://wago.tools/db2/DungeonEncounter/csv?build=1.60.1.70374`), WoW Forever client build 1.60.1.70374; `instance` is that table's `MapID`. Added without a format change: no reader has shipped (section 6), and a reader that ignores an unknown field is unaffected. |
 | `reserves` | Per item id, every holder: `{ user, char, kind, trial, blocked }` |
 | `awards` | The baseline: this raid's awards so far, voided ones included |
+| `roster`, `standby` | The raid's roster and its stand-by list: each a list of `{ user, char, role }`. **Sent only when asked for** (below); absent otherwise. |
+
+**The raid's roster and stand-by.** (Not section 10's "roster", the add-on users seen
+through `P` messages.) Each entry is `user`, the site user id; `char`, the character
+name as the raid page shows it ("First Last"); and `role`, `tank`, `healer` or `dps`, the
+role the raid page groups the person under (melee and ranged both count as DPS).
+- `roster` is the people in the raid page's Tanks, Healers and DPS groups: members
+  with a roster place who accepted or are Tentative (including a Tentative an officer
+  moved in), and core slots held for a member who hasn't answered (with or without a
+  sign-up row). The character is the held core character for a held slot, otherwise
+  the one the member brings. Order is the page's: roles in the order tank, healer, dps,
+  and within a role Accepts, then Tentatives, then held slots, core first and then by
+  Discord name.
+- `standby` is stand-by as officers see it: roles in the order tank, healer, dps, each
+  role's line in its place-in-line order, flattened into one list.
+- Left out of both: a person with no character, and No response and Absent
+  members. A held core slot is on `roster` only while the member hasn't answered.
+- A character is on at most one list, once: the site keeps one sign-up per member per
+  raid, so no name is in both.
+- **Absent is not empty.** When sent, both lists are always present, `[]` in JSON and `{}`
+  in the pasted text when empty. An absent field means "not sent": an older snapshot, or
+  a helper that didn't ask. A reader never reads an absent list as an empty roster.
+- **When sent.** The pasted text (3.2) always carries both lists. The helper's snapshot
+  route (7.1) carries them only on `?include=roster`; without it the snapshot is exactly
+  as before. `formatVersion` stays `1`: a reader that ignores unknown fields is
+  unaffected, and a helper receives them only when it asks.
+- **Size.** A 40-person roster plus stand-by adds roughly 3-5 KB: far under the entry
+  limit of 7.3, though it can add a pasted part (3.2).
+- The lists carry no ranks, classes, Discord names or decline reasons.
 
 **Holders.** `user` is the site user id, `char` the character name ("First Last", the
 same in game and on the site), `kind` is `HR` or `SR`, `trial` is true for a member on
@@ -289,13 +318,22 @@ line breaks for reading; the real text has none that matter.
     { key = "site-0001abcd", boss = "lb_trash", item = 18861, char = "Dee Holt",
       user = "u_dee", method = "OPEN_ROLL", roll = 64, voided = false },
   },
+  roster = {
+    { user = "u_bo", char = "Bo Marsh", role = "tank" },
+    { user = "u_cy", char = "Cy Orchard", role = "healer" },
+    { user = "u_ana", char = "Ana Vale", role = "dps" },
+  },
+  standby = {
+    { user = "u_dee", char = "Dee Holt", role = "dps" },
+  },
 }
 ```
 
 Reading it: for item 16805 the HR holder Ana rolls alone; if she wins it, the second copy
 goes to Bo (SR) — Cy is on trial and never rolls. Bo's HR on 16796 stays listed but is
 blocked by a win limit, so a 16796 drop is an open roll. Item 18861 (Trash) was already
-given out before the snapshot was loaded.
+given out before the snapshot was loaded. `roster` and `standby` appear because the
+snapshot was pasted or fetched with `include=roster`; an empty list would read `roster = {}`.
 
 ### 3.4 The catch-up
 
@@ -358,7 +396,7 @@ applies, `practice`.
 
 | Operation | Meaning | Fields beyond the common ones |
 | --- | --- | --- |
-| `award` | A hand-out was announced | `boss`, `item`, `char`, `user` (optional), `method`, `roll` (optional, 1–100), `note` (optional, ≤ 200 characters), `sender`, `at` |
+| `award` | A hand-out was announced | `boss`, `item`, `char`, `user` (optional), `method`, `roll` (optional, 1–100; never with `LOOT_COUNCIL`), `note` (optional, ≤ 200 characters), `sender`, `at` |
 | `confirm` | The game confirmed the hand-out | `key`, `at` |
 | `not-confirmed` | The game did not confirm it | `key`, `at` |
 | `void` | The award was undone | `key`, `reason` (optional, ≤ 200), `at` |
@@ -370,7 +408,10 @@ applies, `practice`.
   id, section 3.1); a `void`, `replace`, `confirm` or `not-confirmed` naming that key
   applies to it, on its own raid only. A new award can't take such a key (`key-conflict`).
 - `method` is a `LootMethod`: `HR`, `SR`, `MAIN_SPEC`, `OFF_SPEC`, `OPEN_ROLL`,
-  `DISENCHANT_BANK` (which has no `char`). `boss` is the snapshot's boss `id`; `item` is a
+  `DISENCHANT_BANK` (which has no `char`), `LOOT_COUNCIL` (the officers chose the winner:
+  it has a `char` and no `roll`; one sent with a roll is refused `Loot council has no
+  roll.`). The same values hold wherever a method appears: the snapshot's baseline awards
+  (3.1), `replace`'s new award, chat lines (9) and copy-out text (12). `boss` is the snapshot's boss `id`; `item` is a
   WoW Forever game item id. An item in the raid's loot table is taken as it is. An item on
   no table ("unlisted", section 11) is recorded against `boss` too, without being added to
   the table, once the site knows it is a Forever item: from its item cache, or else by
@@ -596,7 +637,7 @@ Routes under `/api/helper/`. JSON in and out, `Cache-Control: no-store`, errors 
 | --- | --- |
 | `GET /api/helper/me` | Checks the key. Answers `{ officer, env, formatVersions, addon: { version, url } }`. `officer` is the key owner's Discord name, a string, for the helper's "Connected as <name>"; `env` is this site's environment (section 2). |
 | `GET /api/helper/raids` | The raids list (7.5). |
-| `GET /api/helper/raids/{raid}/snapshot` | The snapshot as a data tree in JSON (`{ "formatVersion": 1, ... }` with the fields of 3.1; `reserves` keyed by item id as strings). The helper writes the inbox file from it and its siblings (7.3) and can also show the pasted-text form. A raid the site doesn't hold is `404` `unknown-raid`; a cancelled one `409` `raid-cancelled`. |
+| `GET /api/helper/raids/{raid}/snapshot` | The snapshot as a data tree in JSON (`{ "formatVersion": 1, ... }` with the fields of 3.1; `reserves` keyed by item id as strings). The helper writes the inbox file from it and its siblings (7.3) and can also show the pasted-text form. With `?include=roster` it also carries `roster` and `standby` (3.1); without it, or with any other `include` value (ignored), it carries neither. A raid the site doesn't hold is `404` `unknown-raid`; a cancelled one `409` `raid-cancelled`. |
 | `GET /api/helper/raids/{raid}/catchup` | The raid's catch-up (3.4) as JSON, with the same fields. The helper writes it into the inbox beside the snapshot (7.3). |
 | `POST /api/helper/operations` | Body `{ "operations": [ ... ] }`, each as in section 4. Answers `{ "results": [ { "id", "status", "code?" } ] }` in the same order. |
 | `GET /api/helper/raids/{raid}/problems` | Records the site rejected or is holding for this raid (7.4). |
@@ -781,6 +822,20 @@ this section changing in the same PR.
 - Helper (`bureaucracy-forever-helper`): helper#131 builds the link from 7.7.
 - Add-on (`bureaucracy-forever-addon`): none; it doesn't link to the site.
 
+The `LOOT_COUNCIL` method (sections 4 and 9), from site#753; the site accepts it first:
+- Helper (`bureaucracy-forever-helper`): https://github.com/robpaolella/bureaucracy-forever-helper/issues/133:
+  the chat-log reader accepts `LOOT_COUNCIL` with a winner and an empty roll, and treats
+  a roll with it as malformed (9.4).
+- Add-on (`bureaucracy-forever-addon`): https://github.com/robpaolella/bureaucracy-forever-addon/issues/193:
+  offers Loot council, records it with no roll and posts the words `loot council` (9.2).
+
+The raid's roster and stand-by (3.1), from site#760:
+- Helper (`bureaucracy-forever-helper`): https://github.com/robpaolella/bureaucracy-forever-helper/issues/134:
+  asks for the snapshot with `include=roster` and allows the keys `roster`, `standby` and
+  `role` in the inbox writer.
+- Add-on (`bureaucracy-forever-addon`): https://github.com/robpaolella/bureaucracy-forever-addon/issues/199 and https://github.com/robpaolella/bureaucracy-forever-addon/issues/200:
+  reads both lists for the Roster tab and invites from them.
+
 ## 8. Parsing
 
 **Every format is parsed as data and never executed.** No reader may hand text to
@@ -905,14 +960,14 @@ Every line is complete on its own. Fields are in this order; an empty field mean
 
 | Line | Machine part | Human part (the add-on's wording) |
 | --- | --- | --- |
-| Award | `<BF1;A;raid;key;item;boss;method;roll;winner>` | `{link} → {winner} ({how})`; `{link} → disenchant/bank` for `DISENCHANT_BANK` |
+| Award | `<BF1;A;raid;key;item;boss;method;roll;winner>` | `{link} -> {winner} ({how})`; `{link} -> disenchant/bank` for `DISENCHANT_BANK` |
 | Undo | `<BF1;V;raid;id;key>` | `Undo: {link} is no longer awarded to {winner}`; `Undo: {link} is no longer going to disenchant/bank` |
-| Replacement | `<BF1;R;raid;id;key;newkey;item;boss;method;roll;winner>` | `Correction: {link} → {winner} ({how}), not {oldwinner}`; with no new winner `Correction: {link} → disenchant/bank, not {oldwinner}` (no `({how})`); an empty old winner reads `not disenchant/bank` |
+| Replacement | `<BF1;R;raid;id;key;newkey;item;boss;method;roll;winner>` | `Correction: {link} -> {winner} ({how}), not {oldwinner}`; with no new winner `Correction: {link} -> disenchant/bank, not {oldwinner}` (no `({how})`); an empty old winner reads `not disenchant/bank` |
 
 - `{link}` is the game item link where the add-on posts it, and the item's plain name in
   the chat log (9.5). `{how}` is `{method}[, {roll}]` in words: `hard reserve` (`HR`),
-  `soft reserve` (`SR`) or `open roll, {roll}` (`OPEN_ROLL`, the only method whose
-  words carry the roll). For example `Briarwood Reed → Mung Biss (soft reserve) <BF1;A;...>`. The item name for display (an officer's screen,
+  `soft reserve` (`SR`), `loot council` (`LOOT_COUNCIL`) or `open roll, {roll}`
+  (`OPEN_ROLL`, the only method whose words carry the roll). For example `Briarwood Reed -> Mung Biss (soft reserve) <BF1;A;...>`. The item name for display (an officer's screen,
   copy-out text) comes from the site's item data for `item`, never from the human part.
 - `raid` is the raid code (section 2). It also gives the environment (`P`/`S`).
 - `key` is the award's key (section 4). In an award line it is the new award's key; in
@@ -923,8 +978,9 @@ Every line is complete on its own. Fields are in this order; an empty field mean
   characters of the `LootBoss` id (the same rule as the raid code, but lower-case as
   stored). If two of a raid's bosses share a code the add-on refuses the snapshot and
   says so.
-- `method` is a `LootMethod` (section 4). `roll` is 1–100 or empty. `winner` is the
-  character's "First Last", empty for `DISENCHANT_BANK`.
+- `method` is a `LootMethod` (section 4). `roll` is 1–100 or empty, and always empty
+  for `LOOT_COUNCIL`. `winner` is the character's "First Last", empty for
+  `DISENCHANT_BANK`.
 - An award line carries the whole of an `award` operation except what the line's
   context supplies: `note` and `user` are never in a line, `sender` is the line's chat
   sender and `at` is its log time (9.5).
@@ -956,8 +1012,8 @@ nothing from it. It is malformed if any of these holds:
   reader knows ends in that code;
 - a `key`, `newkey` or `id` outside the rule of section 4 (letters, digits, `_`, `-`),
   or longer than 24 characters, or `newkey` equal to `key`;
-- `item` not a positive integer of at most 7 digits, `roll` not 1–100 or empty,
-  `method` not a `LootMethod`, `winner` empty where a character is required (or set for
+- `item` not a positive integer of at most 7 digits, `roll` not 1–100 or empty (or set
+  for `LOOT_COUNCIL`), `method` not a `LootMethod`, `winner` empty where a character is required (or set for
   `DISENCHANT_BANK`);
 - the `[Practice] ` prefix and the `BF1P` token disagree;
 - the boss code matches none, or more than one, of the raid's bosses.
@@ -975,7 +1031,7 @@ non-officer sender) is handled by the site's rules (sections 4 and 5), not here.
 `WoWChatLog.txt` lines look like
 `10/13 10:01:51.269  |Hchannel:RAID|h[Raid Leader]|h Zoé Brûlé: ...`. In Forever the
 client writes the item in the human part as its **plain name** (observed in a real raid
-log, 2026-12-05: `Waylaid Crate: Artisan Parts → disenchant/bank <BF1;...>`), with no
+log, 2026-12-05 (shown with `->`, which the add-on has used since add-on PR 192): `Waylaid Crate: Artisan Parts -> disenchant/bank <BF1;...>`), with no
 `|Hitem:` code and no brackets. Nothing reads the human part: the helper takes the item
 from the machine part's `item` and never checks the human part. The helper accepts the
 `RAID`, `RAID_LEADER`, `PARTY` and `PARTY_LEADER` channels, takes the text after `: ` as the line, and the name
@@ -992,7 +1048,7 @@ the same key, so the second is `replayed` (4.2).
 
 A chat line counts only if its sender's "First Last" equals the name of a `Character`
 whose `User` is an officer when the record reaches the site. The helper cannot check
-this (it has no roster), so it passes the sender on as `sender` and the **site** decides (section 7.2:
+this (the snapshot's roster has no ranks or officer roles), so it passes the sender on as `sender` and the **site** decides (section 7.2:
 `unknown-sender`). Chat names are not authenticated by the helper; the site's audit trail
 and voids are the safeguard, as for any operation.
 
@@ -1005,16 +1061,16 @@ as Forever writes it. (In game the add-on posts a link such as
 byte counts below are for the log text, and 9.1a's maths covers the posted line.) Counts
 are UTF-8 bytes.
 
-An award (105 bytes, 97 characters):
+An award (104 bytes, 98 characters):
 
 ```
-Felheart Gloves → Zoé Brûlé (hard reserve) <BF1;A;SA0001;aw-9d2f6h1j;16805;ifron;HR;91;Zoé Brûlé>
+Felheart Gloves -> Zoé Brûlé (hard reserve) <BF1;A;SA0001;aw-9d2f6h1j;16805;ifron;HR;91;Zoé Brûlé>
 ```
 
-The same award as a practice line (117 bytes, 109 characters):
+The same award as a practice line (116 bytes, 110 characters):
 
 ```
-[Practice] Felheart Gloves → Zoé Brûlé (hard reserve) <BF1P;A;SA0001;aw-9d2f6h1j;16805;ifron;HR;91;Zoé Brûlé>
+[Practice] Felheart Gloves -> Zoé Brûlé (hard reserve) <BF1P;A;SA0001;aw-9d2f6h1j;16805;ifron;HR;91;Zoé Brûlé>
 ```
 
 An Undo (97 bytes, 94 characters):
@@ -1023,16 +1079,22 @@ An Undo (97 bytes, 94 characters):
 Undo: Felheart Gloves is no longer awarded to Zoé Brûlé <BF1;V;SA0001;vd-2s9t4w7y;aw-9d2f6h1j>
 ```
 
-A replacement, with the new award in full (151 bytes, 146 characters):
+A replacement, with the new award in full (150 bytes, 147 characters):
 
 ```
-Correction: Felheart Gloves → Bo Marsh (soft reserve), not Zoé Brûlé <BF1;R;SA0001;rp-3n7b5x0c;aw-9d2f6h1j;aw-6k1m4v8z;16805;ifron;SR;77;Bo Marsh>
+Correction: Felheart Gloves -> Bo Marsh (soft reserve), not Zoé Brûlé <BF1;R;SA0001;rp-3n7b5x0c;aw-9d2f6h1j;aw-6k1m4v8z;16805;ifron;SR;77;Bo Marsh>
 ```
 
-An award with no winner (92 bytes, 90 characters):
+A loot council award, with a winner and no roll (112 bytes, 106 characters):
 
 ```
-Felheart Gloves → disenchant/bank <BF1;A;SA0001;aw-5q8r2t4v;16805;ifron;DISENCHANT_BANK;;>
+Felheart Gloves -> Zoé Brûlé (loot council) <BF1;A;SA0001;aw-7c4m1p8s;16805;ifron;LOOT_COUNCIL;;Zoé Brûlé>
+```
+
+An award with no winner (91 bytes, 91 characters):
+
+```
+Felheart Gloves -> disenchant/bank <BF1;A;SA0001;aw-5q8r2t4v;16805;ifron;DISENCHANT_BANK;;>
 ```
 
 ## 10. Officer sync messages
@@ -1044,7 +1106,7 @@ within that limit. They use the group's add-on channel (`RAID` in a raid group, 
 named. A message with a higher prefix number is ignored with a notice that the add-on
 needs updating.
 
-The add-on cannot check that a sender is an officer (the snapshot carries no roster).
+The add-on cannot check that a sender is an officer (the snapshot's roster, 3.1, carries no ranks or officer roles).
 It accepts messages only from members of the group; the site's sender check
 (section 7.2) is the authority when the records are uploaded.
 

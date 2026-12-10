@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToastHost } from '@/components/ui';
-import { LOOT_LOG } from '@/content/loot-log';
+import { LOOT_LOG, METHOD_LABEL } from '@/content/loot-log';
 import type { LootTableView } from '@/lib/loot-data';
 import { LOOKUP_DELAY_MS } from './UnlistedDrop';
 import { LootLog } from './LootLog';
@@ -182,6 +182,18 @@ describe('LootLog unlisted drop', () => {
     expect(host.textContent).toContain(LOOT_LOG.addedBanked('Whelp-Scale Bracers', 'Onyxia'));
   });
 
+  it('hides the Roll field for loot council and sends no roll', async () => {
+    const roll = () => [...host.querySelectorAll('label')].find((l) => l.textContent === LOOT_LOG.roll);
+    await render(); await choose(select('Item'), '1'); await choose(select('Winner'), 'c1');
+    expect(roll()).toBeTruthy();
+    await act(async () => { const input = host.querySelector<HTMLInputElement>('input[type="number"]')!; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '64'); input.dispatchEvent(new Event('input', { bubbles: true })); });
+    await choose(select(LOOT_LOG.method), 'LOOT_COUNCIL');
+    expect(roll()).toBeUndefined(); expect(select('Winner')).toBeTruthy();
+    fetcher.mockResolvedValueOnce(answer(201, { id: 'a1' }));
+    await submit();
+    expect(body(0)).toMatchObject({ itemId: 1, characterId: 'c1', method: 'LOOT_COUNCIL', roll: null });
+  });
+
   it('keeps the normal record path as it was', async () => {
     await render(); await choose(select('Item'), '1'); await choose(select('Winner'), 'c1');
     fetcher.mockResolvedValueOnce(answer(201, { id: 'a1' }));
@@ -266,6 +278,15 @@ describe('LootLog add-on marks', () => {
   it('keeps the marks on a voided add-on award', async () => {
     const text = await row({ addon: { confirmed: false }, voidedAt: '2026-10-14T21:50:00Z', voidReason: 'Undone in the add-on' });
     for (const kept of [LOOT_LOG.voidedLabel, LOOT_LOG.marks.tag, 'sent by ledgerline’s helper', LOOT_LOG.marks.notConfirmed, 'Undone in the add-on']) expect(text).toContain(kept);
+  });
+
+  it('reads Loot council with no roll after it', async () => {
+    expect(await row({ method: 'LOOT_COUNCIL', roll: null })).toContain(METHOD_LABEL.LOOT_COUNCIL);
+    // The method and its roll share one element, so the label alone means no roll follows it.
+    const method = (text: string) => [...host.querySelectorAll('ul li span')].some((s) => s.textContent === text);
+    expect(method(METHOD_LABEL.LOOT_COUNCIL)).toBe(true);
+    await row({ roll: 64 });
+    expect(method(`${METHOD_LABEL.OPEN_ROLL} · 64`)).toBe(true);
   });
 
   it('leaves a by-hand award as it was', async () => {

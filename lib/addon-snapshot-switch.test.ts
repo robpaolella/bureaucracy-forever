@@ -12,7 +12,7 @@ const stored = [{ userId: 'u_bo', characterId: 'c_bo', itemId: 16800, kind: 'HR'
 
 vi.mock('@/lib/db', () => ({
   db: {
-    raid: { findUnique: async () => ({ id: 'cm9xr2k4a0001', name: 'Molten Core - sample', startsAt: new Date(1792000000000), durationMin: 240, cancelledAt: null, templateId: 't1', template: { instance: 409 } }) },
+    raid: { findUnique: async () => ({ id: 'cm9xr2k4a0001', name: 'Molten Core - sample', startsAt: new Date(1792000000000), durationMin: 240, cancelledAt: null, templateId: 't1', template: { instance: 409 }, signups: [], core: [] }) },
     reserve: { findMany: async ({ where }: { where: { raid?: { reservesAllowed?: boolean } } }) => (where.raid?.reservesAllowed === true && !state.reservesAllowed ? [] : stored) },
     lootAward: { findMany: async () => [] },
   },
