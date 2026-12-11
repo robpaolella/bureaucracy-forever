@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { allItemIds, listAtlasRaids, listForeverDungeons, matchAtlasRaid, parseAtlasLoot, parseForeverDungeon, parseIdsFile } from './loot-import';
+import { allItemIds, listAtlasRaids, listForeverDungeons, listForeverRaids, matchAtlasRaid, mergeForeverPlaces, parseAtlasLoot, parseForeverDungeon, parseIdsFile } from './loot-import';
 import { toIdsFile } from './loot-load-client';
 
 // Trimmed from AtlasLootClassic_DungeonsAndRaids/data.lua at the pinned commit, with a
@@ -187,7 +187,54 @@ describe('foreverchanges.pro', () => {
     });
   });
 
+  describe('listForeverRaids', () => {
+    it('lists the raid cards with decoded names, in page order', () => {
+      expect(listForeverRaids(page('raids-index'))).toEqual([
+        { slug: 'barrow-deeps', name: 'The Barrow Deeps' },
+        { slug: 'hyjal-summit', name: 'Hyjal Summit' },
+        { slug: 'onyxias-lair', name: 'Onyxia\'s Lair' },
+      ]);
+    });
+
+    it('ignores plain /raids links and the dungeon links', () => {
+      expect(listForeverRaids('<a href="/raids">Raids</a><a href="/dungeons/x">X</a><a href="/raids/a-b">A</a>')).toEqual([]);
+      expect(listForeverDungeons('<a href="/raids">Raids</a><a href="/raids/onyxias-lair" style="x"><strong>Onyxia</strong></a>')).toEqual([]);
+    });
+
+    it('lists a repeated slug once, and is empty with no cards', () => {
+      const card = '<a href="/raids/a-b" style="x"><strong>A B</strong></a>';
+      expect(listForeverRaids(card + card)).toEqual([{ slug: 'a-b', name: 'A B' }]);
+      expect(listForeverRaids('<html></html>')).toEqual([]);
+    });
+  });
+
+  describe('mergeForeverPlaces', () => {
+    it('puts dungeons first, then raids, and reads a slug on both as the dungeon', () => {
+      expect(mergeForeverPlaces([{ slug: 'a', name: 'A' }, { slug: 'b', name: 'B' }], [{ slug: 'b', name: 'B raid' }, { slug: 'c', name: 'C' }])).toEqual([
+        { slug: 'a', name: 'A', section: 'dungeons' },
+        { slug: 'b', name: 'B', section: 'dungeons' },
+        { slug: 'c', name: 'C', section: 'raids' },
+      ]);
+    });
+  });
+
   describe('parseForeverDungeon', () => {
+    it.each([
+      ['barrow-deeps', ['Chillhowl', 'Well of Sorrow', 'Amethrax', 'Khalith the Dreadspinner', 'Elder Tangleclaw', 'Trash']],
+      ['hyjal-summit', 13],
+      ['onyxias-lair', ['Onyxia']],
+    ] as const)('reads the recorded raid page %s', (name, expected) => {
+      const bosses = parseForeverDungeon(page(name)).bosses;
+      if (typeof expected === 'number') {
+        expect(bosses).toHaveLength(expected + 1);
+        expect(bosses.at(-1)?.name).toBe('Trash');
+      } else expect(bosses.map((b) => b.name)).toEqual(expected);
+    });
+
+    it('reads Onyxia with her 28 items', () => {
+      expect(parseForeverDungeon(page('onyxias-lair')).bosses[0].itemIds).toHaveLength(28);
+    });
+
     it('converts a normal dungeon: bosses in page order, one Trash row, green and better only', () => {
       const table = parseForeverDungeon(page('the-deadmines'));
       const names = table.bosses.map((b) => b.name);

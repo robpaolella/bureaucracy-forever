@@ -191,9 +191,11 @@ export function allItemIds(table: ParsedTable): number[] {
   return [...new Set(table.bosses.flatMap((b) => b.itemIds))];
 }
 
-/* ---- foreverchanges.pro (WoW Forever dungeons) ---- */
+/* ---- foreverchanges.pro (WoW Forever dungeons and raids) ---- */
 
 export type ForeverDungeon = { slug: string; name: string };
+/** A dungeon or raid, and which foreverchanges.pro section (`/dungeons/<slug>` or `/raids/<slug>`) it is read from. */
+export type ForeverPlace = ForeverDungeon & { section: 'dungeons' | 'raids' };
 
 const HTML_ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
 const decodeHtml = (text: string) => text.replace(/&(?:#x([0-9a-f]+)|#(\d+)|([a-z]+));/gi, (whole, hex, dec, named) => {
@@ -213,6 +215,24 @@ export function listForeverDungeons(html: string): ForeverDungeon[] {
     found.set(slug, { name, plain: !fragment });
   }
   return [...found].map(([slug, { name }]) => ({ slug, name }));
+}
+
+/** The raids on foreverchanges.pro's Raids index: card links `<a href="/raids/<slug>" …><strong>Name</strong>`, each slug once, in page order. */
+export function listForeverRaids(html: string): ForeverDungeon[] {
+  const found = new Map<string, string>();
+  for (const m of html.matchAll(/<a href="\/raids\/([a-z0-9-]+)"[^>]*><strong>([^<]+)<\/strong>/g)) {
+    const name = decodeHtml(m[2]).trim();
+    if (name && !found.has(m[1])) found.set(m[1], name);
+  }
+  return [...found].map(([slug, name]) => ({ slug, name }));
+}
+
+/** Dungeons then raids, in page order. A slug on both is the dungeon, listed once. */
+export function mergeForeverPlaces(dungeons: ForeverDungeon[], raids: ForeverDungeon[]): ForeverPlace[] {
+  const places: ForeverPlace[] = dungeons.map((d) => ({ ...d, section: 'dungeons' }));
+  const taken = new Set(dungeons.map((d) => d.slug));
+  for (const r of raids) if (!taken.has(r.slug)) places.push({ ...r, section: 'raids' });
+  return places;
 }
 
 /** The text a Next.js page streams as `self.__next_f.push([1,"…"])` chunks, in order. */
