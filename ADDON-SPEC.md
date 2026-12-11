@@ -1035,7 +1035,10 @@ any officer's helper, with no earlier state, records the award from `WoWChatLog.
   `>`. Fields are escaped by 9.3. `BF1` is the line format's version.
 - Chat sends the line as given. The game counts bytes, so the add-on counts **UTF-8
   bytes** (see 9.1a). A line carries no
-  `|` outside item-link escapes, and no `<` or `>` outside the machine part.
+  `|` outside item-link escapes. The human part may contain `->`, but no `<` and no
+  `>` except for the `>` in that arrow. A reader finds the machine part at `<BF`
+  followed by a digit; any `>` before that marker is part of the human text. The
+  machine part runs through its next `>`.
 
 ### 9.1a Fitting 255
 
