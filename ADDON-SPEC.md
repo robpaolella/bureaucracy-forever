@@ -131,7 +131,7 @@ rule here compares a name.
   add-on, and the snapshot's `officers` list (3.1) is not used for it (a member's copy
   has no snapshot, and the loaded raid may differ). `officers` decides only who may send
   hidden messages (section 10). Each add-on knows who runs the add-on from the `P`
-  messages of section 10, so all reach the same answer without a race; it waits **5
+  messages of section 10, so copies whose snapshots carry the same officers reach the same answer without a race (copies whose lists differ, 10.2a, can keep different rosters and so choose differently; the `S` rule then makes the later choice win everywhere); it waits **5
   seconds** after entering the instance or joining the group for them before it asks.
   If the chooser leaves the group or logs out with the question open, the rule is run
   again and the new chooser asks when their player is in the instance.
@@ -1270,7 +1270,8 @@ rule for "First Last" (3.1). A message that fails a rule is ignored, with no not
 
 **Which snapshot.** `O`, `H` and `C` name a raid code: that raid's snapshot. `D` and
 `Q` carry no raid: the receiver resolves `D` by its `reqid` to the `C` it sent, and `Q`
-by its `msgid` to the `O` it sent, and uses that raid's snapshot; with no such record
+by its `msgid` to the `O` or `C` it sent (either can be chunked, 10.3), and uses that
+raid's snapshot; with no such record
 the message is ignored. `P` and `S` carry no raid either (10.4): the receiver applies
 every snapshot it has loaded. If **every** loaded snapshot has a list, the sender must
 be on at least one; if **any** loaded snapshot has no list, the sender passes (today's
