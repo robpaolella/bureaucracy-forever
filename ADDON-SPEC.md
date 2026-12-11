@@ -257,9 +257,12 @@ that belongs to a site user whose role is `OFFICER` when the snapshot is made (t
 Discord officer role, re-read hourly), alts included. Each name appears once, in a
 stable order (sorted byte by byte). It lets an officer's add-on tell officers from other
 players when it decides whose hidden messages to act on (section 10).
-- **The cap is 60 names.** A name is at most 26 characters, so 60 names are about
-  2,000 characters in the pasted text (3.2), well inside one 7,000-character part
-  (7.6), whatever else the snapshot holds. When the guild has more than 60 officer
+- **The cap is 60 names.** A name is at most 26 characters: 60 names are 1,560
+  characters of text, about 2,000 with quotes and separators. Escaping (7.3) writes each
+  non-ASCII byte as four characters, so names made only of accented letters could reach
+  about 12,000. That fits the inbox entry limit (7.3), and in pasted text (3.2) it can
+  add at most a second 7,000-character part (7.6), which the paste already handles. The
+  cap keeps the field small and the snapshot's size predictable. When the guild has more than 60 officer
   characters the site **leaves `officers` out entirely**; it never sends a list cut
   short, because a cut-short list would make officers' add-ons refuse real officers'
   awards, while an absent field falls back to today's rules.
@@ -1244,13 +1247,12 @@ Body (after the prefix and a tab), fields separated by `;`:
 | `H` | `H;raid;version;count;digest` | "Here is what I hold." Sent when an add-on loads the raid's snapshot, joins the group, or reloads. Also whispered in answer to a `P;1`. |
 | `C` | `C;reqid;raid;n/N;piece` | Catch-up request: the ids the sender holds (comma-separated), chunked like `O`. |
 | `D` | `D;reqid;count` | End of a reply to `C`: `count` operations were sent. |
-| `P` | `P;reply` | "I run the add-on." Needs no loaded raid. `reply` is `1` (broadcast, please answer) or `0` (an answer). |
-| `S` | `S;choice;at;by` | The group's raid selection (2.1). Needs no loaded raid. |
+| `P` | `P;reply` | "I run the add-on." Carries no raid. `reply` is `1` (broadcast, please answer) or `0` (an answer). |
+| `S` | `S;choice;at;by` | The group's raid selection (2.1). Carries no raid. |
 
 - `msgid` and `reqid` are six lower-case letters or digits, chosen by the sender.
 - `raid` is the raid code. A message for a raid the receiver has not loaded is ignored,
-  except `P` and `S`, which carry no raid id of their own and work without any raid
-  loaded (10.4).
+  except `P` and `S`, which carry no raid id of their own (10.4, 10.2a).
 - `author` is the officer who made the operation: "First Last", the operation's
   `sender`. A direct message has the same name as the game's own sender of the message.
   A **forwarded** one (a reply to `C`) has the original author, and the game shows the
@@ -1261,24 +1263,28 @@ Body (after the prefix and a tab), fields separated by `;`:
 
 ### 10.2a Who may send each message
 
-Applies when the raid's snapshot has an `officers` list (3.1): a non-empty list that the
-add-on loaded for the raid the message names. **The sender is the name the game
-reports for the message** (the `sender` of `CHAT_MSG_ADDON`), never a name written
-inside it. A name matches by the add-on's name rule for "First Last" (3.1).
+An officer's copy decides by the `officers` list (3.1) of the raid snapshot a message
+belongs to. **The sender is the name the game reports for the message** (the `sender` of
+`CHAT_MSG_ADDON`), never a name written inside it. A name matches by the add-on's name
+rule for "First Last" (3.1). A message that fails a rule is ignored, with no notice.
+
+**Which snapshot.** `O`, `H` and `C` name a raid code: that raid's snapshot. `D` and
+`Q` carry no raid: the receiver resolves `D` by its `reqid` to the `C` it sent, and `Q`
+by its `msgid` to the `O` it sent, and uses that raid's snapshot; with no such record
+the message is ignored. `P` and `S` carry no raid either (10.4): the receiver applies
+every snapshot it has loaded. If **every** loaded snapshot has a list, the sender must
+be on at least one; if **any** loaded snapshot has no list, the sender passes (today's
+rules, the safe fallback).
 
 | Message | Acted on only if |
 | --- | --- |
 | `O` (an award or other operation) | its `author` is on the list; one forwarded in a catch-up reply (10.4) also needs its **forwarder**, the game-reported sender, which is stored as `via`, on the list |
-| `H`, `C`, `D`, `Q` | the sender is on the list |
-| `P`, `S` | the sender is on the list |
+| `H`, `C`, `D`, `P`, `Q`, `S` | the sender is on the list |
 
-- A message that fails the rule is ignored, with no notice to the group.
-- A copy with **no snapshot** (a guild member's copy) never sends `O`, `H`, `C`, `D`,
-  `P`, `Q` or `S`, and ignores them when received.
-- `P` and `S` carry no raid (10.4), so they are checked against the `officers` list of
-  any raid the receiver has loaded; a sender on the list of any loaded raid passes.
-  With no raid loaded, the copy has no snapshot, and the rule above applies.
-- A copy that has a snapshot but **no list** (absent or empty) keeps today's rules: any
+- A copy with **no snapshot** (a guild member's copy, or an officer's with no raid
+  loaded) never sends `O`, `H`, `C`, `D`, `P`, `Q` or `S`, and ignores them when
+  received.
+- A snapshot with **no list** (absent or empty) keeps today's rules for its raid: any
   group member's message is accepted.
 - The loot session and council messages that members' copies will use are specified
   later, in site issue https://github.com/robpaolella/bureaucracy-forever/issues/769.
@@ -1319,8 +1325,9 @@ a chunk twice changes nothing.
   lack, and nobody else would send it one. Nothing loops: a `P;0` is never answered, and
   a whispered `H` only sets off a `C` (above), never another `P`. A name leaves the roster when it leaves the group. The
   chooser rule (2.1) runs on this roster, the loot master and the raid leader as the
-  game reports them. The `P` text carries no raid, so it works for an add-on with no
-  snapshot loaded; an officer without one can still be chosen and is told to load one.
+  game reports them. The `P` text carries no raid. An add-on with no raid loaded neither
+  sends nor acts on `P` (10.2a), so an officer must have loaded a raid to take part and
+  be chosen; the add-on tells such an officer to load one.
 - **The selection (`S`).** `choice` is a raid code (9.1), or `-` for "not a guild run";
   `at` is the sender's time in seconds; `by` is the officer who chose, as "First Last"
   (escaped by 9.3). It is broadcast to the group when chosen, and whispered to a
@@ -1330,7 +1337,7 @@ a chunk twice changes nothing.
   nothing. `S` is accepted only from group members. It always fits 255 bytes: at most
   8 (prefix) + 2 + 6 + 1 + 10 + 1 and a name of up to 3 × 24 bytes once escaped,
   about 100.
-- **Raid code with no snapshot.** An add-on that gets an `S` for a code it has not
+- **Raid code with no snapshot.** An add-on that has a raid loaded and gets an `S` for a code it has not
   loaded keeps it, shows "raid not loaded" in the Sync tab (2.1, `activeBy` `chosen` with
   `activeRaid` `nil`) and applies it when the snapshot loads. If the code names two
   loaded raids (a collision of the five characters) it uses neither and shows a notice.
