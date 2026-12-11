@@ -127,8 +127,10 @@ rule here compares a name.
   **loot master**, if master loot is on and they run the add-on; otherwise the **raid
   leader** (in a party, the party leader), if they run the add-on; otherwise the add-on user who comes first by name
   order (the names as the game shows them, compared byte by byte). Anyone running the
-  add-on counts as an officer: the snapshot's roster (3.1) carries no ranks or officer
-  roles, so the add-on can't tell officers from other players. Each add-on knows who runs the add-on from the `P`
+  add-on counts as an officer here: the chooser is picked among the people running the
+  add-on, and the snapshot's `officers` list (3.1) is not used for it (a member's copy
+  has no snapshot, and the loaded raid may differ). `officers` decides only who may send
+  hidden messages (section 10). Each add-on knows who runs the add-on from the `P`
   messages of section 10, so all reach the same answer without a race; it waits **5
   seconds** after entering the instance or joining the group for them before it asks.
   If the chooser leaves the group or logs out with the question open, the rule is run
@@ -215,9 +217,11 @@ the site holds them now come separately, as the catch-up (3.4).
 | `generated` | When the site built this snapshot, Unix seconds |
 | `addon` | `{ version, url }`: the latest add-on version and where to download it |
 | `bosses` | In table order: `{ id, name, trash, items, encounter }`. `id` is the `LootBoss` id; `trash` is true for the Trash row; `items` are game item ids (the `LootTableEntry` rows, in position order). `items` is empty (`[]`) for a row with no items yet. A raid whose tier has no boss rows, or no tier, has no bosses. An item on several bosses appears under each. `encounter` is the game's encounter id, an integer: the number `ENCOUNTER_END` reports for that boss's kill, so the add-on can match a kill in any client language. It is **absent** (never `nil`) on the Trash row, on a boss the site's table doesn't know (an officer-added or renamed boss, for example), and on every boss of a raid whose `instance` is absent. The add-on matches a kill by `encounter` when the row has one and falls back to the name (ignoring case and spacing) when it doesn't. The site looks the id up by the raid's `instance` and the boss name (case and spacing ignored) in a table checked in at `lib/encounter-ids.ts`, taken from wago.tools' DungeonEncounter table (`https://wago.tools/db2/DungeonEncounter/csv?build=1.60.1.70374`), WoW Forever client build 1.60.1.70374; `instance` is that table's `MapID`. Added without a format change: no reader has shipped (section 6), and a reader that ignores an unknown field is unaffected. |
-| `reserves` | Per item id, every holder: `{ user, char, kind, trial, blocked }` |
+| `reserves` | Per item id, every holder: `{ user, char, kind, trial, blocked, class }` (`class` optional, below) |
 | `awards` | The baseline: this raid's awards so far, voided ones included |
-| `roster`, `standby` | The raid's roster and its stand-by list: each a list of `{ user, char, role }`. **Sent only when asked for** (below); absent otherwise. |
+| `roster`, `standby` | The raid's roster and its stand-by list: each a list of `{ user, char, role, class }` (`class` optional, below). **Sent only when asked for** (below); absent otherwise. |
+| `officers` | Optional. A list of character names ("First Last") of every officer (below). Absent means "not sent". |
+| `class` | Optional, on each holder and each `roster` and `standby` entry: the character's class (below). |
 
 **The raid's roster and stand-by.** (Not section 10's "roster", the add-on users seen
 through `P` messages.) Each entry is `user`, the site user id; `char`, the character
@@ -245,7 +249,44 @@ role the raid page groups the person under (melee and ranged both count as DPS).
   unaffected, and a helper receives them only when it asks.
 - **Size.** A 40-person roster plus stand-by adds roughly 3-5 KB: far under the entry
   limit of 7.3, though it can add a pasted part (3.2).
-- The lists carry no ranks, classes, Discord names or decline reasons.
+- The lists carry no ranks, Discord names or decline reasons. They carry the optional
+  `class` (below).
+
+**Officers.** `officers` lists, as "First Last" strings, the name of every character
+that belongs to a site user whose role is `OFFICER` when the snapshot is made (the
+Discord officer role, re-read hourly), alts included. Each name appears once, in a
+stable order (sorted byte by byte). It lets an officer's add-on tell officers from other
+players when it decides whose hidden messages to act on (section 10).
+- **The cap is 60 names.** A name is at most 26 characters, so 60 names are about
+  2,000 characters in the pasted text (3.2), well inside one 7,000-character part
+  (7.6), whatever else the snapshot holds. When the guild has more than 60 officer
+  characters the site **leaves `officers` out entirely**; it never sends a list cut
+  short, because a cut-short list would make officers' add-ons refuse real officers'
+  awards, while an absent field falls back to today's rules.
+- **Readers.** An absent `officers` means "not sent" (an older site, or over the cap):
+  the add-on keeps today's behaviour and accepts hidden messages from any group member
+  (section 10). An **empty list is treated the same**, never as "nobody is an officer".
+  Anything that is not a list of strings, or a name that is not "First Last" (the rule
+  the add-on already applies to `char`), rejects the snapshot with the existing error
+  reporting, as other wrong types do. Names are compared with the add-on's existing
+  name rule, as `char` is.
+- Pasted text carries `officers` as a table of strings, in the 8.2 grammar:
+  `officers = { "Ana Vale", "Bo Marsh" }`.
+
+**Classes.** `class` is one of `warrior`, `paladin`, `hunter`, `rogue`, `priest`,
+`shaman`, `mage`, `warlock` or `druid` (lower case), the character's class on the site.
+It is optional on every holder and every `roster` and `standby` entry; the site sends it
+whenever it knows it (it is required on a site character, so in practice always), and
+an older site does not. A reader treats a `class` that is absent, or not one of the nine
+values, as absent: it shows the person with no class colour and **does not reject the
+snapshot**. A `class` that is not a string is also treated as absent.
+
+**Version.** `formatVersion` stays `1` (section 6): both fields are additive and
+optional, and an add-on that does not know them drops unknown fields when it reads the
+snapshot, so an old add-on is unaffected. The helper is different: its inbox writer
+accepts only keys it knows (7.3), so it rejects `officers` and `class` until updated.
+**The helper release that accepts them must be published before the site sends either
+field** (see Contract follow-ups).
 
 **Holders.** `user` is the site user id, `char` the character name ("First Last", the
 same in game and on the site), `kind` is `HR` or `SR`, `trial` is true for a member on
@@ -334,6 +375,48 @@ goes to Bo (SR) — Cy is on trial and never rolls. Bo's HR on 16796 stays liste
 blocked by a win limit, so a 16796 drop is an open roll. Item 18861 (Trash) was already
 given out before the snapshot was loaded. `roster` and `standby` appear because the
 snapshot was pasted or fetched with `include=roster`; an empty list would read `roster = {}`.
+
+Excerpts of the same snapshot from the site with officers and classes, and from an
+older site without them. Both are valid; the add-on reads the second as "no officer
+list" (the rules of 3.1) and shows no class colours.
+
+```lua
+-- with both fields
+  officers = { "Ana Vale", "Bo Marsh", "Bo Marshal" },
+  reserves = {
+    [16805] = {
+      { user = "u_ana", char = "Ana Vale", kind = "HR", trial = false, class = "paladin" },
+    },
+  },
+  roster = {
+    { user = "u_bo", char = "Bo Marsh", role = "tank", class = "warrior" },
+  },
+```
+
+```lua
+-- an older site: no officers, no class
+  reserves = {
+    [16805] = {
+      { user = "u_ana", char = "Ana Vale", kind = "HR", trial = false },
+    },
+  },
+  roster = {
+    { user = "u_bo", char = "Bo Marsh", role = "tank" },
+  },
+```
+
+`Bo Marshal` is an alt of `Bo Marsh`: alts are listed too.
+
+Cases a reader meets, and what it does:
+
+| Received | Reader does |
+| --- | --- |
+| `officers` absent | Not sent: today's rules. |
+| `officers = {}` | The same as absent. Not "nobody is an officer". |
+| `officers = { "Ana Vale", 5 }` | Rejects the snapshot (a non-string). |
+| `officers = "Ana Vale"` | Rejects the snapshot (not a list). |
+| `officers = { "Ana" }` or `{ "Ana Vale Jr" }` | Rejects the snapshot (not "First Last"). |
+| `class = "monk"` or `class = 7` | Treats `class` as absent; the snapshot loads. |
 
 ### 3.4 The catch-up
 
@@ -624,7 +707,7 @@ refuse the data and say the add-on or helper needs updating (the snapshot carrie
 latest add-on version and link for this). The site accepts the versions it lists in
 `GET /api/helper/me` (section 7.1) and answers `unsupported-version` otherwise.
 
-Adding an optional field does not change the version: the `encounter` field on a boss row (3.1) was added while version 1 was still unshipped, so no old reader exists.
+Adding an optional field does not change the version: the `encounter` field on a boss row (3.1) was added while version 1 was still unshipped, so no old reader exists. The same holds for `officers` and `class` (3.1), with a difference: those were added after add-ons shipped, and stay version 1 because an add-on drops fields it doesn't know. The helper must be updated first (3.1, Version).
 
 ## 7. The helper API
 
@@ -831,6 +914,18 @@ The `LOOT_COUNCIL` method (sections 4 and 9), from site#753; the site accepts it
   a roll with it as malformed (9.4).
 - Add-on (`bureaucracy-forever-addon`): https://github.com/robpaolella/bureaucracy-forever-addon/issues/193:
   offers Loot council, records it with no roll and posts the words `loot council` (9.2).
+
+Officers and classes in the snapshot (3.1, 10.2a), from site#767. The helper's release comes
+**before** the site sends either field, because the helper rejects keys it doesn't know:
+- Helper (`bureaucracy-forever-helper`): https://github.com/robpaolella/bureaucracy-forever-helper/issues/136:
+  allows the keys `officers` and `class` in the inbox writer (7.3), publishes a release,
+  and writes `officers` as a list of strings.
+- Add-on (`bureaucracy-forever-addon`): https://github.com/robpaolella/bureaucracy-forever-addon/issues/199:
+  reads both fields by the rules of 3.1 (absent or empty `officers` keeps today's rules;
+  bad types reject the snapshot; an unknown `class` is absent), and applies 10.2a to
+  hidden messages.
+- Site: https://github.com/robpaolella/bureaucracy-forever/issues/768 sends the fields,
+  leaving `officers` out over 60 names, and only after the helper release is out.
 
 The raid's roster and stand-by (3.1), from site#760:
 - Helper (`bureaucracy-forever-helper`): https://github.com/robpaolella/bureaucracy-forever-helper/issues/134:
@@ -1116,9 +1211,10 @@ within that limit. They use the group's add-on channel (`RAID` in a raid group, 
 named. A message with a higher prefix number is ignored with a notice that the add-on
 needs updating.
 
-The add-on cannot check that a sender is an officer (the snapshot's roster, 3.1, carries no ranks or officer roles).
-It accepts messages only from members of the group; the site's sender check
-(section 7.2) is the authority when the records are uploaded.
+An add-on accepts messages only from members of the group. Whether it can also check
+that a sender is an officer depends on its snapshot's `officers` list (3.1); 10.2a sets
+the rules. The site's sender check (section 7.2) stays the authority when the records
+are uploaded.
 
 ### 10.1 Operation text
 
@@ -1162,6 +1258,30 @@ Body (after the prefix and a tab), fields separated by `;`:
   forwarder only in its own saved data, as `via`, and never uploads it.
 - `digest` is eight lower-case hex digits: the sum, modulo 2³², of the CRC-32 of every
   operation id the add-on holds for the raid. `count` is how many.
+
+### 10.2a Who may send each message
+
+Applies when the raid's snapshot has an `officers` list (3.1): a non-empty list that the
+add-on loaded for the raid the message names. **The sender is the name the game
+reports for the message** (the `sender` of `CHAT_MSG_ADDON`), never a name written
+inside it. A name matches by the add-on's name rule for "First Last" (3.1).
+
+| Message | Acted on only if |
+| --- | --- |
+| `O` (an award or other operation) | its `author` is on the list; one forwarded in a catch-up reply (10.4) also needs its **forwarder**, the game-reported sender, which is stored as `via`, on the list |
+| `H`, `C`, `D`, `Q` | the sender is on the list |
+| `P`, `S` | the sender is on the list |
+
+- A message that fails the rule is ignored, with no notice to the group.
+- A copy with **no snapshot** (a guild member's copy) never sends `O`, `H`, `C`, `D`,
+  `P`, `Q` or `S`, and ignores them when received.
+- `P` and `S` carry no raid (10.4), so they are checked against the `officers` list of
+  any raid the receiver has loaded; a sender on the list of any loaded raid passes.
+  With no raid loaded, the copy has no snapshot, and the rule above applies.
+- A copy that has a snapshot but **no list** (absent or empty) keeps today's rules: any
+  group member's message is accepted.
+- The loot session and council messages that members' copies will use are specified
+  later, in site issue https://github.com/robpaolella/bureaucracy-forever/issues/769.
 
 ### 10.3 Chunking
 
