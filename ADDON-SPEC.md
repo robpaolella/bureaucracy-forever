@@ -1555,13 +1555,17 @@ none, and no session message is sent or applied.
   that sequence's last stamp. A message replaced while it waits never gets one; a refused
   message keeps its stamp for the retry; a chunked message gets one stamp, when its first
   chunk goes; a catch-up re-send keeps the stamp it was first sent with.
-  - **Never ahead.** The queue lets out at most one message a second, so a sequence gains
-    at most one stamp a second and is never more than 1 second ahead of the clock.
+  - **Never more than 1 second ahead.** A message is never sent with a stamp more than 1
+    second ahead of the sender's clock: one that would be waits at the head of the queue
+    until the clock allows it. The queue lets out at most one message a second, so this
+    wait is rare.
   - **Saved.** The last stamp of each sequence is saved with what it orders (a copy's with
     its session, the council's with the council, a player's with their answers and votes).
-    A sequence whose saved data is lost starts again at the clock plus 2 seconds, which is
-    later than any stamp it gave before, since that was at most 1 second ahead of an
-    earlier clock. This assumes the computer's clock doesn't go back.
+    A sequence whose saved data is lost gives its next stamp as the clock plus 2 seconds,
+    which is later than any stamp it gave before (each was at most 1 second ahead of an
+    earlier clock), and sends it once the rule above allows (about a second later). Stamps
+    then keep increasing, and the 1-second rule holds for every stamp sent. This assumes
+    the computer's clock doesn't go back.
   - Every message the loot master sends about one item copy (`B`, `L`, `R`, `A`, `T`)
     carries the copy's `rev`, from one sequence per copy.
   - `U` carries the council's own `rev`. `E` and each session's opening carry an `at`
@@ -1574,6 +1578,12 @@ none, and no session message is sent or applied.
 - **Kept where.** Every copy keeps the sessions it receives, saved through `/reload`, until
   its player leaves the group (the add-on's saved data, 10.14); a copy that logs in out of a
   group starts with none. The loot master's copy keeps its own the same way.
+- **At most 100 live sessions** per loot master. When the loot master's copy opens a 101st,
+  it **retires** the oldest session whose copies all have a result (`R` with outcome `A`);
+  if none qualifies, the oldest session. A retired session is ended (10.10): the next `E`
+  leaves it out, so every copy ends it and keeps showing its listings and results as
+  history, and no message for it is sent or applied again. Its awards are unaffected. This
+  keeps every `E` within its size (10.8).
 
 ### 10.8 Session messages
 
@@ -1658,7 +1668,8 @@ UTF-8 character or a `%XX`), with a header of at most 15 bytes, so a chunk is at
 `msgid` is six lower-case letters or digits, chosen by the sender, and `N` is at most 40, so
 a chunked body is at most 6,400 bytes. Worst cases: a council of 40 in `U` about 2,000
 bytes (13 chunks); `T` with 40 votes about 4,050 (26); `B` or `L` naming 40 holders about
-2,100 (14); `A` about 460 (3). An `E` of 100 sessions is about 1,630 (11).
+2,100 (14); `A` about 460 (3). `E` lists at most 100 live sessions (10.7): about 1,630
+bytes (11 chunks).
 
 ### 10.9 Who may send each session message
 
