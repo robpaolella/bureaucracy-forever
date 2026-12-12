@@ -82,7 +82,8 @@ export function buildRaidRows(raid: { signups: readonly RowSignup[]; core: reado
   return rows;
 }
 
-export type RosterEntry = { user: string; char: string; role: CompositionRole };
+/** `class` is the character's class, lower case (ADDON-SPEC 3.1); left out when the row has none. */
+export type RosterEntry = { user: string; char: string; role: CompositionRole; class?: WowClass };
 
 /**
  * The raid's roster and stand-by for the add-on snapshot (ADDON-SPEC 3.1): the page's Tank, Healer
@@ -91,7 +92,7 @@ export type RosterEntry = { user: string; char: string; role: CompositionRole };
  */
 export function rosterLists(rows: DetailRow[]): { roster: RosterEntry[]; standby: RosterEntry[] } {
   const entries = (groups: { role: string; rows: DetailRow[] }[]): RosterEntry[] =>
-    groups.flatMap((g) => g.rows.flatMap((r) => (g.role !== 'none' && r.character ? [{ user: r.userId, char: r.character, role: g.role as CompositionRole }] : [])));
+    groups.flatMap((g) => g.rows.flatMap((r) => (g.role !== 'none' && r.character ? [{ user: r.userId, char: r.character, role: g.role as CompositionRole, ...(r.wowClass ? { class: r.wowClass } : {}) }] : [])));
   const { roster, standby } = splitStanding(rows);
   return { roster: entries(groupByRole(roster)), standby: entries(standbyByRole(standby, true)) };
 }

@@ -128,8 +128,8 @@ describe('GET /api/helper/raids/[raid]/snapshot', () => {
       raid: { id: 'cm9xr2k4a0001', name: 'Molten Core - sample', startsAt: new Date(1792000000 * 1000), durationMin: 240 },
       env: 'production', now: new Date(1791990000 * 1000),
       bosses: [{ id: 'lb_lucifron', name: 'Lucifron', trash: false, items: [16800] }],
-      reserves: [{ userId: 'u_bo', characterId: 'c_bo', characterName: 'Bo Marsh', itemId: 16800, kind: 'HR', onTrial: false }],
-      winLimits: {}, earlierWins: [], awards: [],
+      reserves: [{ userId: 'u_bo', characterId: 'c_bo', characterName: 'Bo Marsh', itemId: 16800, kind: 'HR', onTrial: false, wowClass: 'mage' }],
+      officers: ['Bo Marsh'], winLimits: {}, earlierWins: [], awards: [],
     });
     mocks.raid.mockResolvedValue({ cancelledAt: null });
     mocks.load.mockResolvedValue(tree);
@@ -137,6 +137,7 @@ describe('GET /api/helper/raids/[raid]/snapshot', () => {
     expect(res.status).toBe(200);
     expect(res.headers.get('cache-control')).toBe('private, no-store');
     expect(await res.json()).toEqual(JSON.parse(JSON.stringify(tree)));
+    expect(tree).toMatchObject({ officers: ['Bo Marsh'], reserves: { '16800': [{ class: 'mage' }] } });
     expect(mocks.load).toHaveBeenCalledWith('cm9xr2k4a0001', expect.any(Date), { roster: false });
   });
 
