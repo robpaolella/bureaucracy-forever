@@ -141,6 +141,28 @@ describe('GET /api/helper/raids/[raid]/snapshot', () => {
     expect(mocks.load).toHaveBeenCalledWith('cm9xr2k4a0001', expect.any(Date), { roster: false });
   });
 
+  it('carries class on roster and stand-by entries, the officers and the holders’ class with include=roster', async () => {
+    const tree = buildSnapshot({
+      raid: { id: 'cm9xr2k4a0001', name: 'Molten Core - sample', startsAt: new Date(1792000000 * 1000), durationMin: 240 },
+      env: 'production', now: new Date(1791990000 * 1000),
+      bosses: [{ id: 'lb_lucifron', name: 'Lucifron', trash: false, items: [16800] }],
+      reserves: [{ userId: 'u_bo', characterId: 'c_bo', characterName: 'Bo Marsh', itemId: 16800, kind: 'HR', onTrial: false, wowClass: 'mage' }],
+      officers: ['Ana Vale', 'Bo Marsh'], winLimits: {}, earlierWins: [], awards: [],
+      people: {
+        roster: [{ user: 'u_bo', char: 'Bo Marsh', role: 'dps', class: 'mage' }, { user: 'u_cy', char: 'Cy Rook', role: 'tank', class: 'warrior' }],
+        standby: [{ user: 'u_ana', char: 'Ana Vale', role: 'healer', class: 'priest' }],
+      },
+    });
+    mocks.raid.mockResolvedValue({ cancelledAt: null });
+    mocks.load.mockResolvedValue(tree);
+    const body = await (await snapshot(request('raids/cm9xr2k4a0001/snapshot?include=roster'), { params: Promise.resolve({ raid: 'cm9xr2k4a0001' }) })).json();
+    expect(mocks.load).toHaveBeenCalledWith('cm9xr2k4a0001', expect.any(Date), { roster: true });
+    expect(body.officers).toEqual(['Ana Vale', 'Bo Marsh']);
+    expect(body.roster.map((p: { char: string; class: string }) => [p.char, p.class])).toEqual([['Bo Marsh', 'mage'], ['Cy Rook', 'warrior']]);
+    expect(body.standby.map((p: { char: string; class: string }) => [p.char, p.class])).toEqual([['Ana Vale', 'priest']]);
+    expect(body.reserves['16800'][0].class).toBe('mage');
+  });
+
   it.each([['?include=roster', true], ['?include=other', false], ['?include=', false], ['', false]])('asks for the roster only on include=roster (%s)', async (query, wanted) => {
     mocks.raid.mockResolvedValue({ cancelledAt: null });
     mocks.load.mockResolvedValue({ raid: 'r1' });
