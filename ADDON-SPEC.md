@@ -1552,7 +1552,12 @@ none, and no session message is sent or applied.
 - **Stamps.** `rev`, `call` and `at` are **stamps**: the sender's Unix time in seconds, made
   strictly increasing for what they order. A sender that has already used this second (or a
   later one) for that thing uses one more than its last stamp, so a stamp can run a little
-  ahead of the clock but never goes back, and no counter has to survive a `/reload`.
+  ahead of the clock but never goes back. **The last stamp of each sequence is saved** with
+  what it orders (a copy's with its session, the council's with the council, a player's
+  with their answers and votes), so a `/reload` or logout continues it, even when the
+  sequence had run ahead of the clock. A sequence whose saved data is lost starts again at
+  the clock plus 60 seconds, ahead of any stamp a sequence reaches in normal use (the loot
+  master's relays are paced and coalesced, 10.6 and 10.10).
   - Every message the loot master sends about one item copy (`B`, `L`, `R`, `A`, `T`)
     carries the copy's `rev`, from one sequence per copy.
   - `U` carries the council's own `rev`. `E` and each session's opening carry an `at`
@@ -1578,7 +1583,7 @@ by 9.3. An empty field means "none".
 | `X` | `X;sid;copy;call;at` | whisper to the loot master | **Pass**, for a call the sender may answer. |
 | `W` | `W;sid;copy;call;at;worn` | whisper to the loot master | **Want it**, for a council request, with what the sender wears in that item's slot or slots. |
 | `A` | `A;sid;copy;call;rev;name;answer;class;reserve;worn;won` | group | **Who wants it.** The loot master's relay of one person's Want it (or a person it added by hand) for a council request. |
-| `V` | `V;sid;copy;call;at;for` | whisper to the loot master | **Vote** by a council member. Changeable until the award. |
+| `V` | `V;sid;copy;call;council;at;for` | whisper to the loot master | **Vote** by a council member. Changeable until the award. |
 | `T` | `T;sid;copy;call;rev;passed;waiting;noaddon;votes` | group | **Tally.** The loot master's relay of a council request's votes and counts. Open to the council. |
 | `U` | `U;rev;names` | group | **Council.** The loot master's council, the loot master first. Sent when the loot master sets it (at the start of the raid), on every change, and in each catch-up answer. |
 | `C` | `C` | whisper to the loot master | **Catch-up request**: "send me your sessions" (10.12). |
@@ -1627,6 +1632,8 @@ Fields:
 - `passed`, `waiting`, `noaddon` (`T`): how many answered Pass, how many the request still
   waits on, and how many of those have no add-on (by presence, 10.11), each 0–40. `votes` is
   `voter=person` pairs separated by `,`, one for each council member whose vote counts.
+- `council` (`V`): the `rev` of the council (`U`) the voter's copy held when it voted,
+  which named the voter. It ties a vote to one spell on the council (10.10).
 - `for` (`V`): the person voted for; empty withdraws the vote.
 - `sids` (`E`): session ids separated by `,`.
 - `reply` and `version` (`P`): 10.11.
@@ -1635,7 +1642,7 @@ Fields:
 
 **Sizes.** A name is at most 49 bytes (12 + 1 + 12 two-byte letters, as 9.1a). Counted with
 the prefix and its separator (8 bytes), the kinds that are never chunked fit 255 at their
-worst: `P` 44 bytes (a 32-byte version), `C` 9, `X` 41, `V` 91, `R` 127 (a 15-character
+worst: `P` 44 bytes (a 32-byte version), `C` 9, `X` 41, `V` 102, `R` 127 (a 15-character
 method, a 24-character key), `W` 243 (two 100-byte items). `B`, `L`, `A`, `T`, `U` and `E`
 carry lists, so they are sent whole when the whole body fits in 247 bytes and otherwise as
 `K` chunks: the body is cut into pieces of at most 160 bytes by 10.3's rule (never inside a
@@ -1661,7 +1668,7 @@ the loot master say, and nothing in a session ever becomes an award operation (1
 | `K` | it came from the game-named loot master; the whole message must be a `B`, `L`, `A`, `T`, `U` or `E`, and is then checked as that kind. A chunk from anyone else is ignored before it is kept. |
 | `X` | it was whispered to this copy, whose player is the loot master; the sender is in the group and may answer the call: named in it, or anyone in the group for an `OPEN` or `LC` call; `call` is the copy's open call |
 | `W` | as `X`, and the call's mode is `LC` |
-| `V` | it was whispered to the loot master's copy; the sender is on that loot master's council now and in the group; `call` is the copy's open `LC` call; `for` is a person who wants it (an `A` answer of `W` or `H`), or empty |
+| `V` | it was whispered to the loot master's copy; the sender is on that loot master's council now and in the group, and `council` is at or after the `U` that last added them (10.10); `call` is the copy's open `LC` call; `for` is a person who wants it (an `A` answer of `W` or `H`), or empty |
 | `C` | it was whispered to the loot master's copy by a group member; at most one is answered per sender every 30 seconds |
 | `P` | on the group channel: the sender is in the group. On the `GUILD` channel: any sender, since the game delivers it only from members of the player's guild (10.11). A `P` that arrives as a whisper is ignored. |
 
@@ -1685,9 +1692,10 @@ and the `rev` of its stage (the newest `L` or `R`):
   only while its `call` is higher than the stage's `rev` (its `L` has not arrived yet) and
   applies when it does; otherwise it is ignored.
 - A `U` with a higher `rev` than the council held replaces it.
-- An `L`, `R`, `A` or `T` for a copy with no listing yet is applied, and the copy is shown
-  once its `B` arrives; a copy that sees a session it lacks a `B` for, or fewer copies than
-  `copies`, asks for a catch-up (10.12).
+- An `L`, `R`, `A` or `T` for a copy with no listing yet is kept, by the rules above, and
+  takes effect once its `B` arrives and is accepted (a `B` passes only if its session has
+  not ended, the `E` rule of 10.12 included); a copy that sees a session it lacks a `B`
+  for, or fewer copies than `copies`, asks for a catch-up (10.12).
 - On the loot master's copy, a player's answer (`X` or `W`) replaces their earlier one for
   that call if its `at` is higher, and a vote replaces their earlier vote the same way. A
   Want it after a Pass, or a Pass after a Want it, is the newer answer.
@@ -1725,6 +1733,9 @@ an `E` (10.12) ends the owner's sessions it doesn't list.
 - **Taken off:** from that `U`, the member's votes stop counting on every open council
   request, the ones they already gave included; the loot master's next `T` leaves them out
   and their copy stops showing the votes. Put back on, they vote again: no old vote returns.
+  The loot master's copy keeps, for each council member, the `rev` of the `U` that last
+  added them, and counts a `V` only if its `council` is at or after it. So a vote sent
+  before a member was taken off and put back, arriving late, is ignored.
 - **Added:** they may vote on the open requests from then on.
 - The loot master is always on the council and cannot be taken off. A council member who
   leaves the group counts as taken off until they rejoin, and then votes again.
@@ -1791,11 +1802,20 @@ for its sessions.
   it changes nothing.
 - **One at a time.** A request that arrives while an answer waits to start is covered by
   it; one that arrives while an answer is being sent queues one more after it. An answer
-  takes what fits in the queue (10.6); a copy that still lacks a session or copy afterwards
-  asks again.
+  is built in its order when it starts and is fed into the queue as room frees (never more
+  than 50 of it waiting at once, so the loot master's other messages keep their turn), until
+  every message of it has gone; a request never restarts an answer that is under way. For
+  example, 60 awarded copies in 15 sessions are an `E`, a `U` and 120 messages (each copy's
+  `B` and `R`): 122 in all, about two minutes at one a second, sent in full. A copy that
+  still lacks a session or copy after an answer (a lost message) asks again.
 - **`E`** says "as of `at`, my sessions are these". A copy ends any session of that owner
   opened at or before `at` that `E` doesn't list. A session opened after `at` is untouched,
-  so an `E` that arrives late never ends a new session.
+  so an `E` that arrives late never ends a new session. A copy keeps the newest `E` of each
+  owner (by `at`) and applies it to what arrives later too: a `B` of that owner whose
+  session opened at or before that `at` and is not in the list is ignored, and so are the
+  `L`, `R`, `A` and `T` kept for it. For example, a copy that receives `E;1792001300;s7k2m4`
+  and then a delayed `B` for session `q2w8e5` opened at 1792001000 ignores the `B`: the
+  owner had already ended that session.
 
 ### 10.13 Worked example: a session, out of order, and a catch-up
 
@@ -1850,8 +1870,8 @@ roll by the reserves; its `B` is like those above) to the council:
 | `L;p9x3c1;1;1792002010;LC;1;` | 35 |
 | `W;p9x3c1;1;1792002010;1792002016;item:16812::::::::60:::::::` (Bo, whispered) | 68 |
 | `A;p9x3c1;1;1792002010;1792002017;Bo Marsh;W;warrior;;item:16812::::::::60:::::::;16800` | 94 |
-| `V;p9x3c1;1;1792002010;1792002030;Bo Marsh` (Ana, whispered) | 49 |
-| `V;p9x3c1;1;1792002010;1792002031;Zoé Brûlé` (Dee, whispered) | 53 |
+| `V;p9x3c1;1;1792002010;1792000900;1792002030;Bo Marsh` (Ana, whispered) | 60 |
+| `V;p9x3c1;1;1792002010;1792000900;1792002031;Zoé Brûlé` (Dee, whispered) | 64 |
 | `T;p9x3c1;1;1792002010;1792002033;6;9;2;Ana Vale=Bo Marsh,Dee Holt=Zoé Brûlé` | 86 |
 | `U;1792002040;Rae Quill,Ana Vale` | 39 |
 | `T;p9x3c1;1;1792002010;1792002041;6;9;2;Ana Vale=Bo Marsh` | 64 |
@@ -1860,7 +1880,10 @@ roll by the reserves; its `B` is like those above) to the council:
 Bo wants it, wears the item shown, and won 16800 tonight. (Zoé's own Want it and relay
 are left out.) Ana votes Bo and Dee votes Zoé; the tally also says 6 passed and 9 haven't
 answered, 2 of them without the add-on. Rae takes Dee off the council: Dee's vote stops
-counting at once, and a vote Dee sends after 1792002040 is ignored. Rae awards Bo; a vote
+counting at once, and a vote Dee sends after 1792002040 is ignored. Had Rae put Dee back
+with `U;1792002050;Rae Quill,Ana Vale,Dee Holt`, a vote Dee sent before being taken off
+and arriving only now would still be ignored: it names council 1792000900, before
+1792002050, the `U` that last added Dee. Rae awards Bo; a vote
 or a Want it for call 1792002010 after the `R` is ignored. The award goes to the site as
 any award does (9, 10.4); the votes, the Want it and the Pass never do.
 
