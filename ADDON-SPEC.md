@@ -1522,7 +1522,7 @@ replaces is dropped from the queue, never sent twice:
 | --- | --- |
 | `BFLOOT1` (`O`, `Q`, `H`, `C`, `D`, `P`, `S`) | Held, then sent in order, as today. |
 | `B`, `L`, `R`, `A`, `T` | Held on the loot master's copy. Only the newest per item copy is kept of the listing (`B`), of the call or result (`L`, `R`), of each person's relay (`A`) and of the tally (`T`). Calls need raid chat, which is locked in a fight too, so a new call waits for the end anyway. |
-| `U`, `E` | Held; only the newest `U` is kept. A catch-up answer (`E` and what follows) is built when it is sent, after the fight. |
+| `U`, `E` | Held; only the newest `U` and the newest `E` are kept. A catch-up answer is fed into the queue after the fight, and its `E` is built as it is sent. |
 | `K` | Held with the message it is part of; its chunks go together. |
 | `X`, `W`, `V` | Held on the player's copy; only their newest answer and newest vote per call are kept. |
 | `C` | Held; one at most. |
@@ -1550,18 +1550,23 @@ none, and no session message is sent or applied.
   order the loot master's copy recorded the drops; a number is never reused in a session.
   Every message about a copy names `sid` and `copy`.
 - **Stamps.** `rev`, `call` and `at` are **stamps**: the sender's Unix time in seconds, made
-  strictly increasing for what they order. A sender that has already used this second (or a
-  later one) for that thing uses one more than its last stamp, so a stamp can run a little
-  ahead of the clock but never goes back. **The last stamp of each sequence is saved** with
-  what it orders (a copy's with its session, the council's with the council, a player's
-  with their answers and votes), so a `/reload` or logout continues it, even when the
-  sequence had run ahead of the clock. A sequence whose saved data is lost starts again at
-  the clock plus 60 seconds, ahead of any stamp a sequence reaches in normal use (the loot
-  master's relays are paced and coalesced, 10.6 and 10.10).
+  strictly increasing for what they order. A stamp is given **when the message leaves the
+  queue** (10.6), not when the change is made: the larger of the clock and one more than
+  that sequence's last stamp. A message replaced while it waits never gets one; a refused
+  message keeps its stamp for the retry; a chunked message gets one stamp, when its first
+  chunk goes; a catch-up re-send keeps the stamp it was first sent with.
+  - **Never ahead.** The queue lets out at most one message a second, so a sequence gains
+    at most one stamp a second and is never more than 1 second ahead of the clock.
+  - **Saved.** The last stamp of each sequence is saved with what it orders (a copy's with
+    its session, the council's with the council, a player's with their answers and votes).
+    A sequence whose saved data is lost starts again at the clock plus 2 seconds, which is
+    later than any stamp it gave before, since that was at most 1 second ahead of an
+    earlier clock. This assumes the computer's clock doesn't go back.
   - Every message the loot master sends about one item copy (`B`, `L`, `R`, `A`, `T`)
     carries the copy's `rev`, from one sequence per copy.
   - `U` carries the council's own `rev`. `E` and each session's opening carry an `at`
-    from one more sequence, so a session opened after an `E` has a later `at` than it.
+    from one more sequence: a session's `at` is stamped when its first `B` is sent, so a
+    session whose first `B` goes after an `E` has a later `at` than it.
   - A player's answers (`X`, `W`) carry `at`, one sequence per player per call; votes
     (`V`) their own.
 - **A call** is a roll call, a tie's re-roll or a council request (`L`). Its id (`call`) is
@@ -1587,7 +1592,7 @@ by 9.3. An empty field means "none".
 | `T` | `T;sid;copy;call;rev;passed;waiting;noaddon;votes` | group | **Tally.** The loot master's relay of a council request's votes and counts. Open to the council. |
 | `U` | `U;rev;names` | group | **Council.** The loot master's council, the loot master first. Sent when the loot master sets it (at the start of the raid), on every change, and in each catch-up answer. |
 | `C` | `C` | whisper to the loot master | **Catch-up request**: "send me your sessions" (10.12). |
-| `E` | `E;at;sids` | group | **Live sessions**, the start of a catch-up answer (10.12). |
+| `E` | `E;at;council;sessions` | group | **Sessions summary**: the loot master's live sessions and a digest of each, sent at the end of each catch-up answer and every 2 minutes (10.12). |
 | `P` | `P;reply;version` | group, `GUILD` | **Presence**: "I have the add-on", with its version (10.11). |
 | `K` | `K;msgid;n/N;piece` | as the whole message | **Chunk** `n` of `N` of a longer `B`, `L`, `A`, `T`, `U` or `E`. |
 
@@ -1596,8 +1601,8 @@ Fields:
 - `copy/copies` (`B`): this copy's number and how many copies the session has, so a copy
   that holds fewer knows it missed some.
 - `raid`: the raid code (9.1), or empty when no raid is chosen (awards held as no raid, 2).
-- `at` (`B`): when the session opened; the same in every `B` of a session. It orders
-  sessions and is compared with `E`.
+- `at` (`B`): when the session opened (the stamp its first `B` got); the same in every `B`
+  of a session. It orders sessions and is compared with `E`.
 - `boss`: the boss's name as the snapshot has it (the Trash row's for trash), cut to at most
   64 bytes after escaping, never inside a UTF-8 character or a `%XX`; empty while the drop
   has no boss (11). For people only.
@@ -1635,7 +1640,10 @@ Fields:
 - `council` (`V`): the `rev` of the council (`U`) the voter's copy held when it voted,
   which named the voter. It ties a vote to one spell on the council (10.10).
 - `for` (`V`): the person voted for; empty withdraws the vote.
-- `sids` (`E`): session ids separated by `,`.
+- `council` (`E`): the `rev` of the loot master's current council, or empty with none.
+  `sessions` (`E`): one `sid:digest` per live session, separated by `,`. `digest` is eight
+  lower-case hex digits: the sum, modulo 2³², of the `rev`s that make up the session's
+  current state (10.12).
 - `reply` and `version` (`P`): 10.11.
 - A name that contains `,` or `=` is malformed (a Forever name is letters, a space and
   letters).
@@ -1650,7 +1658,7 @@ UTF-8 character or a `%XX`), with a header of at most 15 bytes, so a chunk is at
 `msgid` is six lower-case letters or digits, chosen by the sender, and `N` is at most 40, so
 a chunked body is at most 6,400 bytes. Worst cases: a council of 40 in `U` about 2,000
 bytes (13 chunks); `T` with 40 votes about 4,050 (26); `B` or `L` naming 40 holders about
-2,100 (14); `A` about 460 (3). An `E` of up to 100 sessions is 700 (5).
+2,100 (14); `A` about 460 (3). An `E` of 100 sessions is about 1,630 (11).
 
 ### 10.9 Who may send each session message
 
@@ -1792,30 +1800,41 @@ for its sessions.
 
 - **Asked** with `C`, whispered to the game-named loot master: at login or `/reload` in a
   group, on joining a group, on dropping an incomplete chunked message from the loot master
-  (no new chunk for 10 seconds; there is no `Q` for session messages), and on seeing a
-  session or a copy it lacks (10.10). A copy sends at most one `C` every 30 seconds.
-- **Answered on the group channel**, so one answer serves everyone who asked: an `E` naming
-  every session the loot master's copy holds that has not ended, then `U`, then, for each
-  item copy, its `B` and its newest `L` or `R`, and for an open council request each `A`
-  and the newest `T`. Open calls go first after `U`, then the other copies, newest session
-  first. Every message carries the `rev` it was last sent with, so a copy that already holds
-  it changes nothing.
+  (no new chunk for 10 seconds; there is no `Q` for session messages), on seeing a
+  session or a copy it lacks (10.10), and on an `E` that differs from what it holds
+  (below). A copy sends at most one `C` every 30 seconds.
+- **Answered on the group channel**, so one answer serves everyone who asked: `U`, then,
+  for each item copy of every session the loot master's copy holds that has not ended, its
+  `B` and its newest `L` or `R`, and for an open council request each `A` and the newest
+  `T`; then an `E` last, as the answer's end. Open calls go first after `U`, then the other
+  copies, newest session first. Every message carries the `rev` it was last sent with, so a
+  copy that already holds it changes nothing.
 - **One at a time.** A request that arrives while an answer waits to start is covered by
   it; one that arrives while an answer is being sent queues one more after it. An answer
   is built in its order when it starts and is fed into the queue as room frees (never more
   than 50 of it waiting at once, so the loot master's other messages keep their turn), until
   every message of it has gone; a request never restarts an answer that is under way. For
-  example, 60 awarded copies in 15 sessions are an `E`, a `U` and 120 messages (each copy's
-  `B` and `R`): 122 in all, about two minutes at one a second, sent in full. A copy that
-  still lacks a session or copy after an answer (a lost message) asks again.
-- **`E`** says "as of `at`, my sessions are these". A copy ends any session of that owner
+  example, 60 awarded copies in 15 sessions are a `U`, 120 messages (each copy's `B` and
+  `R`) and an `E`: 122 in all, about two minutes at one a second, sent in full.
+- **The digest finds what is missing.** A session's current state, on the loot master's
+  copy and on every copy that holds it all, is: each item copy's listing (`B`) and stage
+  (`L` or `R`), and for an open council request each `A` and its `T`. Its `digest` is the
+  sum of those `rev`s. A copy compares each session in an `E` with its own sum (only from
+  what it has accepted; a session it doesn't hold counts as different), and the council
+  `rev` with its own. If any differ, it waits 10 seconds (a message may still be on its
+  way), compares again, and if they still differ asks with `C`. So a single lost message,
+  an `R` or an `A` included, is found even when every listing is present.
+- **`E` on its own.** Besides ending each catch-up answer, the loot master's copy sends an
+  `E` every 2 minutes while it holds any live session, so a copy that missed a message in
+  the normal flow, with nobody asking, finds out within about 2 minutes.
+- **`E`** also says "as of `at`, my sessions are these". A copy ends any session of that owner
   opened at or before `at` that `E` doesn't list. A session opened after `at` is untouched,
   so an `E` that arrives late never ends a new session. A copy keeps the newest `E` of each
   owner (by `at`) and applies it to what arrives later too: a `B` of that owner whose
   session opened at or before that `at` and is not in the list is ignored, and so are the
-  `L`, `R`, `A` and `T` kept for it. For example, a copy that receives `E;1792001300;s7k2m4`
-  and then a delayed `B` for session `q2w8e5` opened at 1792001000 ignores the `B`: the
-  owner had already ended that session.
+  `L`, `R`, `A` and `T` kept for it. For example, a copy that receives
+  `E;1792001305;1792000900;s7k2m4:ab3f1235` and then a delayed `B` for session `q2w8e5`
+  opened at 1792001000 ignores the `B`: the owner had already ended that session.
 
 ### 10.13 Worked example: a session, out of order, and a catch-up
 
@@ -1827,7 +1846,7 @@ message is to the group unless it says whispered.
 | Body | Bytes |
 | --- | --- |
 | `B;s7k2m4;1/2;1792001100;SA0001;1792001100;Lucifron;16805;HR;Ana Vale` | 76 |
-| `B;s7k2m4;2/2;1792001100;SA0001;1792001100;Lucifron;16800;SR;Bo Marsh,Zoé Brûlé` | 89 |
+| `B;s7k2m4;2/2;1792001101;SA0001;1792001100;Lucifron;16800;SR;Bo Marsh,Zoé Brûlé` | 89 |
 | `L;s7k2m4;2;1792001130;SR;1;Bo Marsh,Zoé Brûlé` | 56 |
 | `X;s7k2m4;2;1792001130;1792001134` (Zoé, whispered to Rae) | 40 |
 | `R;s7k2m4;2;1792001190;A;SR;77;Bo Marsh;aw-6k1m4v8z` | 58 |
@@ -1840,7 +1859,7 @@ and Bo wins with 77.
 
 | Arrives | Dee's copy holds for copy 2 | Why |
 | --- | --- | --- |
-| `B` copy 2, rev 1792001100 | listed; stage none | first listing |
+| `B` copy 2, rev 1792001101 | listed; stage none | first listing |
 | `R` copy 2, rev 1792001190 | stage: Bo, `SR`, 77 | newer than the stage (none) |
 | `L` copy 2, rev 1792001130 (late) | unchanged | 1792001130 is lower than the stage's 1792001190: a late roll call never reopens an awarded copy |
 | `R` copy 2, rev 1792001190 again | unchanged | the same `rev`: a repeat |
@@ -1852,15 +1871,19 @@ Rae. Rae's copy answers to the group, in this order:
 
 | Body | Bytes |
 | --- | --- |
-| `E;1792001300;s7k2m4` | 27 |
 | `U;1792000900;Rae Quill,Ana Vale,Dee Holt` | 48 |
 | the two `B` messages above, unchanged | 76, 89 |
 | `R;s7k2m4;1;1792001200;A;HR;;Ana Vale;aw-7f3k2m9q` | 56 |
 | `R;s7k2m4;2;1792001260;N;;;;` | 35 |
+| `E;1792001305;1792000900;s7k2m4:ab3f1235` | 47 |
 
-Cy's copy fills in what it lacked. Dee's copy holds every one of those `rev`s already, so
-nothing changes for it. Had Cy's copy saved a session `q2w8e5` of Rae's from before a loot
-master change, opened before 1792001300, the `E` would end it there.
+The digest `ab3f1235` is 1792001100 + 1792001101 (the listings) + 1792001200 + 1792001260
+(the stages), modulo 2³², in hex. Cy's copy fills in what it lacked and its sum then
+matches. Dee's copy holds every one of those `rev`s already, so nothing changes for it.
+Had Dee's copy missed the undo, its sum would use 1792001190 for copy 2's stage, differ
+from `ab3f1235`, and Dee's copy would ask after 10 seconds. Had Cy's copy saved a session
+`q2w8e5` of Rae's from before a loot master change, opened before 1792001305, the `E`
+would end it there.
 
 **A council request.** Rae sends Magmadar's copy of item 16796 (session `p9x3c1`, an open
 roll by the reserves; its `B` is like those above) to the council:
