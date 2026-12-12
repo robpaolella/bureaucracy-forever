@@ -38,7 +38,7 @@ vi.mock('@/lib/loot-data', () => ({ loadActiveReserves: async () => [], loadLoot
 // The example's tree, with `instance` left out (#293) and `addon` the placeholder (#280).
 const expected = () => ({
   formatVersion: 1, raid: 'cm9xr2k4a0001', code: 'SA0001', env: 'staging',
-  name: 'Molten Core - sample', startsAt: 1792000000, durationMin: 240, generated: 1791990000,
+  name: 'Molten Core - sample', startsAt: 1792000000, durationMin: 240, generated: 1791990000, reservesLockAt: 1791992800,
   addon: { version: '', url: 'https://github.com/robpaolella/bureaucracy-forever-addon/releases/latest' },
   bosses: [
     { id: 'lb_lucifron', name: 'Lucifron', trash: false, items: [16800, 16805] },
@@ -239,6 +239,24 @@ describe('loadSnapshot', () => {
     const snap = (await loadSnapshot('cm9xr2k4a0001', now, { roster: true }))!;
     expect(snap.roster).toEqual([{ user: 'u_bo', char: 'Bo Marsh', role: 'tank', class: 'warrior' }]);
     expect(snap.standby).toEqual([{ user: 'u_cy', char: 'Cy Orchard', role: 'tank', class: 'druid' }]);
+  });
+});
+
+describe('reservesLockAt', () => {
+  it('is 120 minutes before the start, and moves with it', () => {
+    expect(buildSnapshot(sample()).reservesLockAt).toBe(1792000000 - 7200);
+    const moved = sample();
+    moved.raid.startsAt = new Date((1792000000 + 3600) * 1000);
+    expect(buildSnapshot(moved).reservesLockAt).toBe(1792000000 + 3600 - 7200);
+  });
+
+  it('equals the start with OPEN_UNTIL_START on', () => {
+    vi.stubEnv('OPEN_UNTIL_START', 'true');
+    try {
+      expect(buildSnapshot(sample()).reservesLockAt).toBe(1792000000);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 

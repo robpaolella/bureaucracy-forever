@@ -15,7 +15,7 @@ import { isStagingDeployment } from '@/lib/deploy-env';
 import { loadActiveReserves, loadLootTable } from '@/lib/loot-data';
 import { buildRaidRows, rosterLists, type RosterEntry } from '@/lib/raid-rows';
 import { MAIN_CHARACTER } from '@/lib/signup-character';
-import { hrBlocked, winLimitOf, type HrAward, type LootMethod, type ReserveKind, type WinLimits } from '@/lib/loot-rules';
+import { hrBlocked, reservesLockAt, winLimitOf, type HrAward, type LootMethod, type ReserveKind, type WinLimits } from '@/lib/loot-rules';
 
 export type SnapshotHolder = { user: string; char: string; kind: ReserveKind; trial: boolean; blocked?: 'win-limit'; class?: WowClass };
 /** `encounter` is the game's encounter id; absent for Trash and for a boss the table doesn't know (section 3.1). */
@@ -34,6 +34,8 @@ export type Snapshot = {
   /** The raid template's in-game instance id; absent when it has none (section 3.1). */
   instance?: number;
   generated: number;
+  /** When the raid's reserves lock, Unix seconds (section 3.1). */
+  reservesLockAt: number;
   addon: { version: string; url: string };
   bosses: SnapshotBoss[];
   /** Item ids as string keys; the text writes them as integer keys. */
@@ -115,6 +117,7 @@ export function buildSnapshot(input: SnapshotInput): Snapshot {
     durationMin: raid.durationMin,
     ...(raid.instance ? { instance: raid.instance } : {}),
     generated: seconds(now),
+    reservesLockAt: seconds(reservesLockAt(raid.startsAt)),
     addon: { ...(input.addon ?? ADDON_PLACEHOLDER) },
     bosses: input.bosses.map((b) => {
       const encounter = b.trash ? undefined : encounterId(raid.instance, b.name);

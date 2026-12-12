@@ -151,4 +151,10 @@ describe('snapshot text', () => {
     expect(text).toContain('role="tank",class="warrior"');
     expect(read(text)).toMatchObject({ officers: ['Ana Vale', 'Bo Marsh'] });
   });
+
+  it('writes reservesLockAt as an integer after generated, and reads it back', () => {
+    const text = snapshotTable(buildSnapshot(sample()));
+    expect(text).toContain('generated=1791990000,reservesLockAt=1791992800,addon=');
+    expect(read(text)).toMatchObject({ reservesLockAt: 1791992800 });
+  });
 });
