@@ -12,8 +12,8 @@ add-on and helper that have not shipped, so no old reader exists and `formatVers
 stays 1. Once either ships, a change like this bumps it.
 
 **Format version: 1.** Sections 1–8 (part A) cover identity, the reserve snapshot,
-operations and the helper API. Sections 9–12 (part B) cover the raid chat line, officer
-sync messages, boss attribution and copy-out text.
+operations and the helper API. Sections 9–12 (part B) cover the raid chat line, hidden
+messages (officers' sync and the loot session), boss attribution and copy-out text.
 
 Words: **site** is this app; **add-on** runs inside the game; **helper** runs on an
 officer's computer and moves data between the two; **officer** is a member whose Discord
@@ -130,8 +130,8 @@ rule here compares a name.
   add-on counts as an officer here: the chooser is picked among the people running the
   add-on, and the snapshot's `officers` list (3.1) is not used for it (a member's copy
   has no snapshot, and the loaded raid may differ). `officers` decides only who may send
-  hidden messages (section 10). Each add-on knows who runs the add-on from the `P`
-  messages of section 10, so copies whose snapshots carry the same officers reach the same answer without a race (copies whose lists differ, 10.2a, can keep different rosters and so choose differently; the `S` rule then makes the later choice win everywhere); it waits **5
+  hidden messages (section 10). Each add-on knows who runs the add-on from the officers' `P`
+  messages (`BFLOOT1`, 10.4; a member's copy sends none, so it is never counted), so copies whose snapshots carry the same officers reach the same answer without a race (copies whose lists differ, 10.2a, can keep different rosters and so choose differently; the `S` rule then makes the later choice win everywhere); it waits **5
   seconds** after entering the instance or joining the group for them before it asks.
   If the chooser leaves the group or logs out with the question open, the rule is run
   again and the new chooser asks when their player is in the instance.
@@ -1028,6 +1028,33 @@ it doesn't know:
   only after the helper release from helper#139 is out.
 - Discord bot: none (`SYNC-SPEC.md` is unchanged).
 
+The loot session, council and presence messages (10.6–10.14), and the amended 10, 10.2a
+and 10.4, from site#769. Only the add-on builds them:
+- Add-on (`bureaucracy-forever-addon`), under https://github.com/robpaolella/bureaucracy-forever-addon/issues/206:
+  - https://github.com/robpaolella/bureaucracy-forever-addon/issues/224: the `BFSESS1`
+    prefix, encoding and decoding every kind but the council's, `K` chunks, the sender
+    rules of 10.9, revisions (10.10) and holding in boss fights (10.6).
+  - https://github.com/robpaolella/bureaucracy-forever-addon/issues/242: sending and keeping
+    the session (`B`, `L`, `R`, `X`), the catch-up (`C`, `E`, 10.12) and the loot master
+    change (10.10).
+  - https://github.com/robpaolella/bureaucracy-forever-addon/issues/243: presence on the
+    group and `GUILD` channels with its limits (10.11), and members' update notice.
+  - https://github.com/robpaolella/bureaucracy-forever-addon/issues/225: the council (`U`),
+    council requests (`L` mode `LC`), Want it (`W`) and the relay of who wants it (`A`).
+  - https://github.com/robpaolella/bureaucracy-forever-addon/issues/253: votes (`V`), the
+    tally (`T`), the council change rule (10.10) and the council award.
+  - Screens that show them: https://github.com/robpaolella/bureaucracy-forever-addon/issues/232
+    (members' Loot, Roll and Pass), https://github.com/robpaolella/bureaucracy-forever-addon/issues/233
+    (council voting), https://github.com/robpaolella/bureaucracy-forever-addon/issues/229
+    and https://github.com/robpaolella/bureaucracy-forever-addon/issues/248 (who has the
+    add-on, in the loot list and the council picker), and
+    https://github.com/robpaolella/bureaucracy-forever-addon/issues/201 (the Group section's
+    guild-wide presence).
+- Helper (`bureaucracy-forever-helper`): none. It never sees hidden messages, and the
+  add-on keeps its saved session data within 8.3's limits (10.14).
+- Site: none. Nothing from a session reaches it; awards arrive as before.
+- Discord bot: none (`SYNC-SPEC.md` is unchanged).
+
 ## 8. Parsing
 
 **Every format is parsed as data and never executed.** No reader may hand text to
@@ -1292,19 +1319,29 @@ An award with no winner (91 bytes, 91 characters):
 Felheart Gloves -> disenchant/bank <BF1;A;SA0001;aw-5q8r2t4v;16805;ifron;DISENCHANT_BANK;;>
 ```
 
-## 10. Officer sync messages
+## 10. Hidden messages
 
-Officers' add-ons share what they record through hidden add-on messages, so all of them
-hold one set of awards (and a second officer can take over). Hidden messages are
-limited to 255 bytes; this section counts the prefix `BFLOOT1` and its separator
-within that limit. They use the group's add-on channel (`RAID` in a raid group, `PARTY` in a party), except where a whisper is
-named. A message with a higher prefix number is ignored with a notice that the add-on
-needs updating.
+Copies of the add-on talk through hidden add-on messages, in two families with their own
+prefixes:
 
-An add-on accepts messages only from members of the group. Whether it can also check
-that a sender is an officer depends on its snapshot's `officers` list (3.1); 10.2a sets
-the rules. The site's sender check (section 7.2) stays the authority when the records
-are uploaded.
+- **Officers' sync** (`BFLOOT1`, 10.1–10.5): officers' add-ons share what they record, so
+  all of them hold one set of awards (and a second officer can take over).
+- **The loot session** (`BFSESS1`, 10.6–10.14): every copy, members' included, learns each
+  boss's drops, roll calls and results from the loot master, answers them, votes on the
+  loot council, and says it has the add-on (presence).
+
+Hidden messages are limited to 255 bytes; this section counts the prefix (`BFLOOT1` or
+`BFSESS1`) and its separator within that limit. They use the group's add-on channel
+(`RAID` in a raid group, `PARTY` in a party), except where a whisper is named, and except
+presence, which also uses the `GUILD` channel (10.11). A message with a higher prefix
+number is ignored with a notice that the add-on needs updating (10.14 for `BFSESS`).
+
+An add-on accepts messages only from members of the group, except presence on the
+`GUILD` channel (10.11). For `BFLOOT1`, whether it can also check that a sender is an
+officer depends on its snapshot's `officers` list (3.1); 10.2a sets the rules. The loot
+session's messages are checked by role (the loot master, the person answering, the
+council), never by that list (10.9). The site's sender check (section 7.2) stays the
+authority when records are uploaded.
 
 ### 10.1 Operation text
 
@@ -1325,7 +1362,8 @@ copy-out header (12).
 
 ### 10.2 Messages
 
-Body (after the prefix and a tab), fields separated by `;`:
+The officers' sync messages, prefix `BFLOOT1`. Body (after the prefix and a tab), fields
+separated by `;`:
 
 | Message | Body | Meaning |
 | --- | --- | --- |
@@ -1334,7 +1372,7 @@ Body (after the prefix and a tab), fields separated by `;`:
 | `H` | `H;raid;version;count;digest` | "Here is what I hold." Sent when an add-on loads the raid's snapshot, joins the group, or reloads. Also whispered in answer to a `P;1`. |
 | `C` | `C;reqid;raid;n/N;piece` | Catch-up request: the ids the sender holds (comma-separated), chunked like `O`. |
 | `D` | `D;reqid;count` | End of a reply to `C`: `count` operations were sent. |
-| `P` | `P;reply` | "I run the add-on." Carries no raid. `reply` is `1` (broadcast, please answer) or `0` (an answer). |
+| `P` | `P;reply` | "I run the add-on", from an officer's copy (presence for every copy is the loot session's `P`, 10.11). Carries no raid. `reply` is `1` (broadcast, please answer) or `0` (an answer). |
 | `S` | `S;choice;at;by` | The group's raid selection (2.1). Carries no raid. |
 
 - `msgid` and `reqid` are six lower-case letters or digits, chosen by the sender.
@@ -1349,6 +1387,10 @@ Body (after the prefix and a tab), fields separated by `;`:
   operation id the add-on holds for the raid. `count` is how many.
 
 ### 10.2a Who may send each message
+
+These rules cover the `BFLOOT1` kinds (`O`, `Q`, `H`, `C`, `D`, `P`, `S`); officers' copies
+still accept these only from officers. The loot session's `BFSESS1` kinds are decided by
+role on every copy, officers' included, and never by this list (10.9).
 
 An officer's copy decides by the `officers` list (3.1) of the raid snapshot a message
 belongs to. **The sender is the name the game reports for the message** (the `sender` of
@@ -1370,12 +1412,12 @@ rules, the safe fallback).
 | `H`, `C`, `D`, `P`, `Q`, `S` | the sender is on the list |
 
 - A copy with **no snapshot** (a guild member's copy, or an officer's with no raid
-  loaded) never sends `O`, `H`, `C`, `D`, `P`, `Q` or `S`, and ignores them when
-  received.
+  loaded) never sends a `BFLOOT1` message (`O`, `H`, `C`, `D`, `P`, `Q` or `S`), and
+  ignores them when received. It still sends and receives the loot session's `BFSESS1`
+  messages (10.6–10.14), presence included.
 - A snapshot with **no list** (absent or empty) keeps today's rules for its raid: any
   group member's message is accepted.
-- The loot session and council messages that members' copies will use are specified
-  later, in site issue https://github.com/robpaolella/bureaucracy-forever/issues/769.
+- The loot session and council messages that members' copies use are in 10.6–10.14.
 
 ### 10.3 Chunking
 
@@ -1388,6 +1430,9 @@ then drops the partial message; a catch-up (below) covers what was dropped. Rece
 a chunk twice changes nothing.
 
 ### 10.4 Convergence
+
+How officers' copies converge through `BFLOOT1`. The loot session's own rules are in
+10.10 and 10.12.
 
 - When an add-on makes an operation it sends it as `O` messages to the group.
 - Operations are idempotent and keyed by `id`, with the arrival rules of 4.2 applied by
@@ -1403,7 +1448,7 @@ a chunk twice changes nothing.
   messages to the requester with `author` set to the original author, then a `D`. I never
   re-forward an operation I merely received unprompted, so a message cannot loop.
 - Duplicates from several officers replying to one `C` are harmless (idempotent).
-- **Who runs the add-on (`P`).** `H` is per raid and ignored for a raid the receiver has
+- **Which officers run the add-on (`P`).** `H` is per raid and ignored for a raid the receiver has
   not loaded, so it cannot say who runs the add-on. An add-on broadcasts `P;1` to the
   group when it joins the group, reloads or logs in while in a group, and the roster is
   the senders it has seen. An add-on answers every `P;1`, even from a name it has
@@ -1414,8 +1459,10 @@ a chunk twice changes nothing.
   a whispered `H` only sets off a `C` (above), never another `P`. A name leaves the roster when it leaves the group. The
   chooser rule (2.1) runs on this roster, the loot master and the raid leader as the
   game reports them. The `P` text carries no raid. An add-on with no raid loaded neither
-  sends nor acts on `P` (10.2a), so an officer must have loaded a raid to take part and
-  be chosen; the add-on tells such an officer to load one.
+  sends nor acts on this `P` (10.2a), so an officer must have loaded a raid to take part and
+  be chosen; the add-on tells such an officer to load one. This `P` is the officers' own
+  handshake on the group channel only; every copy's presence, members' included and on the
+  `GUILD` channel too, is the loot session's `P` (10.11).
 - **The selection (`S`).** `choice` is a raid code (9.1), or `-` for "not a guild run";
   `at` is the sender's time in seconds; `by` is the officer who chose, as "First Last"
   (escaped by 9.3). It is broadcast to the group when chosen, and whispered to a
@@ -1444,6 +1491,502 @@ O;k4m8q2;2/2;SA0001;Zoé Brûlé;y from the keyboard and Bo was next in line.;Zo
 
 The first message is 201 bytes, the second 109. If only the first arrived, the receiver
 whispers `Q;k4m8q2;2` after 10 seconds and the sender repeats chunk 2.
+
+### 10.6 Sending, for both prefixes
+
+What WoW Forever does with hidden messages, from BF Probe v7 part two (client 1.60.1.71346,
+section 6 of https://github.com/robpaolella/bureaucracy-forever-addon/issues/206#issuecomment-7660497728):
+
+- **Burst:** out of a fight the game sends 10 messages at once, then **refuses** the rest
+  with `AddonMessageThrottle`; it does not queue them.
+- **Boss fight:** from the pull until the boss dies every send is **refused** with
+  `AddOnMessageLockdown`, to the group and as a whisper alike; the game does not hold them.
+- **After the kill:** group and whisper messages work, and a whisper and a group message
+  sent together can arrive in **either order**.
+- **Guild, not grouped:** a hidden message on the `GUILD` channel reached a guild member not
+  in a group (checked; https://github.com/robpaolella/bureaucracy-forever-addon/issues/278).
+- **Not measured:** a full raid's burst
+  (https://github.com/robpaolella/bureaucracy-forever-addon/issues/237, item 7), any
+  `GUILD`-channel burst or throttle, and whether the limits lift after a wipe as they do
+  after a kill. The limits below are set low for that reason.
+
+So every copy sends both prefixes through **one queue**, the one its hub already keeps for
+`BFLOOT1`: one message a second, a refused message tried again after 5 seconds rather than
+dropped, at most 100 waiting, and emptied when the player leaves the group.
+From `ENCOUNTER_START` to `ENCOUNTER_END` the queue is **held**, for every kind, and sent
+at that pace after the fight; a send refused after `ENCOUNTER_END` (a wipe included) is
+tried again like any refused send. While held, a loot session message that a newer one
+replaces is dropped from the queue, never sent twice:
+
+| Kind | In a boss fight |
+| --- | --- |
+| `BFLOOT1` (`O`, `Q`, `H`, `C`, `D`, `P`, `S`) | Held, then sent in order, as today. |
+| `B`, `L`, `R`, `A`, `T` | Held on the loot master's copy. Only the newest per item copy is kept of the listing (`B`), of the call or result (`L`, `R`), of each person's relay (`A`) and of the tally (`T`). Calls need raid chat, which is locked in a fight too, so a new call waits for the end anyway. |
+| `U`, `E` | Held; only the newest `U` and the newest `E` are kept. A catch-up answer is fed into the queue after the fight, and its `E` is built as it is sent. |
+| `K` | Held with the message it is part of; its chunks go together. |
+| `X`, `W`, `V` | Held on the player's copy; only their newest answer and newest vote per call are kept. |
+| `C` | Held; one at most. |
+| `P` | Held; only the newest per channel (group, `GUILD`) is kept. |
+
+Nothing in 10.7–10.13 relies on order of arrival: revisions make a late, repeated or
+reordered message harmless.
+
+### 10.7 The loot session
+
+A **loot session** is the drops of one corpse (a boss, or a trash pack), from the moment the
+loot master takes them. The game-named **loot master** is the master looter the game
+reports (`C_PartyInfo.GetLootMethod`), as a bare "First Last"; with master loot off there is
+none, and no session message is sent or applied.
+
+- **Who runs it.** Only the loot master's copy sends the session's own messages (`B`, `L`,
+  `R`, `A`, `T`, `U`, `E`), and only while it is in officer mode (it needs the snapshot's
+  reserves, and its awards still travel as operations, 10.4). It sends none in practice mode
+  or when the group is not a guild run (2.1). Its own player's answers and vote are applied
+  in its copy and never sent.
+- **Session id** (`sid`): six lower-case letters or digits, chosen by the loot master's copy
+  when it opens the session. A session is known by its owner (the loot master who sent it)
+  and its `sid`.
+- **Item copy** (`copy`): each copy of a drop in the session has a number, 1 to 40, in the
+  order the loot master's copy recorded the drops; a number is never reused in a session.
+  Every message about a copy names `sid` and `copy`.
+- **Stamps.** `rev`, `call` and `at` are **stamps**: the sender's Unix time in seconds, made
+  strictly increasing for what they order. A stamp is given **when the message leaves the
+  queue** (10.6), not when the change is made: the larger of the clock and one more than
+  that sequence's last stamp. A message replaced while it waits never gets one; a refused
+  message keeps its stamp for the retry; a chunked message gets one stamp, when its first
+  chunk goes; a catch-up re-send keeps the stamp it was first sent with.
+  - **Never more than 1 second ahead.** A message is never sent with a stamp more than 1
+    second ahead of the sender's clock: one that would be waits at the head of the queue
+    until the clock allows it. The queue lets out at most one message a second, so this
+    wait is rare.
+  - **Saved.** The last stamp of each sequence is saved with what it orders (a copy's with
+    its session, the council's with the council, a player's with their answers and votes).
+    A sequence whose saved data is lost gives its next stamp as the clock plus 2 seconds,
+    which is later than any stamp it gave before (each was at most 1 second ahead of an
+    earlier clock), and sends it once the rule above allows (about a second later). Stamps
+    then keep increasing, and the 1-second rule holds for every stamp sent. This assumes
+    the computer's clock doesn't go back.
+  - Every message the loot master sends about one item copy (`B`, `L`, `R`, `A`, `T`)
+    carries the copy's `rev`, from one sequence per copy.
+  - `U` carries the council's own `rev`. `E` and each session's opening carry an `at`
+    from one more sequence: a session's `at` is stamped when its first `B` is sent, so a
+    session whose first `B` goes after an `E` has a later `at` than it.
+  - A player's answers (`X`, `W`) carry `at`, one sequence per player per call; votes
+    (`V`) their own.
+- **A call** is a roll call, a tie's re-roll or a council request (`L`). Its id (`call`) is
+  that `L`'s `rev`. A call stays open until the copy's next `L` or `R`.
+- **Kept where.** Every copy keeps the sessions it receives, saved through `/reload`, until
+  its player leaves the group (the add-on's saved data, 10.14); a copy that logs in out of a
+  group starts with none. The loot master's copy keeps its own the same way.
+- **At most 100 live sessions** per loot master. When the loot master's copy opens a 101st,
+  it **retires** the oldest session whose copies all have a result (`R` with outcome `A`);
+  if none qualifies, the oldest session. A retired session is ended (10.10): the next `E`
+  leaves it out, so every copy ends it and keeps showing its listings and results as
+  history, and no message for it is sent or applied again. Its awards are unaffected. This
+  keeps every `E` within its size (10.8).
+
+### 10.8 Session messages
+
+Prefix `BFSESS1`. Body (after the prefix and a tab), fields separated by `;`, each escaped
+by 9.3. An empty field means "none".
+
+| Message | Body | Channel | Meaning |
+| --- | --- | --- | --- |
+| `B` | `B;sid;copy/copies;rev;raid;at;boss;item;answer;names` | group | **Drops.** One item copy of the session and its answer from the reserves. Sent for each copy when the loot master takes the drops, and again (higher `rev`) when the copy's boss or answer changes. |
+| `L` | `L;sid;copy;rev;mode;round;names` | group | **Call.** A roll call, a tie's re-roll, or a request to the loot council. Opens a call whose id is this `rev`. |
+| `R` | `R;sid;copy;rev;outcome;method;roll;winner;key` | group | **Result.** The award, an undo or a reassignment. Closes any open call. |
+| `X` | `X;sid;copy;call;at` | whisper to the loot master | **Pass**, for a call the sender may answer. |
+| `W` | `W;sid;copy;call;at;worn` | whisper to the loot master | **Want it**, for a council request, with what the sender wears in that item's slot or slots. |
+| `A` | `A;sid;copy;call;rev;name;answer;class;reserve;worn;won` | group | **Who wants it.** The loot master's relay of one person's Want it (or a person it added by hand) for a council request. |
+| `V` | `V;sid;copy;call;council;at;for` | whisper to the loot master | **Vote** by a council member. Changeable until the award. |
+| `T` | `T;sid;copy;call;rev;council;passed;waiting;noaddon;votes` | group | **Tally.** The loot master's relay of a council request's votes and counts. Open to the council. |
+| `U` | `U;rev;members` | group | **Council.** The loot master's council, the loot master first, each with when they were last added. Sent when the loot master sets it (at the start of the raid), on every change, and in each catch-up answer. |
+| `C` | `C` | whisper to the loot master | **Catch-up request**: "send me your sessions" (10.12). |
+| `E` | `E;at;council;sessions` | group | **Sessions summary**: the loot master's live sessions and a digest of each, sent at the end of each catch-up answer and every 2 minutes (10.12). |
+| `P` | `P;reply;version` | group, `GUILD` | **Presence**: "I have the add-on", with its version (10.11). |
+| `K` | `K;msgid;n/N;piece` | as the whole message | **Chunk** `n` of `N` of a longer `B`, `L`, `A`, `T`, `U` or `E`. |
+
+Fields:
+
+- `copy/copies` (`B`): this copy's number and how many copies the session has, so a copy
+  that holds fewer knows it missed some.
+- `raid`: the raid code (9.1), or empty when no raid is chosen (awards held as no raid, 2).
+- `at` (`B`): when the session opened (the stamp its first `B` got); the same in every `B`
+  of a session. It orders sessions and is compared with `E`.
+- `boss`: the boss's name as the snapshot has it (the Trash row's for trash), cut to at most
+  64 bytes after escaping, never inside a UTF-8 character or a `%XX`; empty while the drop
+  has no boss (11). For people only.
+- `item`: the game item id, decimal, at most 7 digits.
+- `answer` (`B`): what the reserves say, as the add-on resolves the drop (3.1, spending):
+  `HR` with `names` the hard-reserve holders who still count (one name: theirs without a
+  roll; several: they roll), `SR` with the soft-reserve holders who roll, or `OPEN` (an open
+  roll, `names` empty). Trial and blocked holders are left out. Loot council is not an
+  answer from the reserves: it is the loot master's choice, shown by a call with mode `LC`.
+- `names`: "First Last" names separated by `,`. In `L`, empty means everyone in the group.
+- `members` (`U`): one `name=since` per council member, separated by `,`; `since` is the
+  `rev` of the `U` that last added them (for a member on since the first, that `U`'s).
+- `mode` (`L`): `HR` or `SR` (a roll-off among `names`), `OPEN` (everyone rolls), `LC`
+  (everyone in the group may answer Want it or Pass). `round` is 1 for the first call and
+  one more for each tie's re-roll, whose `names` are the tied players; at most 99.
+- `outcome` (`R`): `A`, awarded, with `method`, `roll` and `winner` as 9.2 has them (a
+  `LootMethod`; `roll` 1–100 or empty, always empty for `LOOT_COUNCIL`; `winner` empty for
+  `DISENCHANT_BANK`) and `key` the award's key (at most 24 characters, 9.1a). A
+  reassignment is a new `A` (the replacement's new key). `N`, no result and no open call: an
+  undo, or a call the loot master ended without an award; `method`, `roll`, `winner` and
+  `key` are empty.
+- `call` (`X`, `W`, `A`, `V`, `T`): the call being answered or relayed.
+- `worn` (`W`, `A`): up to two items, separated by `,`: what the player wears in the item's
+  slot, or both slots for a ring, a trinket or a weapon. Each is the item link's
+  `item:...` part (the text between `|H` and `|h`), at most 100 bytes; a longer one is sent
+  as `item:<id>` alone. Empty when nothing is worn there or, for `A`, when the person was
+  added by hand. What follows the id is the game's and is not checked for WoW Forever; a
+  reader uses the id and hands the rest to the game.
+- `name` (`A`): the person. `answer` (`A`): `W` wants it, `H` added by hand by the loot
+  master (someone without the add-on), `-` no longer (they passed after wanting it, or the
+  loot master took them off). `class` is a class of 3.1, or empty. `reserve` is their `HR`
+  or `SR` on this item, or empty. `won` is the item ids of their awards this raid that are
+  not voided, separated by `,`, the latest 20 at most.
+- `council` (`T`): the `rev` of the council (`U`) the loot master held when it built the
+  tally; only that council's members' votes are in it (10.10).
+- `passed`, `waiting`, `noaddon` (`T`): how many answered Pass, how many the request still
+  waits on, and how many of those have no add-on (by presence, 10.11), each 0–40. `votes` is
+  `voter=person` pairs separated by `,`, one for each council member whose vote counts.
+- `council` (`V`): the `rev` of the council (`U`) the voter's copy held when it voted,
+  which named the voter. It ties a vote to one spell on the council (10.10).
+- `for` (`V`): the person voted for; empty withdraws the vote.
+- `council` (`E`): the `rev` of the loot master's current council, or empty with none.
+  `sessions` (`E`): one `sid:digest` per live session, separated by `,`. `digest` is eight
+  lower-case hex digits: the sum, modulo 2³², of the `rev`s that make up the session's
+  current state (10.12).
+- `reply` and `version` (`P`): 10.11.
+- A name that contains `,` or `=` is malformed (a Forever name is letters, a space and
+  letters).
+
+**Sizes.** A name is at most 49 bytes (12 + 1 + 12 two-byte letters, as 9.1a). Counted with
+the prefix and its separator (8 bytes), the kinds that are never chunked fit 255 at their
+worst: `P` 44 bytes (a 32-byte version), `C` 9, `X` 41, `V` 102, `R` 127 (a 15-character
+method, a 24-character key), `W` 243 (two 100-byte items). `B`, `L`, `A`, `T`, `U` and `E`
+carry lists, so they are sent whole when the whole body fits in 247 bytes and otherwise as
+`K` chunks: the body is cut into pieces of at most 160 bytes by 10.3's rule (never inside a
+UTF-8 character or a `%XX`), with a header of at most 15 bytes, so a chunk is at most 183.
+`msgid` is six lower-case letters or digits, chosen by the sender, and `N` is at most 40, so
+a chunked body is at most 6,400 bytes. Worst cases: a council of 40 in `U` about 2,450
+bytes (16 chunks); `T` with 40 votes about 4,060 (26); `B` or `L` naming 40 holders about
+2,100 (14); `A` about 460 (3). `E` lists at most 100 live sessions (10.7): about 1,630
+bytes (11 chunks).
+
+### 10.9 Who may send each session message
+
+**The sender is the name the game reports for the message** (the `sender` of
+`CHAT_MSG_ADDON`, as a bare "First Last"), never a name inside it: no session message names
+its own sender. A message that fails its rule is ignored and logged, never shown. These
+rules hold on every copy, officers' included: the `officers` list (3.1) plays no part in
+them, because the loot master, the answering player and the council are what the game and
+the loot master say, and nothing in a session ever becomes an award operation (10.14).
+
+| Message | Acted on only if |
+| --- | --- |
+| `B`, `L`, `R`, `A`, `T`, `E` | it came on the group channel from the game-named loot master, and (except `E`) its session is owned by that sender and not ended (10.10) |
+| `U` | it came on the group channel from the game-named loot master |
+| `K` | it came from the game-named loot master; the whole message must be a `B`, `L`, `A`, `T`, `U` or `E`, and is then checked as that kind. A chunk from anyone else is ignored before it is kept. |
+| `X` | it was whispered to this copy, whose player is the loot master; the sender is in the group and may answer the call: named in it, or anyone in the group for an `OPEN` or `LC` call; `call` is the copy's open call |
+| `W` | as `X`, and the call's mode is `LC` |
+| `V` | it was whispered to the loot master's copy; the sender is on that loot master's council now and in the group, and `council` is at or after the `U` that last added them (10.10); `call` is the copy's open `LC` call; `for` is a person who wants it (an `A` answer of `W` or `H`), or empty |
+| `C` | it was whispered to the loot master's copy by a group member; at most one is answered per sender every 30 seconds |
+| `P` | on the group channel: the sender is in the group. On the `GUILD` channel: any sender, since the game delivers it only from members of the player's guild (10.11). A `P` that arrives as a whisper is ignored. |
+
+Who may send, in short: the game-named loot master alone sends drops, calls, results, the
+council, the relay (`A`, `T`) and the live sessions; each player answers (`X`, `W`) only
+for themselves; only council members vote; any copy in the group sends presence to the
+group and `C`; any guild member sends presence on `GUILD`.
+
+### 10.10 Applying session messages
+
+**Revisions.** A copy keeps, for each item copy, the `rev` of the listing (`B`) it holds,
+and the `rev` of its stage (the newest `L` or `R`):
+
+- A `B` with a higher `rev` than the listing's replaces it; with the same or a lower one it
+  changes nothing.
+- An `L` or `R` with a higher `rev` than the stage's replaces it; otherwise nothing
+  changes. So a result is never undone by a late roll call, and a repeated message changes
+  nothing.
+- An `A` replaces that person's entry for its call if its `rev` is higher; a `T` replaces
+  its call's tally if its `rev` is higher. A council change never edits a held tally:
+  which of its votes are shown is worked out afresh from the newest `U` and `T` held
+  (below), so the order they arrive in doesn't matter. An `A` or `T` for a call that is not open is kept
+  only while its `call` is higher than the stage's `rev` (its `L` has not arrived yet) and
+  applies when it does; otherwise it is ignored.
+- A `U` with a higher `rev` than the council held replaces it.
+- An `L`, `R`, `A` or `T` for a copy with no listing yet is kept, by the rules above, and
+  takes effect once its `B` arrives and is accepted (a `B` passes only if its session has
+  not ended, the `E` rule of 10.12 included); a copy that sees a session it lacks a `B`
+  for, or fewer copies than `copies`, asks for a catch-up (10.12).
+- On the loot master's copy, a player's answer (`X` or `W`) replaces their earlier one for
+  that call if its `at` is higher, and a vote replaces their earlier vote the same way. A
+  Want it after a Pass, or a Pass after a Want it, is the newer answer.
+
+**Calls and answers.** A copy offers Roll and Pass for an `HR`, `SR` or `OPEN` call its
+player may answer, and Want it and Pass for an `LC` call (members' screens: add-on design
+C). Rolls are the game's `/roll` lines, read by the loot master's copy as today; a Pass
+marks the player passed in that roll-off, and a roll they make after it still counts. An
+`R`, or a newer `L`, closes the call: later answers and votes for it are ignored. When a
+person's Want it becomes `-`, votes for them stop counting and their voters may vote again.
+The loot master usually awards to the most votes and decides a tie; votes are advice, and
+the `R` is the decision.
+
+**The loot master changes.** When the game names a different loot master, or master loot
+goes off, every copy **ends** the sessions the previous one owns:
+
+- their open calls close (no Roll, Pass or Want it is asked for them any more), each copy's
+  listing and any result already received stay on show, and no later message for them is
+  applied, even if their owner becomes loot master again;
+- the previous owner's copy ends them too and sends nothing more for them. Copies it still
+  holds unawarded are handed out by the award path, which needs no session (its chat line,
+  9, and its `O` messages, 10.4); if it becomes loot master again it opens a new session for
+  them;
+- the new loot master's copy does not take the sessions over: the items are in the previous
+  loot master's bags, and only the holder can trade them;
+- answers and votes held for those sessions are dropped, and the council clears: it is the
+  loot master's own, and the new one sends theirs (`U`).
+
+A copy that was offline or reloading at the change ends them when it next looks: at login
+or `/reload` it ends every saved session whose owner is not the game-named loot master, and
+an `E` (10.12) ends the owner's sessions it doesn't list.
+
+**The council changes** (a newer `U`):
+
+- **Taken off:** from that `U`, the member's votes stop counting on every open council
+  request, the ones they already gave included. The loot master's copy sends a fresh `T`
+  (built under that `U`) for every open council request straight after each `U`. Their own
+  copy stops showing the votes. Put back on, they vote again: no old vote returns, neither
+  through a late `V` (below) nor through a late `T` (next point).
+- **Which votes a copy shows.** From the newest `T` it holds for a request and the newest
+  `U`, a copy shows a vote only if the voter is on that `U` and their `since` there is at
+  or before the `T`'s `council`. A vote from before the voter was last added is therefore
+  never shown, and a valid vote is hidden only until the `U` that names its voter arrives.
+  This is worked out again whenever a newer `U` or `T` arrives, so it ends the same in any
+  order: once a copy holds the loot master's newest `U` and `T` (the digest and catch-up of
+  10.12 see to that), it shows exactly the loot master's tally.
+  The loot master's copy keeps, for each council member, the `rev` of the `U` that last
+  added them, and counts a `V` only if its `council` is at or after it. So a vote sent
+  before a member was taken off and put back, arriving late, is ignored.
+- **Added:** they may vote on the open requests from then on.
+- The loot master is always on the council and cannot be taken off. A council member who
+  leaves the group counts as taken off until they rejoin, and then votes again.
+- An award already made is unaffected: votes are not kept once the `R` is sent.
+
+### 10.11 Presence
+
+Every copy, members' and officers', says it has the add-on with `P;reply;version`. One kind
+serves both channels and the guild-wide ask: a `GUILD` `P;1` *is* the ask.
+
+- `reply` is `1` (please answer) or `0` (an answer, never answered).
+- `version` is the add-on's version as its files name it, at most 32 bytes of letters,
+  digits, `.`, `+` and `-`, starting with a dotted number (`2.0.0`, `2.1.0-rc1`). Versions
+  compare as dotted numbers, any suffix ignored (the rule the add-on uses for the
+  snapshot's `addon.version`). A `P` whose version cannot be read is dropped and logged.
+
+**On the group channel.**
+- Sent `P;1` at login or `/reload` while in a group, and on joining a group.
+- On another copy's `P;1`, a copy answers `P;0` to the group after a random 2–5 seconds.
+  One answer covers every `P;1` heard before it goes, and a copy sends at most one group
+  `P` every 10 seconds.
+- Each copy keeps who in the group has the add-on and their version; a name leaves the list
+  when it leaves the group, and the list clears when the player leaves the group.
+- The loot master's copy shows who is out of date: a version older than its own. A
+  member's copy raises the update notice when the **game-named loot master's** version is
+  newer than its own, once per version; a version from anyone else never raises it.
+
+**On the `GUILD` channel** (checked on WoW Forever, 10.6: "Guild, not grouped"):
+- Sent `P;1` 10 seconds after login or `/reload` when the player is in a guild. Not on
+  joining a group: guild presence doesn't depend on the group.
+- On another copy's `GUILD` `P;1`, a copy answers `P;0` on `GUILD` after a random 5–30
+  seconds. One answer covers every ask heard before it goes, and a copy sends at most one
+  `GUILD` `P`, ask or answer, every **60 seconds**, so repeated logins and `/reload`s never
+  make it send more. A full guild's answers to one ask are one message per online add-on
+  user, spread over 25 seconds.
+- Accepted from any sender: the game delivers `GUILD` messages only from the player's own
+  guild, which is the check. Not only officers and not only the group.
+- Each copy keeps who in the guild has the add-on and their version, for this session only
+  (never saved). A name leaves when the guild roster shows them offline or out of the
+  guild. Only online add-on users are seen: online without the add-on looks the same as
+  offline.
+- **Not measured:** the `GUILD` channel's burst and throttle, and a full guild's answers.
+  The 60-second limit and the spread answers are deliberately low; a `GUILD` send the game
+  refuses is tried again like any refused send, and if the channel stops working the
+  add-on shows who has it within the group only.
+
+An officer's copy sends this `P` as well as the officers' `BFLOOT1` `P` (10.4), which is
+unchanged. Presence never decides who may send anything else.
+
+### 10.12 The session catch-up
+
+A copy that `/reload`ed, logged out, joined late or missed something asks the loot master
+for its sessions.
+
+- **Asked** with `C`, whispered to the game-named loot master: at login or `/reload` in a
+  group, on joining a group, on dropping an incomplete chunked message from the loot master
+  (no new chunk for 10 seconds; there is no `Q` for session messages), on seeing a
+  session or a copy it lacks (10.10), and on an `E` that differs from what it holds
+  (below). A copy sends at most one `C` every 30 seconds.
+- **Answered on the group channel**, so one answer serves everyone who asked: `U`, then,
+  for each item copy of every session the loot master's copy holds that has not ended, its
+  `B` and its newest `L` or `R`, and for an open council request each `A` and the newest
+  `T`; then an `E` last, as the answer's end. Open calls go first after `U`, then the other
+  copies, newest session first. Every message carries the `rev` it was last sent with, so a
+  copy that already holds it changes nothing.
+- **One at a time.** A request that arrives while an answer waits to start is covered by
+  it; one that arrives while an answer is being sent queues one more after it. An answer
+  is built in its order when it starts and is fed into the queue as room frees (never more
+  than 50 of it waiting at once, so the loot master's other messages keep their turn), until
+  every message of it has gone; a request never restarts an answer that is under way. For
+  example, 60 awarded copies in 15 sessions are a `U`, 120 messages (each copy's `B` and
+  `R`) and an `E`: 122 in all, about two minutes at one a second, sent in full.
+- **The digest finds what is missing.** A session's current state, on the loot master's
+  copy and on every copy that holds it all, is: each item copy's listing (`B`) and stage
+  (`L` or `R`), and for an open council request each `A` and its `T`. Its `digest` is the
+  sum of those `rev`s. A copy compares each session in an `E` with its own sum (only from
+  what it has accepted; a session it doesn't hold counts as different), and the council
+  `rev` with its own. If any differ, it waits 10 seconds (a message may still be on its
+  way), compares again, and if they still differ asks with `C`. So a single lost message,
+  an `R` or an `A` included, is found even when every listing is present.
+- **`E` on its own.** Besides ending each catch-up answer, the loot master's copy sends an
+  `E` every 2 minutes while it holds any live session, so a copy that missed a message in
+  the normal flow, with nobody asking, finds out within about 2 minutes.
+- **`E`** also says "as of `at`, my sessions are these". A copy ends any session of that owner
+  opened at or before `at` that `E` doesn't list. A session opened after `at` is untouched,
+  so an `E` that arrives late never ends a new session. A copy keeps the newest `E` of each
+  owner (by `at`) and applies it to what arrives later too: a `B` of that owner whose
+  session opened at or before that `at` and is not in the list is ignored, and so are the
+  `L`, `R`, `A` and `T` kept for it. For example, a copy that receives
+  `E;1792001305;1792000900;s7k2m4:ab3f1235` and then a delayed `B` for session `q2w8e5`
+  opened at 1792001000 ignores the `B`: the owner had already ended that session.
+
+### 10.13 Worked example: a session, out of order, and a catch-up
+
+Rae Quill is the loot master, on staging raid `SA0001`. The council is
+`U;1792000900;Rae Quill=1792000900,Ana Vale=1792000900,Dee Holt=1792000900`. Rae takes Lucifron's two drops at 1792001100.
+Each body is what follows `BFSESS1` and a tab; the bytes are the whole message's. Every
+message is to the group unless it says whispered.
+
+| Body | Bytes |
+| --- | --- |
+| `B;s7k2m4;1/2;1792001100;SA0001;1792001100;Lucifron;16805;HR;Ana Vale` | 76 |
+| `B;s7k2m4;2/2;1792001101;SA0001;1792001100;Lucifron;16800;SR;Bo Marsh,Zoé Brûlé` | 89 |
+| `L;s7k2m4;2;1792001130;SR;1;Bo Marsh,Zoé Brûlé` | 56 |
+| `X;s7k2m4;2;1792001130;1792001134` (Zoé, whispered to Rae) | 40 |
+| `R;s7k2m4;2;1792001190;A;SR;77;Bo Marsh;aw-6k1m4v8z` | 58 |
+| `R;s7k2m4;1;1792001200;A;HR;;Ana Vale;aw-7f3k2m9q` | 56 |
+
+Ana's hard reserve is hers without a roll; Bo and Zoé roll for the second copy, Zoé passes,
+and Bo wins with 77.
+
+**Out of order and repeated**, at Dee Holt's copy:
+
+| Arrives | Dee's copy holds for copy 2 | Why |
+| --- | --- | --- |
+| `B` copy 2, rev 1792001101 | listed; stage none | first listing |
+| `R` copy 2, rev 1792001190 | stage: Bo, `SR`, 77 | newer than the stage (none) |
+| `L` copy 2, rev 1792001130 (late) | unchanged | 1792001130 is lower than the stage's 1792001190: a late roll call never reopens an awarded copy |
+| `R` copy 2, rev 1792001190 again | unchanged | the same `rev`: a repeat |
+| `R;s7k2m4;2;1792001260;N;;;;` (35 bytes) | stage: no result | Rae undid it; newer `rev` |
+| `R` copy 2, rev 1792001190 again (very late) | unchanged | lower than 1792001260: the undo stands |
+
+**A catch-up.** Cy Orchard `/reload`s at 1792001300 and their copy whispers `C` (9 bytes) to
+Rae. Rae's copy answers to the group, in this order:
+
+| Body | Bytes |
+| --- | --- |
+| `U;1792000900;Rae Quill=1792000900,Ana Vale=1792000900,Dee Holt=1792000900` | 81 |
+| the two `B` messages above, unchanged | 76, 89 |
+| `R;s7k2m4;1;1792001200;A;HR;;Ana Vale;aw-7f3k2m9q` | 56 |
+| `R;s7k2m4;2;1792001260;N;;;;` | 35 |
+| `E;1792001305;1792000900;s7k2m4:ab3f1235` | 47 |
+
+The digest `ab3f1235` is 1792001100 + 1792001101 (the listings) + 1792001200 + 1792001260
+(the stages), modulo 2³², in hex. Cy's copy fills in what it lacked and its sum then
+matches. Dee's copy holds every one of those `rev`s already, so nothing changes for it.
+Had Dee's copy missed the undo, its sum would use 1792001190 for copy 2's stage, differ
+from `ab3f1235`, and Dee's copy would ask after 10 seconds. Had Cy's copy saved a session
+`q2w8e5` of Rae's from before a loot master change, opened before 1792001305, the `E`
+would end it there.
+
+**A council request.** Rae sends Magmadar's copy of item 16796 (session `p9x3c1`, an open
+roll by the reserves; its `B` is like those above) to the council:
+
+| Body | Bytes |
+| --- | --- |
+| `L;p9x3c1;1;1792002010;LC;1;` | 35 |
+| `W;p9x3c1;1;1792002010;1792002016;item:16812::::::::60:::::::` (Bo, whispered) | 68 |
+| `A;p9x3c1;1;1792002010;1792002017;Bo Marsh;W;warrior;;item:16812::::::::60:::::::;16800` | 94 |
+| `V;p9x3c1;1;1792002010;1792000900;1792002030;Bo Marsh` (Ana, whispered) | 60 |
+| `V;p9x3c1;1;1792002010;1792000900;1792002031;Zoé Brûlé` (Dee, whispered) | 64 |
+| `T;p9x3c1;1;1792002010;1792002033;1792000900;6;9;2;Ana Vale=Bo Marsh,Dee Holt=Zoé Brûlé` | 97 |
+| `U;1792002040;Rae Quill=1792000900,Ana Vale=1792000900` | 61 |
+| `T;p9x3c1;1;1792002010;1792002041;1792002040;6;9;2;Ana Vale=Bo Marsh` | 75 |
+| `R;p9x3c1;1;1792002060;A;LOOT_COUNCIL;;Bo Marsh;aw-2h6j9z4b` | 66 |
+
+Bo wants it, wears the item shown, and won 16800 tonight. (Zoé's own Want it and relay
+are left out.) Ana votes Bo and Dee votes Zoé; the tally also says 6 passed and 9 haven't
+answered, 2 of them without the add-on. Rae takes Dee off the council: Dee's vote stops
+counting at once, and a vote Dee sends after 1792002040 is ignored. Had Rae put Dee back
+with `U;1792002050;Rae Quill=1792000900,Ana Vale=1792000900,Dee Holt=1792002050`, a vote Dee sent before being taken off
+and arriving only now would still be ignored: it names council 1792000900, before
+1792002050, the `U` that last added Dee.
+
+**Council changes and tallies out of order.** Say Rae does put Dee back with that `U`
+(81 bytes), Dee votes Zoé again, and Rae's copy sends
+`T;p9x3c1;1;1792002010;1792002052;1792002050;6;9;2;Ana Vale=Bo Marsh,Dee Holt=Zoé Brûlé`
+(97 bytes). Two copies get the same messages in different orders and end the same.
+
+Ana's copy gets the old tally late:
+
+| Arrives | Shown | Why |
+| --- | --- | --- |
+| `U` 1792002040, then `U` 1792002050 | no tally yet | |
+| the first `T` (rev 1792002033, council 1792000900, with Dee's old vote) | Ana for Bo | Dee's `since` (1792002050) is after that tally's council: the old vote is not shown |
+| the new `T` (rev 1792002052, council 1792002050) | Ana for Bo, Dee for Zoé | Dee's `since` is at the tally's council |
+
+Cy's copy gets the new tally before both council changes:
+
+| Arrives | Shown | Why |
+| --- | --- | --- |
+| the new `T` (rev 1792002052, council 1792002050) | Ana for Bo, Dee for Zoé | the held `U` is 1792000900, where Dee's `since` (1792000900) is before the tally's council |
+| `U` 1792002040 (late) | Ana for Bo | Dee is not on this `U`; the tally itself is kept unchanged |
+| `U` 1792002050 (late) | Ana for Bo, Dee for Zoé | Dee is back, `since` 1792002050, at the tally's council: the valid vote shows again |
+
+Rae awards Bo; a vote
+or a Want it for call 1792002010 after the `R` is ignored. The award goes to the site as
+any award does (9, 10.4); the votes, the Want it and the Pass never do.
+
+**Presence.** Every copy in the group sends `P;1;2.0.0` (17 bytes) on joining; at login
+each also sends it on `GUILD`, and the guild's copies answer `P;0;2.0.0`.
+
+### 10.14 Older copies, saved data and the site
+
+- **Older copies.** Copies from before the loot session register only `BFLOOT1` to
+  `BFLOOT5`. The game delivers only registered prefixes, so they never receive a `BFSESS1`
+  message: nothing is shown, logged or refused. `BFLOOT1` is unchanged, so their award sync
+  with newer officers' copies goes on.
+- **Why a new prefix, not new kinds on `BFLOOT1`:** `BFLOOT1` is officers-only (10.2a: a
+  copy with no snapshot ignores all of it, and an officer's copy checks every kind against
+  the list), and its `P` is the officers' handshake, answered with `S` and `H`. Today's
+  copies also drop a `P` with a version field as malformed (`P;reply` exactly), so
+  presence can't extend it. A separate prefix leaves every `BFLOOT1` rule as it is and keeps
+  role-checked messages apart from list-checked ones.
+- **Newer session formats** use `BFSESS2` and up. A copy registers `BFSESS1` to `BFSESS5`;
+  a message with a higher number is ignored, and when it comes from the game-named loot
+  master the copy says once per number that the add-on needs updating.
+- **The add-on's saved data.** A copy saves its sessions, the council and its answers in
+  `BureaucracyForeverDB`, in its own field (add-on
+  https://github.com/robpaolella/bureaucracy-forever-addon/issues/242). The helper ignores
+  it, but it must stay within 8.3's limits (depth 8, strings of 1,000 bytes): the helper
+  refuses a file over them whole.
+- **Not recorded on the site.** Calls, Pass, Want it, worn items, votes, tallies and
+  presence never leave the game: they are not operations, not in the add-on's `ops` or
+  `awards`, not in copy-out text (12) or chat lines (9), and the helper uploads nothing of
+  them. Only the award reaches the site, as today. No data format changes, so
+  `formatVersion` stays 1 (section 6).
 
 ## 11. Boss attribution
 

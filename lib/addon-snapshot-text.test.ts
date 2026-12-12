@@ -141,4 +141,20 @@ describe('snapshot text', () => {
     for (const l of lines) expect(l.length).toBeLessThanOrEqual(40);
     expect(read(joined(lines))).toEqual(expected());
   });
+
+  it('writes officers as a string table and class as a string, and reads them back', () => {
+    const input = sample();
+    input.reserves[0] = { ...input.reserves[0], wowClass: 'druid' };
+    const text = snapshotTable(buildSnapshot({ ...input, officers: ['Bo Marsh', 'Ana Vale'], people: { roster: [{ user: 'u_bo', char: 'Bo Marsh', role: 'tank', class: 'warrior' }], standby: [] } }));
+    expect(text).toContain('officers={"Ana Vale","Bo Marsh"}');
+    expect(text).toContain('class="druid"');
+    expect(text).toContain('role="tank",class="warrior"');
+    expect(read(text)).toMatchObject({ officers: ['Ana Vale', 'Bo Marsh'] });
+  });
+
+  it('writes reservesLockAt as an integer after generated, and reads it back', () => {
+    const text = snapshotTable(buildSnapshot(sample()));
+    expect(text).toContain('generated=1791990000,reservesLockAt=1791992800,addon=');
+    expect(read(text)).toMatchObject({ reservesLockAt: 1791992800 });
+  });
 });

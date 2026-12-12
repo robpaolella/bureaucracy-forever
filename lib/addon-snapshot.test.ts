@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AddonRelease } from '@/lib/addon-release';
-import { ADDON_PLACEHOLDER, buildSnapshot, loadSnapshot, raidCode, type SnapshotInput } from '@/lib/addon-snapshot';
+import { ADDON_PLACEHOLDER, OFFICERS_CAP, buildSnapshot, loadSnapshot, raidCode, type SnapshotInput } from '@/lib/addon-snapshot';
 
 // ADDON-SPEC 3.3's worked example, as the database would give it.
 const sample = (): SnapshotInput => ({
@@ -29,6 +29,7 @@ vi.mock('@/lib/db', () => ({
   db: {
     raid: { findUnique: async () => ({ id: 'cm9xr2k4a0001', name: 'Molten Core - sample', startsAt: new Date(1792000000000), durationMin: 240, templateId: null, ...mocks.raidExtra() }) },
     lootAward: { findMany: async () => [] },
+    user: { findMany: async () => [] },
   },
 }));
 beforeEach(() => mocks.table.mockResolvedValue(null));
@@ -37,7 +38,7 @@ vi.mock('@/lib/loot-data', () => ({ loadActiveReserves: async () => [], loadLoot
 // The example's tree, with `instance` left out (#293) and `addon` the placeholder (#280).
 const expected = () => ({
   formatVersion: 1, raid: 'cm9xr2k4a0001', code: 'SA0001', env: 'staging',
-  name: 'Molten Core - sample', startsAt: 1792000000, durationMin: 240, generated: 1791990000,
+  name: 'Molten Core - sample', startsAt: 1792000000, durationMin: 240, generated: 1791990000, reservesLockAt: 1791992800,
   addon: { version: '', url: 'https://github.com/robpaolella/bureaucracy-forever-addon/releases/latest' },
   bosses: [
     { id: 'lb_lucifron', name: 'Lucifron', trash: false, items: [16800, 16805] },
@@ -227,5 +228,63 @@ describe('loadSnapshot', () => {
     const signup = { id: 's1', userId: 'u_bo', response: 'ACCEPT', standing: 'ROSTER', attended: null, queuedAt: null, movedOffAt: null, chosenRole: null, source: 'WEB', reason: null, updatedAt: now, character: ch, user: { discordName: 'bo', rank: 'RAIDER', characters: [] }, setBy: null };
     mocks.raidExtra.mockReturnValueOnce({}).mockReturnValueOnce({ signups: [signup], core: [] });
     expect(await loadSnapshot('cm9xr2k4a0001', now, { roster: true })).toMatchObject({ roster: [{ user: 'u_bo', char: 'Bo Marsh', role: 'tank' }], standby: [] });
+  });
+
+  it('carries each roster and stand-by entry\'s class', async () => {
+    mocks.release.mockResolvedValue({ status: 'none' });
+    const now = new Date();
+    const ch = { id: 'c1', name: 'Bo Marsh', class: 'WARRIOR', spec: 'Protection', raidRole: 'TANK', level: 60, levelCheckedAt: now };
+    const signup = { id: 's1', userId: 'u_bo', response: 'ACCEPT', standing: 'ROSTER', attended: null, queuedAt: null, movedOffAt: null, chosenRole: null, source: 'WEB', reason: null, updatedAt: now, character: ch, user: { discordName: 'bo', rank: 'RAIDER', characters: [] }, setBy: null };
+    mocks.raidExtra.mockReturnValueOnce({}).mockReturnValueOnce({ signups: [signup, { ...signup, id: 's2', userId: 'u_cy', standing: 'BENCH', character: { ...ch, id: 'c2', name: 'Cy Orchard', class: 'DRUID' } }], core: [] });
+    const snap = (await loadSnapshot('cm9xr2k4a0001', now, { roster: true }))!;
+    expect(snap.roster).toEqual([{ user: 'u_bo', char: 'Bo Marsh', role: 'tank', class: 'warrior' }]);
+    expect(snap.standby).toEqual([{ user: 'u_cy', char: 'Cy Orchard', role: 'tank', class: 'druid' }]);
+  });
+});
+
+describe('reservesLockAt', () => {
+  it('is 120 minutes before the start, and moves with it', () => {
+    expect(buildSnapshot(sample()).reservesLockAt).toBe(1792000000 - 7200);
+    const moved = sample();
+    moved.raid.startsAt = new Date((1792000000 + 3600) * 1000);
+    expect(buildSnapshot(moved).reservesLockAt).toBe(1792000000 + 3600 - 7200);
+  });
+
+  it('equals the start with OPEN_UNTIL_START on', () => {
+    vi.stubEnv('OPEN_UNTIL_START', 'true');
+    try {
+      expect(buildSnapshot(sample()).reservesLockAt).toBe(1792000000);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});
+
+describe('officers and class', () => {
+  it('lists each officer character once, sorted byte by byte (capitals before lower case)', () => {
+    expect(buildSnapshot({ ...sample(), officers: ['Bo Marsh', 'Ana Vale', 'Bo Marsh', 'Ana vale', 'Bo Marshal'] }).officers).toEqual(['Ana Vale', 'Ana vale', 'Bo Marsh', 'Bo Marshal']);
+  });
+
+  it('leaves officers out when there are none or none were given', () => {
+    expect('officers' in buildSnapshot(sample())).toBe(false);
+    expect('officers' in buildSnapshot({ ...sample(), officers: [] })).toBe(false);
+  });
+
+  const names = (n: number) => Array.from({ length: n }, (_, i) => `Name Number${String(i).padStart(3, '0')}`);
+  it('sends exactly the cap, and leaves the field out entirely one over it', () => {
+    expect(buildSnapshot({ ...sample(), officers: names(OFFICERS_CAP) }).officers).toHaveLength(60);
+    expect('officers' in buildSnapshot({ ...sample(), officers: names(OFFICERS_CAP + 1) })).toBe(false);
+  });
+
+  it('counts the cap on distinct names', () => {
+    expect(buildSnapshot({ ...sample(), officers: [...names(OFFICERS_CAP), ...names(5)] }).officers).toHaveLength(60);
+  });
+
+  it('puts class on a holder when known and leaves it out when the data lacks it', () => {
+    const input = sample();
+    input.reserves[0] = { ...input.reserves[0], wowClass: 'mage' };
+    const holders = buildSnapshot(input).reserves;
+    expect(holders['16796'][0]).toMatchObject({ char: 'Bo Marsh', class: 'mage' });
+    expect('class' in holders['16805'][0]).toBe(false);
   });
 });

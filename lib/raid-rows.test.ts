@@ -59,16 +59,16 @@ describe('rosterLists', () => {
   it('lists exactly the roster and stand-by people, in the page’s order', () => {
     const { roster, standby } = rosterLists(buildRaidRows(raid, false, [], now));
     expect(roster).toEqual([
-      { user: 'bo', char: 'Bo Marsh', role: 'tank' },
-      { user: 'cy', char: 'Cy Orchard', role: 'healer' },
-      { user: 'dee', char: 'Dee Holt', role: 'healer' },
-      { user: 'ana', char: 'Ana Vale', role: 'dps' },
-      { user: 'eve', char: 'Eve Hart', role: 'dps' },
+      { user: 'bo', char: 'Bo Marsh', role: 'tank', class: 'warrior' },
+      { user: 'cy', char: 'Cy Orchard', role: 'healer', class: 'priest' },
+      { user: 'dee', char: 'Dee Holt', role: 'healer', class: 'priest' },
+      { user: 'ana', char: 'Ana Vale', role: 'dps', class: 'warrior' },
+      { user: 'eve', char: 'Eve Hart', role: 'dps', class: 'mage' },
     ]);
     expect(standby).toEqual([
-      { user: 'hal', char: 'Hal Moss', role: 'healer' },
-      { user: 'gus', char: 'Gus Pike', role: 'dps' },
-      { user: 'fay', char: 'Fay Dunn', role: 'dps' },
+      { user: 'hal', char: 'Hal Moss', role: 'healer', class: 'priest' },
+      { user: 'gus', char: 'Gus Pike', role: 'dps', class: 'mage' },
+      { user: 'fay', char: 'Fay Dunn', role: 'dps', class: 'warrior' },
     ]);
   });
 
