@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => ({
   rejections: vi.fn(),
 }));
 
-vi.mock('@/lib/flags', () => ({ helperEnabled: () => mocks.enabled }));
+vi.mock('@/lib/flags', () => ({ helperEnabled: () => mocks.enabled, openUntilStart: () => false }));
 vi.mock('@/lib/helper-keys', () => ({ verifyHelperKey: mocks.verify, recordHelperKeyUse: async () => {} }));
 vi.mock('@/lib/db', () => ({ db: { user: { findUnique: mocks.user }, raid: { findUnique: mocks.raid, findMany: mocks.raids }, lootAward: { findMany: mocks.award }, lootOperation: { findMany: mocks.ops }, lootOperationRejection: { findMany: mocks.rejections } } }));
 vi.mock('@/lib/addon-release', async (real) => ({ ...(await real<typeof import('@/lib/addon-release')>()), getAddonRelease: mocks.release }));
@@ -137,7 +137,7 @@ describe('GET /api/helper/raids/[raid]/snapshot', () => {
     expect(res.status).toBe(200);
     expect(res.headers.get('cache-control')).toBe('private, no-store');
     expect(await res.json()).toEqual(JSON.parse(JSON.stringify(tree)));
-    expect(tree).toMatchObject({ officers: ['Bo Marsh'], reserves: { '16800': [{ class: 'mage' }] } });
+    expect(tree).toMatchObject({ reservesLockAt: 1791992800, officers: ['Bo Marsh'], reserves: { '16800': [{ class: 'mage' }] } });
     expect(mocks.load).toHaveBeenCalledWith('cm9xr2k4a0001', expect.any(Date), { roster: false });
   });
 

@@ -122,10 +122,12 @@ describe('the reserve snapshot and the Reserves allowed switch', () => {
     const res = await helperSnapshot(new Request('https://example.test/x'), { params: Promise.resolve({ raid: id }) });
     const body = await res.json();
     expect(body.officers).toEqual(['Ana Vale', 'Bo Marsh']);
+    expect(body.reservesLockAt).toBe(1792000000 - 7200);
     expect(body.reserves['16800'][0].class).toBe('mage');
     expect('roster' in body).toBe(false);
     const parts = ((await (await copySnapshot(new Request('https://example.test/x'), { params: Promise.resolve({ id }) })).json()) as { parts: string[] }).parts;
     const text = parts.map((p) => p.replace(/^BFSNAP1:\d+\/\d+:/, '')).join('');
+    expect(text).toContain(`reservesLockAt=${1792000000 - 7200}`);
     expect(text).toContain('officers={"Ana Vale","Bo Marsh"}');
     expect(text).toContain('class="mage"');
   });
