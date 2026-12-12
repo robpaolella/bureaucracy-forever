@@ -1600,7 +1600,7 @@ by 9.3. An empty field means "none".
 | `A` | `A;sid;copy;call;rev;name;answer;class;reserve;worn;won` | group | **Who wants it.** The loot master's relay of one person's Want it (or a person it added by hand) for a council request. |
 | `V` | `V;sid;copy;call;council;at;for` | whisper to the loot master | **Vote** by a council member. Changeable until the award. |
 | `T` | `T;sid;copy;call;rev;council;passed;waiting;noaddon;votes` | group | **Tally.** The loot master's relay of a council request's votes and counts. Open to the council. |
-| `U` | `U;rev;names` | group | **Council.** The loot master's council, the loot master first. Sent when the loot master sets it (at the start of the raid), on every change, and in each catch-up answer. |
+| `U` | `U;rev;members` | group | **Council.** The loot master's council, the loot master first, each with when they were last added. Sent when the loot master sets it (at the start of the raid), on every change, and in each catch-up answer. |
 | `C` | `C` | whisper to the loot master | **Catch-up request**: "send me your sessions" (10.12). |
 | `E` | `E;at;council;sessions` | group | **Sessions summary**: the loot master's live sessions and a digest of each, sent at the end of each catch-up answer and every 2 minutes (10.12). |
 | `P` | `P;reply;version` | group, `GUILD` | **Presence**: "I have the add-on", with its version (10.11). |
@@ -1623,6 +1623,8 @@ Fields:
   roll, `names` empty). Trial and blocked holders are left out. Loot council is not an
   answer from the reserves: it is the loot master's choice, shown by a call with mode `LC`.
 - `names`: "First Last" names separated by `,`. In `L`, empty means everyone in the group.
+- `members` (`U`): one `name=since` per council member, separated by `,`; `since` is the
+  `rev` of the `U` that last added them (for a member on since the first, that `U`'s).
 - `mode` (`L`): `HR` or `SR` (a roll-off among `names`), `OPEN` (everyone rolls), `LC`
   (everyone in the group may answer Want it or Pass). `round` is 1 for the first call and
   one more for each tie's re-roll, whose `names` are the tied players; at most 99.
@@ -1668,8 +1670,8 @@ carry lists, so they are sent whole when the whole body fits in 247 bytes and ot
 `K` chunks: the body is cut into pieces of at most 160 bytes by 10.3's rule (never inside a
 UTF-8 character or a `%XX`), with a header of at most 15 bytes, so a chunk is at most 183.
 `msgid` is six lower-case letters or digits, chosen by the sender, and `N` is at most 40, so
-a chunked body is at most 6,400 bytes. Worst cases: a council of 40 in `U` about 2,000
-bytes (13 chunks); `T` with 40 votes about 4,060 (26); `B` or `L` naming 40 holders about
+a chunked body is at most 6,400 bytes. Worst cases: a council of 40 in `U` about 2,450
+bytes (16 chunks); `T` with 40 votes about 4,060 (26); `B` or `L` naming 40 holders about
 2,100 (14); `A` about 460 (3). `E` lists at most 100 live sessions (10.7): about 1,630
 bytes (11 chunks).
 
@@ -1709,9 +1711,9 @@ and the `rev` of its stage (the newest `L` or `R`):
   changes. So a result is never undone by a late roll call, and a repeated message changes
   nothing.
 - An `A` replaces that person's entry for its call if its `rev` is higher; a `T` replaces
-  its call's tally if its `rev` is higher **and** its `council` is at or after the `rev` of
-  the council the copy holds (a `T` built under an older council is ignored; one built
-  under a newer council than the copy has seen is accepted, its `U` being on the way). An `A` or `T` for a call that is not open is kept
+  its call's tally if its `rev` is higher. A council change never edits a held tally:
+  which of its votes are shown is worked out afresh from the newest `U` and `T` held
+  (below), so the order they arrive in doesn't matter. An `A` or `T` for a call that is not open is kept
   only while its `call` is higher than the stage's `rev` (its `L` has not arrived yet) and
   applies when it does; otherwise it is ignored.
 - A `U` with a higher `rev` than the council held replaces it.
@@ -1754,12 +1756,17 @@ an `E` (10.12) ends the owner's sessions it doesn't list.
 **The council changes** (a newer `U`):
 
 - **Taken off:** from that `U`, the member's votes stop counting on every open council
-  request, the ones they already gave included. Every copy, on applying the `U`, drops
-  their votes from the tallies it shows, and the loot master's copy sends a fresh `T`
+  request, the ones they already gave included. The loot master's copy sends a fresh `T`
   (built under that `U`) for every open council request straight after each `U`. Their own
   copy stops showing the votes. Put back on, they vote again: no old vote returns, neither
-  through a late `V` (below) nor through a late `T`, which names an older council and is
-  ignored (above).
+  through a late `V` (below) nor through a late `T` (next point).
+- **Which votes a copy shows.** From the newest `T` it holds for a request and the newest
+  `U`, a copy shows a vote only if the voter is on that `U` and their `since` there is at
+  or before the `T`'s `council`. A vote from before the voter was last added is therefore
+  never shown, and a valid vote is hidden only until the `U` that names its voter arrives.
+  This is worked out again whenever a newer `U` or `T` arrives, so it ends the same in any
+  order: once a copy holds the loot master's newest `U` and `T` (the digest and catch-up of
+  10.12 see to that), it shows exactly the loot master's tally.
   The loot master's copy keeps, for each council member, the `rev` of the `U` that last
   added them, and counts a `V` only if its `council` is at or after it. So a vote sent
   before a member was taken off and put back, arriving late, is ignored.
@@ -1858,7 +1865,7 @@ for its sessions.
 ### 10.13 Worked example: a session, out of order, and a catch-up
 
 Rae Quill is the loot master, on staging raid `SA0001`. The council is
-`U;1792000900;Rae Quill,Ana Vale,Dee Holt`. Rae takes Lucifron's two drops at 1792001100.
+`U;1792000900;Rae Quill=1792000900,Ana Vale=1792000900,Dee Holt=1792000900`. Rae takes Lucifron's two drops at 1792001100.
 Each body is what follows `BFSESS1` and a tab; the bytes are the whole message's. Every
 message is to the group unless it says whispered.
 
@@ -1890,7 +1897,7 @@ Rae. Rae's copy answers to the group, in this order:
 
 | Body | Bytes |
 | --- | --- |
-| `U;1792000900;Rae Quill,Ana Vale,Dee Holt` | 48 |
+| `U;1792000900;Rae Quill=1792000900,Ana Vale=1792000900,Dee Holt=1792000900` | 81 |
 | the two `B` messages above, unchanged | 76, 89 |
 | `R;s7k2m4;1;1792001200;A;HR;;Ana Vale;aw-7f3k2m9q` | 56 |
 | `R;s7k2m4;2;1792001260;N;;;;` | 35 |
@@ -1915,7 +1922,7 @@ roll by the reserves; its `B` is like those above) to the council:
 | `V;p9x3c1;1;1792002010;1792000900;1792002030;Bo Marsh` (Ana, whispered) | 60 |
 | `V;p9x3c1;1;1792002010;1792000900;1792002031;Zoé Brûlé` (Dee, whispered) | 64 |
 | `T;p9x3c1;1;1792002010;1792002033;1792000900;6;9;2;Ana Vale=Bo Marsh,Dee Holt=Zoé Brûlé` | 97 |
-| `U;1792002040;Rae Quill,Ana Vale` | 39 |
+| `U;1792002040;Rae Quill=1792000900,Ana Vale=1792000900` | 61 |
 | `T;p9x3c1;1;1792002010;1792002041;1792002040;6;9;2;Ana Vale=Bo Marsh` | 75 |
 | `R;p9x3c1;1;1792002060;A;LOOT_COUNCIL;;Bo Marsh;aw-2h6j9z4b` | 66 |
 
@@ -1923,19 +1930,30 @@ Bo wants it, wears the item shown, and won 16800 tonight. (Zoé's own Want it an
 are left out.) Ana votes Bo and Dee votes Zoé; the tally also says 6 passed and 9 haven't
 answered, 2 of them without the add-on. Rae takes Dee off the council: Dee's vote stops
 counting at once, and a vote Dee sends after 1792002040 is ignored. Had Rae put Dee back
-with `U;1792002050;Rae Quill,Ana Vale,Dee Holt`, a vote Dee sent before being taken off
+with `U;1792002050;Rae Quill=1792000900,Ana Vale=1792000900,Dee Holt=1792002050`, a vote Dee sent before being taken off
 and arriving only now would still be ignored: it names council 1792000900, before
 1792002050, the `U` that last added Dee.
 
-**A late tally after a council change.** Say Rae does put Dee back, and Ana's copy
-receives these in this order (the first tally was delayed):
+**Council changes and tallies out of order.** Say Rae does put Dee back with that `U`
+(81 bytes), Dee votes Zoé again, and Rae's copy sends
+`T;p9x3c1;1;1792002010;1792002052;1792002050;6;9;2;Ana Vale=Bo Marsh,Dee Holt=Zoé Brûlé`
+(97 bytes). Two copies get the same messages in different orders and end the same.
 
-| Arrives at Ana's copy | Ana's copy shows | Why |
+Ana's copy gets the old tally late:
+
+| Arrives | Shown | Why |
 | --- | --- | --- |
-| `U;1792002040;Rae Quill,Ana Vale` | no tally yet; council without Dee | newer council |
-| `U;1792002050;Rae Quill,Ana Vale,Dee Holt` (48 bytes) | council with Dee | newer council |
-| `T;p9x3c1;1;1792002010;1792002033;1792000900;...;Dee Holt=Zoé Brûlé` | still no tally | built under council 1792000900, older than the 1792002050 held: Dee's old vote does not return |
-| `T;p9x3c1;1;1792002010;1792002051;1792002050;6;9;2;Ana Vale=Bo Marsh` (75 bytes) | Ana's vote for Bo only | the fresh tally Rae's copy sent after the `U`; Dee votes again if they wish |
+| `U` 1792002040, then `U` 1792002050 | no tally yet | |
+| the first `T` (rev 1792002033, council 1792000900, with Dee's old vote) | Ana for Bo | Dee's `since` (1792002050) is after that tally's council: the old vote is not shown |
+| the new `T` (rev 1792002052, council 1792002050) | Ana for Bo, Dee for Zoé | Dee's `since` is at the tally's council |
+
+Cy's copy gets the new tally before both council changes:
+
+| Arrives | Shown | Why |
+| --- | --- | --- |
+| the new `T` (rev 1792002052, council 1792002050) | Ana for Bo, Dee for Zoé | the held `U` is 1792000900, where Dee's `since` (1792000900) is before the tally's council |
+| `U` 1792002040 (late) | Ana for Bo | Dee is not on this `U`; the tally itself is kept unchanged |
+| `U` 1792002050 (late) | Ana for Bo, Dee for Zoé | Dee is back, `since` 1792002050, at the tally's council: the valid vote shows again |
 
 Rae awards Bo; a vote
 or a Want it for call 1792002010 after the `R` is ignored. The award goes to the site as
