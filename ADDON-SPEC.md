@@ -215,6 +215,7 @@ the site holds them now come separately, as the catch-up (3.4).
 | `durationMin` | Planned length in minutes, an integer; with `startsAt` it says when the raid is under way (2.1) |
 | `instance` | The raid's in-game instance number, an integer: the raid template's instance id as `GetInstanceInfo()` returns it (2.1). **Absent** when the template has none (for example a custom raid whose officer hasn't filled it in); never `nil`. A raid without it is never suggested for the raid question (2.1). |
 | `generated` | When the site built this snapshot, Unix seconds |
+| `reservesLockAt` | Optional. When the raid's reserves lock, Unix seconds (below). |
 | `addon` | `{ version, url }`: the latest add-on version and where to download it |
 | `bosses` | In table order: `{ id, name, trash, items, encounter }`. `id` is the `LootBoss` id; `trash` is true for the Trash row; `items` are game item ids (the `LootTableEntry` rows, in position order). `items` is empty (`[]`) for a row with no items yet. A raid whose tier has no boss rows, or no tier, has no bosses. An item on several bosses appears under each. `encounter` is the game's encounter id, an integer: the number `ENCOUNTER_END` reports for that boss's kill, so the add-on can match a kill in any client language. It is **absent** (never `nil`) on the Trash row, on a boss the site's table doesn't know (an officer-added or renamed boss, for example), and on every boss of a raid whose `instance` is absent. The add-on matches a kill by `encounter` when the row has one and falls back to the name (ignoring case and spacing) when it doesn't. The site looks the id up by the raid's `instance` and the boss name (case and spacing ignored) in a table checked in at `lib/encounter-ids.ts`, taken from wago.tools' DungeonEncounter table (`https://wago.tools/db2/DungeonEncounter/csv?build=1.60.1.70374`), WoW Forever client build 1.60.1.70374; `instance` is that table's `MapID`. Added without a format change: no reader has shipped (section 6), and a reader that ignores an unknown field is unaffected. |
 | `reserves` | Per item id, every holder: `{ user, char, kind, trial, blocked, class }` (`class` optional, below) |
@@ -284,12 +285,28 @@ an older site does not. A reader treats a `class` that is absent, or not one of 
 values, as absent: it shows the person with no class colour and **does not reject the
 snapshot**. A `class` that is not a string is also treated as absent.
 
-**Version.** `formatVersion` stays `1` (section 6): both fields are additive and
-optional, and an add-on that does not know them drops unknown fields when it reads the
-snapshot, so an old add-on is unaffected. The helper is different: its inbox writer
-accepts only keys it knows (7.3), so it rejects `officers` and `class` until updated.
-**The helper release that accepts them must be published before the site sends either
-field** (see Contract follow-ups).
+**Reserve lock.** `reservesLockAt` is the site's `reservesLockAt(startsAt)`
+(`lib/loot-rules.ts`) when the snapshot is made: 120 minutes before `startsAt`, so a
+moved start moves it. On staging with `OPEN_UNTIL_START` on it equals `startsAt`.
+Members can't change reserves after it; officers still can. The site sends it on every
+snapshot; an older site does not.
+- **Readers.** Absent, not an integer, or later than `startsAt` means unknown, and the
+  snapshot still loads: the add-on shows no lock prompt (below) for that raid. The
+  helper's ask rule (7.3) instead counts such a raid as past its lock.
+- **The add-on's lock prompt.** When the loaded snapshot's `generated` is before its
+  `reservesLockAt` and the lock has passed, the add-on asks the officer in game to
+  `/reload`, after a short grace for the helper's next fetch and its write after the
+  lock (7.3), so the reload picks up reserves as they stood at the lock. Details:
+  https://github.com/robpaolella/bureaucracy-forever-addon/issues/290.
+- Pasted text carries it as an integer field, like `startsAt`:
+  `reservesLockAt = 1791992800`.
+
+**Version.** `formatVersion` stays `1` (section 6): `officers`, `class` and
+`reservesLockAt` are additive and optional, and an add-on that does not know them drops
+unknown fields when it reads the snapshot, so an old add-on is unaffected. The helper is
+different: its inbox writer accepts only keys it knows (7.3), so it rejects each of
+them until updated. **The helper release that accepts a field must be published before
+the site sends it** (see Contract follow-ups).
 
 **Holders.** `user` is the site user id, `char` the character name ("First Last", the
 same in game and on the site), `kind` is `HR` or `SR`, `trial` is true for a member on
@@ -340,7 +357,7 @@ line breaks for reading; the real text has none that matter.
 {
   formatVersion = 1, raid = "cm9xr2k4a0001", code = "SA0001", env = "staging",
   name = "Molten Core - sample", startsAt = 1792000000, durationMin = 240,
-  instance = 409, generated = 1791990000,
+  instance = 409, generated = 1791990000, reservesLockAt = 1792000000,
   addon = { version = "0.1.0",
     url = "https://github.com/robpaolella/bureaucracy-forever-addon/releases/latest" },
   bosses = {
@@ -378,6 +395,9 @@ goes to Bo (SR) — Cy is on trial and never rolls. Bo's HR on 16796 stays liste
 blocked by a win limit, so a 16796 drop is an open roll. Item 18861 (Trash) was already
 given out before the snapshot was loaded. `roster` and `standby` appear because the
 snapshot was pasted or fetched with `include=roster`; an empty list would read `roster = {}`.
+`reservesLockAt` equals `startsAt` because this staging site runs with `OPEN_UNTIL_START`;
+production would send `1791992800`, 120 minutes earlier. Either way `generated` is before
+the lock, so once the lock passes the add-on asks for a reload (3.1, Reserve lock).
 
 Excerpts of the same snapshot from the site with officers and classes, and from an
 older site without them. Both are valid; the add-on reads the second as "no officer
@@ -420,6 +440,8 @@ Cases a reader meets, and what it does:
 | `officers = "Ana Vale"` | Rejects the snapshot (not a list). |
 | `officers = { "Ana" }` or `{ "Ana Vale Jr" }` | Rejects the snapshot (not "First Last"). |
 | `class = "monk"` or `class = 7` | Treats `class` as absent; the snapshot loads. |
+| `reservesLockAt` absent (an older site) | Lock unknown: no lock prompt; the snapshot loads. |
+| `reservesLockAt = "soon"`, or later than `startsAt` | The same as absent. |
 
 ### 3.4 The catch-up
 
@@ -710,7 +732,7 @@ refuse the data and say the add-on or helper needs updating (the snapshot carrie
 latest add-on version and link for this). The site accepts the versions it lists in
 `GET /api/helper/me` (section 7.1) and answers `unsupported-version` otherwise.
 
-Adding an optional field does not change the version: the `encounter` field on a boss row (3.1) was added while version 1 was still unshipped, so no old reader exists. The same holds for `officers` and `class` (3.1), with a difference: those were added after add-ons shipped, and stay version 1 because an add-on drops fields it doesn't know. The helper must be updated first (3.1, Version).
+Adding an optional field does not change the version: the `encounter` field on a boss row (3.1) was added while version 1 was still unshipped, so no old reader exists. The same holds for `officers`, `class` and `reservesLockAt` (3.1), with a difference: those were added after add-ons shipped, and stay version 1 because an add-on drops fields it doesn't know. The helper must be updated first (3.1, Version).
 
 ## 7. The helper API
 
@@ -809,7 +831,53 @@ not cancelled), in that order, each with its snapshot and, once the helper has f
 it, its catch-up (`catchup` is absent until then). The helper rewrites the file when the
 list or any snapshot or catch-up changes; the add-on reads it on `/reload`. With no
 raids, `raids = {}` is written, so old ones are cleared. The inbox's layout has not
-shipped, so it stays `formatVersion` 1.
+shipped, so it stays `formatVersion` 1. `generated` (in a snapshot or catch-up) and
+`written` differ on every fetch and write; a difference in them alone is not a change.
+
+**The write after the lock.** Once a raid's `reservesLockAt` (3.1) has passed, the
+helper writes the inbox once more with a snapshot of that raid fetched after the lock
+(its `generated` at or after `reservesLockAt`), even when nothing else changed, so a
+game that reloads after that holds reserves as they stood at the lock. It applies only to
+a raid whose snapshot in the inbox the helper last wrote was generated before that same
+lock. This write asks nothing for itself: for that raid, the changes it carries outside
+the award-derived fields (below) count as before the lock, since the add-on's own lock
+prompt (3.1) covers them. A new `manual` award or void it carries (the first two cases
+below) still asks. A raid without `reservesLockAt` gets no write after the lock, and a
+raid first listed after its lock gets none either: it is newly on the raids list, which
+asks (below).
+
+**When the helper asks for `/reload`.** A rewrite alone asks nothing. The helper asks
+the officer to type `/reload` in game only when a rewrite carries, compared with the
+inbox it last wrote (on start, the file already on disk), one of these:
+- a new `manual` award in a catch-up (made by hand on the site);
+- an award newly `voided` in a catch-up that this helper didn't send a void for. A
+  void another officer's helper sent also asks, since the catch-up doesn't say who
+  sent it;
+- after that raid's `reservesLockAt`, a change outside the award-derived fields
+  (below): reserves, `roster`, `standby`, `officers`, `bosses`, or the raid's details
+  (`name`, `startsAt`, `durationMin`, `instance`, `reservesLockAt`); or the raid newly
+  on the raids list (7.5). A change to `addon` never asks: a reload doesn't install an
+  add-on.
+
+A raid without `reservesLockAt` (an older site, or a value 3.1 treats as unknown) counts
+as past its lock for this rule: the helper can't tell, and an extra ask is the safe side.
+
+The award-derived fields, which never ask on their own: the snapshot's baseline
+`awards`, and the catch-up's `awards` and `voids` except for the first two cases above.
+The site derives no other snapshot field from the raid's own awards (`buildSnapshot` in
+`lib/addon-snapshot.ts`): a holder's `blocked` comes only from wins in **earlier** raids,
+so a change to it counts as a reserves change.
+
+Apart from the first two cases, the helper never asks for awards, undos, corrections or
+state changes a game made: officers' add-ons share those in game (section 10), and a
+game that missed one catches up from any officer in the group or at its next login
+(3.4). A void uploaded by another officer's helper is the exception the second case
+names, because the helper can't tell it from a void made on the site. The first two
+cases ask before the lock too. Apart from them, it never asks for a change before the
+raid's lock, for the write after the lock (as limited above), or for a raid leaving the
+list.
+The ask says what changed: the raid's name and the kind of change (for example "a hand
+award", "a void", "reserves").
 
 Rules for the serializer (the only code that writes this file):
 
@@ -942,6 +1010,22 @@ A raid flagged `hasLootTable: true` may have bosses with empty `items`, from sit
   accepts a snapshot whose bosses have empty `items`.
 - Add-on (`bureaucracy-forever-addon`): https://github.com/robpaolella/bureaucracy-forever-addon/issues/254:
   offers an item-less boss for kills and awards.
+- Discord bot: none (`SYNC-SPEC.md` is unchanged).
+
+The reserve lock time and when to ask for a reload (3.1, 7.3), from site#780. The helper's
+release comes **before** the site sends `reservesLockAt`, because the helper rejects keys
+it doesn't know:
+- Helper (`bureaucracy-forever-helper`): https://github.com/robpaolella/bureaucracy-forever-helper/issues/139:
+  allows the key `reservesLockAt` in the inbox writer (7.3), publishes a release, and makes
+  the write after the lock.
+- Helper (`bureaucracy-forever-helper`): https://github.com/robpaolella/bureaucracy-forever-helper/issues/141:
+  asks for `/reload` only by 7.3's rule, naming the raid and the kind of change.
+- Add-on (`bureaucracy-forever-addon`): https://github.com/robpaolella/bureaucracy-forever-addon/issues/289:
+  reads `reservesLockAt` by the rules of 3.1 (absent or invalid is unknown).
+- Add-on (`bureaucracy-forever-addon`): https://github.com/robpaolella/bureaucracy-forever-addon/issues/290:
+  the lock prompt (3.1, Reserve lock).
+- Site: https://github.com/robpaolella/bureaucracy-forever/issues/781 sends `reservesLockAt`,
+  only after the helper release from helper#139 is out.
 - Discord bot: none (`SYNC-SPEC.md` is unchanged).
 
 ## 8. Parsing
