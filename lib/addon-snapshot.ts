@@ -8,6 +8,7 @@ import 'server-only';
 
 import { addonForSnapshot, ADDON_RELEASES_URL, getAddonRelease } from '@/lib/addon-release';
 import { FORMAT_VERSION, type SiteEnv } from '@/lib/addon-operations';
+import type { WowClass } from '@/lib/design/class-colors';
 import { db } from '@/lib/db';
 import { encounterId } from '@/lib/encounter-ids';
 import { isStagingDeployment } from '@/lib/deploy-env';
@@ -16,7 +17,7 @@ import { buildRaidRows, rosterLists, type RosterEntry } from '@/lib/raid-rows';
 import { MAIN_CHARACTER } from '@/lib/signup-character';
 import { hrBlocked, winLimitOf, type HrAward, type LootMethod, type ReserveKind, type WinLimits } from '@/lib/loot-rules';
 
-export type SnapshotHolder = { user: string; char: string; kind: ReserveKind; trial: boolean; blocked?: 'win-limit' };
+export type SnapshotHolder = { user: string; char: string; kind: ReserveKind; trial: boolean; blocked?: 'win-limit'; class?: WowClass };
 /** `encounter` is the game's encounter id; absent for Trash and for a boss the table doesn't know (section 3.1). */
 export type SnapshotBoss = { id: string; name: string; trash: boolean; items: number[]; encounter?: number };
 export type SnapshotAward = { key: string; boss?: string; item: number; char?: string; user?: string; method: LootMethod; roll?: number; voided: boolean };
@@ -41,7 +42,12 @@ export type Snapshot = {
   /** The raid's roster and stand-by (section 3.1); both present or both absent, `[]` when empty. Absent means not sent. */
   roster?: SnapshotPerson[];
   standby?: SnapshotPerson[];
+  /** Every officer's characters, "First Last", sorted; absent when over `OFFICERS_CAP` or none (section 3.1). */
+  officers?: string[];
 };
+
+/** The most names `officers` may carry; over it the field is left out, never cut short (section 3.1). */
+export const OFFICERS_CAP = 60;
 
 /** The `addon` field when no release has been seen (#280 fills it from the lookup otherwise). */
 export const ADDON_PLACEHOLDER = { version: '', url: `${ADDON_RELEASES_URL}/latest` };
@@ -54,8 +60,10 @@ export type SnapshotInput = {
   addon?: { version: string; url: string };
   /** As the loot table gives them; `buildSnapshot` adds each boss's `encounter`. */
   bosses: Omit<SnapshotBoss, 'encounter'>[];
-  reserves: { userId: string; characterId: string; characterName: string; itemId: number; kind: ReserveKind; onTrial: boolean }[];
+  reserves: { userId: string; characterId: string; characterName: string; itemId: number; kind: ReserveKind; onTrial: boolean; wowClass?: WowClass }[];
   winLimits: WinLimits;
+  /** Names of every officer's characters, read when the snapshot is made, in any order and with repeats. */
+  officers?: string[];
   /** Non-voided HR/SR wins from other raids; this raid's own are the add-on's to subtract. */
   earlierWins: HrAward[];
   /** Every award on this raid, voided ones included, oldest first. */
@@ -91,10 +99,12 @@ export function buildSnapshot(input: SnapshotInput): Snapshot {
   const reserves: Record<string, SnapshotHolder[]> = {};
   for (const r of input.reserves) {
     const holder: SnapshotHolder = { user: r.userId, char: r.characterName, kind: r.kind, trial: r.onTrial };
+    if (r.wowClass) holder.class = r.wowClass;
     if (hrBlocked(r.characterId, r.itemId, input.earlierWins, [], winLimitOf(r.itemId, input.winLimits))) holder.blocked = 'win-limit';
     (reserves[String(r.itemId)] ??= []).push(holder);
   }
   const awards = input.awards.map(baselineAward);
+  const officers = [...new Set(input.officers ?? [])].sort();
   return {
     formatVersion: FORMAT_VERSION,
     raid: raid.id,
@@ -113,6 +123,7 @@ export function buildSnapshot(input: SnapshotInput): Snapshot {
     reserves,
     awards,
     ...(input.people ? { roster: input.people.roster.map((p) => ({ ...p })), standby: input.people.standby.map((p) => ({ ...p })) } : {}),
+    ...(officers.length > 0 && officers.length <= OFFICERS_CAP ? { officers } : {}),
   };
 }
 
@@ -137,11 +148,17 @@ async function loadPeople(raidId: string, now: Date) {
   return rosterLists(buildRaidRows(raid ?? { core: [], signups: [] }, false, [], now));
 }
 
+/** Every character of every user whose role is OFFICER, read now (the role is re-read hourly from Discord). */
+async function loadOfficerNames(): Promise<string[]> {
+  const users = await db.user.findMany({ where: { role: 'OFFICER' }, select: { characters: { select: { name: true } } } });
+  return users.flatMap((u) => u.characters.map((c) => c.name));
+}
+
 /** A raid's snapshot from the database, or null when the raid doesn't exist. `roster` adds the raid's roster and stand-by. */
 export async function loadSnapshot(raidId: string, now: Date = new Date(), options: { roster?: boolean } = {}): Promise<Snapshot | null> {
   const raid = await db.raid.findUnique({ where: { id: raidId }, select: { id: true, name: true, startsAt: true, durationMin: true, templateId: true, template: { select: { instance: true } } } });
   if (!raid) return null;
-  const [table, reserves, awards, addon, people] = await Promise.all([
+  const [table, reserves, awards, addon, people, officers] = await Promise.all([
     raid.templateId ? loadLootTable(raid.templateId, { allowEmpty: true }) : null,
     loadActiveReserves(raid.id),
     db.lootAward.findMany({
@@ -151,6 +168,7 @@ export async function loadSnapshot(raidId: string, now: Date = new Date(), optio
     }),
     getAddonRelease().then(addonForSnapshot),
     options.roster ? loadPeople(raidId, now) : undefined,
+    loadOfficerNames(),
   ]);
   const wins = await db.lootAward.findMany({
     where: { raidId: { not: raidId }, characterId: { in: [...new Set(reserves.map((r) => r.characterId))] }, method: { in: ['HR', 'SR'] }, voidedAt: null },
@@ -167,5 +185,6 @@ export async function loadSnapshot(raidId: string, now: Date = new Date(), optio
     earlierWins: wins.flatMap((w) => (w.characterId ? [{ characterId: w.characterId, itemId: w.itemId }] : [])),
     awards,
     people,
+    officers,
   });
 }
