@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
  * (#452). Here the database is a small fake that applies the loader's `reservesAllowed` filter to
  * stored reserves, and the real loader, snapshot builder and both routes run on top of it.
  */
-const state = vi.hoisted(() => ({ reservesAllowed: true, officers: [] as { characters: { name: string }[] }[] }));
+const state = vi.hoisted(() => ({ reservesAllowed: true, users: [] as { role: string; characters: { name: string }[] }[] }));
 const mocks = vi.hoisted(() => ({ release: vi.fn() }));
 
 const stored = [{ userId: 'u_bo', characterId: 'c_bo', itemId: 16800, kind: 'HR', user: { discordName: 'Bo', rank: 'RAIDER' }, character: { name: 'Bo Marsh', class: 'MAGE' } }];
@@ -15,7 +15,7 @@ vi.mock('@/lib/db', () => ({
     raid: { findUnique: async () => ({ id: 'cm9xr2k4a0001', name: 'Molten Core - sample', startsAt: new Date(1792000000000), durationMin: 240, cancelledAt: null, templateId: 't1', template: { instance: 409 }, signups: [], core: [] }) },
     reserve: { findMany: async ({ where }: { where: { raid?: { reservesAllowed?: boolean } } }) => (where.raid?.reservesAllowed === true && !state.reservesAllowed ? [] : stored) },
     lootAward: { findMany: async () => [] },
-    user: { findMany: async () => state.officers },
+    user: { findMany: async ({ where }: { where?: { role?: string } }) => state.users.filter((u) => where?.role === undefined || u.role === where.role).map((u) => ({ characters: u.characters })) },
   },
 }));
 vi.mock('@/lib/addon-release', async (real) => ({ ...(await real<typeof import('@/lib/addon-release')>()), getAddonRelease: mocks.release }));
@@ -76,7 +76,11 @@ const bosses = [{ id: 'lb_lucifron', name: 'Lucifron', trash: false, items: [168
 
 beforeEach(() => {
   state.reservesAllowed = true;
-  state.officers = [{ characters: [{ name: 'Bo Marsh' }, { name: 'Ana Vale' }] }, { characters: [{ name: 'Ana Vale' }] }];
+  state.users = [
+    { role: 'OFFICER', characters: [{ name: 'Bo Marsh' }, { name: 'Ana Vale' }] },
+    { role: 'OFFICER', characters: [{ name: 'Ana Vale' }] },
+    { role: 'MEMBER', characters: [{ name: 'Cy Rook' }, { name: 'Di Lane' }] },
+  ];
   mocks.release.mockResolvedValue({ status: 'none' });
 });
 
@@ -132,8 +136,18 @@ describe('the reserve snapshot and the Reserves allowed switch', () => {
     expect(text).toContain('class="mage"');
   });
 
-  it('drops a user who lost the officer role the next time a snapshot is made', async () => {
-    state.officers = [{ characters: [{ name: 'Ana Vale' }] }];
+  it('lists only officers\u2019 characters, alts included, never a member\u2019s', async () => {
+    const officers = (await loadSnapshot(id))!.officers;
+    expect(officers).toEqual(['Ana Vale', 'Bo Marsh']);
+    expect(officers).not.toContain('Cy Rook');
+    expect(officers).not.toContain('Di Lane');
+  });
+
+  it('drops every character of a user who lost the officer role the next time a snapshot is made', async () => {
+    expect((await loadSnapshot(id))!.officers).toEqual(['Ana Vale', 'Bo Marsh']);
+    state.users[0].role = 'MEMBER';
     expect((await loadSnapshot(id))!.officers).toEqual(['Ana Vale']);
+    state.users[1].role = 'MEMBER';
+    expect((await loadSnapshot(id))!.officers ?? []).toEqual([]);
   });
 });
