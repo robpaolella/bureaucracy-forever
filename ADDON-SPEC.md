@@ -837,11 +837,14 @@ shipped, so it stays `formatVersion` 1. `generated` (in a snapshot or catch-up) 
 **The write after the lock.** Once a raid's `reservesLockAt` (3.1) has passed, the
 helper writes the inbox once more with a snapshot of that raid fetched after the lock
 (its `generated` at or after `reservesLockAt`), even when nothing else changed, so a
-game that reloads after that holds reserves as they stood at the lock. This write asks
-nothing for itself: the reserve, roster and other changes it carries outside the
-award-derived fields (below) count as before the lock, since the add-on's own lock prompt
-(3.1) covers them; the first two cases below still ask. A raid without
-`reservesLockAt` gets no write after the lock.
+game that reloads after that holds reserves as they stood at the lock. It applies only to
+a raid whose snapshot in the inbox the helper last wrote was generated before that same
+lock. This write asks nothing for itself: for that raid, the changes it carries outside
+the award-derived fields (below) count as before the lock, since the add-on's own lock
+prompt (3.1) covers them. A new `manual` award or void it carries (the first two cases
+below) still asks. A raid without `reservesLockAt` gets no write after the lock, and a
+raid first listed after its lock gets none either: it is newly on the raids list, which
+asks (below).
 
 **When the helper asks for `/reload`.** A rewrite alone asks nothing. The helper asks
 the officer to type `/reload` in game only when a rewrite carries, compared with the
@@ -865,10 +868,14 @@ The site derives no other snapshot field from the raid's own awards (`buildSnaps
 `lib/addon-snapshot.ts`): a holder's `blocked` comes only from wins in **earlier** raids,
 so a change to it counts as a reserves change.
 
-The helper never asks for awards, undos, corrections or state changes a game made:
-officers' add-ons share those in game (section 10), and a game that missed one catches
-up from any officer in the group or at its next login (3.4). It never asks for a change
-before the raid's lock, for the write after the lock, or for a raid leaving the list.
+Apart from the first two cases, the helper never asks for awards, undos, corrections or
+state changes a game made: officers' add-ons share those in game (section 10), and a
+game that missed one catches up from any officer in the group or at its next login
+(3.4). A void uploaded by another officer's helper is the exception the second case
+names, because the helper can't tell it from a void made on the site. The first two
+cases ask before the lock too. Apart from them, it never asks for a change before the
+raid's lock, for the write after the lock (as limited above), or for a raid leaving the
+list.
 The ask says what changed: the raid's name and the kind of change (for example "a hand
 award", "a void", "reserves").
 
