@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Pool } from 'pg';
@@ -46,7 +46,16 @@ describe.skipIf(process.env.DECISIONS_INTEGRATION !== '1')('decisions on Postgre
     container = docker('run', '-d', '--rm', '-p', '127.0.0.1::5432', '-e', 'POSTGRES_PASSWORD=worker', '-e', 'POSTGRES_USER=worker', '-e', 'POSTGRES_DB=decisions_test', 'postgres:17');
     const binding = docker('port', container, '5432/tcp');
     if (!/^127\.0\.0\.1:\d+$/.test(binding)) throw new Error('Expected loopback-only database');
+    // The image starts a temporary server to run its setup, then restarts: only the second "ready" is the real one.
+    // Connecting after the first can lose the connection mid-setup when the machine is busy.
+    for (let attempt = 0; ; attempt++) {
+      const logs = spawnSync('docker', ['logs', container], { encoding: 'utf8' });
+      if (((logs.stdout + logs.stderr).match(/ready to accept connections/g) ?? []).length >= 2) break;
+      if (attempt === 240) throw new Error('Database did not finish starting');
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
     pool = new Pool({ connectionString: `postgresql://worker:worker@${binding}/decisions_test` });
+    pool.on('error', () => {});
     for (let attempt = 0; ; attempt++) {
       try { await pool.query('SELECT 1'); break; } catch (error) {
         if (attempt === 60) throw error;
