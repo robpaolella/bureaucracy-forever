@@ -61,7 +61,8 @@ export async function startTestDatabase(database: string, { timeoutMs = 60_000 }
     }
     return { container, binding };
   } catch (error) {
-    try { stopTestDatabase(container); } catch { /* already gone */ }
+    // kill, not stop: the failed server has nothing worth a graceful shutdown, and this keeps failure inside the limit.
+    try { docker('kill', container); } catch { /* already gone */ }
     throw error;
   }
 }

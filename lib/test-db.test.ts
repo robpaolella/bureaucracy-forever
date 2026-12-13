@@ -42,6 +42,8 @@ describe.skipIf(process.env.TEST_DB_INTEGRATION !== '1')('startTestDatabase with
   }, 120_000);
 
   it('fails within the time limit and removes the container when it never becomes ready', async () => {
+    const began = Date.now();
     await expect(startTestDatabase('test_db_helper_slow', { timeoutMs: 1 })).rejects.toThrow(/did not finish starting within 1 ms/);
+    expect(Date.now() - began).toBeLessThan(5_000);
   }, 120_000);
 });
