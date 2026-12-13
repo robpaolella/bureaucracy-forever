@@ -211,6 +211,7 @@ describe.skipIf(process.env.CHARACTERS_INTEGRATION !== '1')('character rules on 
     await raid('race-null', user.id, null);
     const results = await race(ids.map((id) => () => changeMain(id)), 'Character');
     // A swap that runs out of retries answers busy; repeating it must succeed.
+    expect(results.filter((r) => r.status === 200).length).toBeGreaterThanOrEqual(1);
     for (const [i, r] of results.entries()) {
       if (r.status === 409) expect(r).toMatchObject({ reason: 'busy' });
       else expect(r.status).toBe(200);
