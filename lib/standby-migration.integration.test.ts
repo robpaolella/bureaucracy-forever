@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Pool } from 'pg';
+import { startTestDatabase } from '@/lib/test-db';
 
 // STANDBY_MIGRATION_INTEGRATION=1 npx vitest run lib/standby-migration.integration.test.ts
 // Owns a new loopback-only Postgres, never an existing DB. Applies every migration before the
@@ -36,16 +37,10 @@ describe.skipIf(process.env.STANDBY_MIGRATION_INTEGRATION !== '1')('stand-by lau
   ];
 
   beforeAll(async () => {
-    container = docker('run', '-d', '--rm', '-p', '127.0.0.1::5432', '-e', 'POSTGRES_PASSWORD=worker', '-e', 'POSTGRES_USER=worker', '-e', 'POSTGRES_DB=standby_test', 'postgres:17');
-    const binding = docker('port', container, '5432/tcp');
-    if (!/^127\.0\.0\.1:\d+$/.test(binding)) throw new Error('Expected loopback-only database');
+    const started = await startTestDatabase('standby_test');
+    container = started.container;
+    const binding = started.binding;
     pool = new Pool({ connectionString: `postgresql://worker:worker@${binding}/standby_test` });
-    for (let attempt = 0; ; attempt++) {
-      try { await pool.query('SELECT 1'); break; } catch (error) {
-        if (attempt === 60) throw error;
-        await new Promise((resolve) => setTimeout(resolve, 250));
-      }
-    }
     const folders = readdirSync('prisma/migrations').filter((f) => /^\d/.test(f)).sort();
     const at = folders.indexOf(MIGRATION);
     expect(at).toBeGreaterThan(0);

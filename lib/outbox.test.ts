@@ -226,3 +226,49 @@ describe('ackJob for raid.officers.post', () => {
     expect(mocks.raidUpdateMany).not.toHaveBeenCalled();
   });
 });
+
+describe('ackJob for raid.officers.post', () => {
+  const post = { id: 'j1', type: 'raid.officers.post', payload: { raidId: 'r1' }, attempts: 0, status: 'RUNNING' };
+  const ack = (result: Record<string, unknown>) => ackJob('j1', { ok: true, result });
+  beforeEach(() => { mocks.findUnique.mockResolvedValue(post); mocks.raidCount.mockResolvedValue(1); });
+
+  it('swaps the stored thread only while it is the one the bot found gone', async () => {
+    mocks.raidUpdateMany.mockResolvedValue({ count: 1 });
+    expect(await ack({ threadId: 'new', messageId: 'm', replacesThreadId: 'old' })).toEqual({ status: 'DONE', applied: 'officers thread replaced' });
+    expect(mocks.raidUpdateMany).toHaveBeenCalledTimes(1);
+    expect(mocks.raidUpdateMany).toHaveBeenCalledWith({ where: { id: 'r1', officerThreadId: 'old' }, data: { officerThreadId: 'new' } });
+  });
+
+  it('fills an empty id and never overwrites a stored one without replacesThreadId', async () => {
+    mocks.raidUpdateMany.mockResolvedValue({ count: 1 });
+    expect(await ack({ threadId: 'new', messageId: 'm' })).toEqual({ status: 'DONE', applied: 'officers thread stored' });
+    expect(mocks.raidUpdateMany).toHaveBeenCalledWith({ where: { id: 'r1', officerThreadId: null }, data: { officerThreadId: 'new' } });
+    mocks.raidUpdateMany.mockResolvedValue({ count: 0 });
+    expect(await ack({ threadId: 'newer', messageId: 'm' })).toEqual({ status: 'DONE', applied: 'officers thread already stored' });
+  });
+
+  it('changes nothing when replacesThreadId no longer matches the stored id', async () => {
+    mocks.raidUpdateMany.mockResolvedValue({ count: 0 });
+    expect(await ack({ threadId: 'new', replacesThreadId: 'old' })).toEqual({ status: 'DONE', applied: 'officers thread already stored' });
+    expect(mocks.raidUpdateMany).toHaveBeenCalledTimes(1);
+    expect(mocks.raidUpdateMany).toHaveBeenCalledWith({ where: { id: 'r1', officerThreadId: 'old' }, data: { officerThreadId: 'new' } });
+    expect(mocks.jobCreate).not.toHaveBeenCalled();
+  });
+
+  it('changes nothing when replacesThreadId equals the new threadId', async () => {
+    expect(await ack({ threadId: 'same', replacesThreadId: 'same' })).toEqual({ status: 'DONE', applied: 'officers thread already stored' });
+    expect(mocks.raidUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it.each([[{ threadId: null, replacesThreadId: 'old' }], [{ replacesThreadId: 'old' }], [{ threadId: null }]])('stores nothing for %j', async (result) => {
+    expect(await ack(result)).toEqual({ status: 'DONE', applied: undefined });
+    expect(mocks.raidUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it('archives the new thread when the raid was deleted while the bot posted', async () => {
+    mocks.raidUpdateMany.mockResolvedValue({ count: 0 });
+    mocks.raidCount.mockResolvedValue(0);
+    expect(await ack({ threadId: 'new', replacesThreadId: 'old' })).toEqual({ status: 'DONE', applied: 'raid gone, officers thread archived' });
+    expect(mocks.jobCreate).toHaveBeenCalledTimes(1);
+  });
+});

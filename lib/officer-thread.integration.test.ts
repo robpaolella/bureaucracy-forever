@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Pool } from 'pg';
+import { startTestDatabase } from '@/lib/test-db';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient, type Prisma } from '@/lib/generated/prisma/client';
 
@@ -43,16 +44,10 @@ describe.skipIf(process.env.OFFICER_THREAD_INTEGRATION !== '1')("officers' raid 
   const docker = (...args: string[]) => execFileSync('docker', args, { encoding: 'utf8', timeout: 120_000 }).trim();
 
   beforeAll(async () => {
-    container = docker('run', '-d', '--rm', '-p', '127.0.0.1::5432', '-e', 'POSTGRES_PASSWORD=worker', '-e', 'POSTGRES_USER=worker', '-e', 'POSTGRES_DB=officer_thread_test', 'postgres:17');
-    const binding = docker('port', container, '5432/tcp');
-    if (!/^127\.0\.0\.1:\d+$/.test(binding)) throw new Error('Expected loopback-only database');
+    const started = await startTestDatabase('officer_thread_test');
+    container = started.container;
+    const binding = started.binding;
     pool = new Pool({ connectionString: `postgresql://worker:worker@${binding}/officer_thread_test`, max: 20 });
-    for (let attempt = 0; ; attempt++) {
-      try { await pool.query('SELECT 1'); break; } catch (error) {
-        if (attempt === 60) throw error;
-        await new Promise((resolve) => setTimeout(resolve, 250));
-      }
-    }
     for (const folder of readdirSync('prisma/migrations').filter((f) => /^\d/.test(f)).sort()) {
       await pool.query(readFileSync(`prisma/migrations/${folder}/migration.sql`, 'utf8'));
     }
@@ -344,6 +339,27 @@ describe.skipIf(process.env.OFFICER_THREAD_INTEGRATION !== '1')("officers' raid 
       const view = await BOT_RAID(new Request('http://localhost', { headers: { authorization: 'Bearer officer-thread-secret' } }), params);
       vi.unstubAllEnvs();
       expect(await view.json()).toMatchObject({ officerThreadId: 'officers-1' });
+    });
+
+    it('swaps the thread when the bot reports the stored one gone, and only then', async () => {
+      await web(1, { response: 'accept' });
+      await runTick(lockIn);
+      await web(1, { response: 'absent', confirm: true });
+      const [first, second] = await db.outboxJob.findMany({ where: { type: 'raid.officers.post' }, orderBy: { createdAt: 'asc' } });
+      const stored = async () => (await db.raid.findUniqueOrThrow({ where: { id: 'raid' } })).officerThreadId;
+      await ackJob(first.id, { ok: true, result: { threadId: 'officers-1', messageId: 'm1' } });
+      // A stale replacement (not the stored id) changes nothing.
+      await db.outboxJob.updateMany({ where: { id: second.id }, data: { status: 'RUNNING', lockedAt: new Date() } });
+      expect(await ackJob(second.id, { ok: true, result: { threadId: 'officers-2', messageId: 'm2', replacesThreadId: 'officers-0' } })).toEqual({ status: 'DONE', applied: 'officers thread already stored' });
+      expect(await stored()).toBe('officers-1');
+      await db.outboxJob.updateMany({ where: { id: second.id }, data: { status: 'RUNNING', lockedAt: new Date() } });
+      expect(await ackJob(second.id, { ok: true, result: { threadId: 'officers-2', messageId: 'm2', replacesThreadId: 'officers-1' } })).toEqual({ status: 'DONE', applied: 'officers thread replaced' });
+      expect(await stored()).toBe('officers-2');
+      // The bot reads the new id from GET /raids/:id when the next post runs.
+      vi.stubEnv('BOT_SHARED_SECRET', 'officer-thread-secret');
+      const view = await BOT_RAID(new Request('http://localhost', { headers: { authorization: 'Bearer officer-thread-secret' } }), params);
+      vi.unstubAllEnvs();
+      expect(await view.json()).toMatchObject({ officerThreadId: 'officers-2' });
     });
 
     it('a later post waits for the first one, even backed off after a failure, so it sees the thread', async () => {
