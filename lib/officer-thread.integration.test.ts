@@ -346,6 +346,27 @@ describe.skipIf(process.env.OFFICER_THREAD_INTEGRATION !== '1')("officers' raid 
       expect(await view.json()).toMatchObject({ officerThreadId: 'officers-1' });
     });
 
+    it('swaps the thread when the bot reports the stored one gone, and only then', async () => {
+      await web(1, { response: 'accept' });
+      await runTick(lockIn);
+      await web(1, { response: 'absent', confirm: true });
+      const [first, second] = await db.outboxJob.findMany({ where: { type: 'raid.officers.post' }, orderBy: { createdAt: 'asc' } });
+      const stored = async () => (await db.raid.findUniqueOrThrow({ where: { id: 'raid' } })).officerThreadId;
+      await ackJob(first.id, { ok: true, result: { threadId: 'officers-1', messageId: 'm1' } });
+      // A stale replacement (not the stored id) changes nothing.
+      await db.outboxJob.updateMany({ where: { id: second.id }, data: { status: 'RUNNING', lockedAt: new Date() } });
+      expect(await ackJob(second.id, { ok: true, result: { threadId: 'officers-2', messageId: 'm2', replacesThreadId: 'officers-0' } })).toEqual({ status: 'DONE', applied: 'officers thread already stored' });
+      expect(await stored()).toBe('officers-1');
+      await db.outboxJob.updateMany({ where: { id: second.id }, data: { status: 'RUNNING', lockedAt: new Date() } });
+      expect(await ackJob(second.id, { ok: true, result: { threadId: 'officers-2', messageId: 'm2', replacesThreadId: 'officers-1' } })).toEqual({ status: 'DONE', applied: 'officers thread replaced' });
+      expect(await stored()).toBe('officers-2');
+      // The bot reads the new id from GET /raids/:id when the next post runs.
+      vi.stubEnv('BOT_SHARED_SECRET', 'officer-thread-secret');
+      const view = await BOT_RAID(new Request('http://localhost', { headers: { authorization: 'Bearer officer-thread-secret' } }), params);
+      vi.unstubAllEnvs();
+      expect(await view.json()).toMatchObject({ officerThreadId: 'officers-2' });
+    });
+
     it('a later post waits for the first one, even backed off after a failure, so it sees the thread', async () => {
       await web(1, { response: 'accept' });
       await runTick(lockIn);
