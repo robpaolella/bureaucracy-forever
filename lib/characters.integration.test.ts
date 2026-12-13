@@ -219,7 +219,11 @@ describe.skipIf(process.env.CHARACTERS_INTEGRATION !== '1')('character rules on 
     await member('Doublemain', false);
     const results = await race([() => addMain('Doublemain', input('Double One')), () => addMain('Doublemain', input('Double Two'))]);
     expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
-    expect(results.find((r) => r.status === 409)).toEqual({ status: 409, reason: 'has_main', error: 'You already have a main.' });
+    // Under heavy load the loser can run out of retries and answer busy; both are honest 409s.
+    const loser = results.find((r) => r.status === 409);
+    expect(loser).toSatisfy((r: { reason?: string }) => r.reason === 'has_main' || r.reason === 'busy');
+    // Retrying the loser's request tells the member the truth.
+    expect(await addMain('Doublemain', input('Double Retry'))).toEqual({ status: 409, reason: 'has_main', error: 'You already have a main.' });
     expect(await db.character.count({ where: { userId: 'Doublemain', isMain: true } })).toBe(1);
     expect(await db.character.count({ where: { userId: 'Doublemain' } })).toBe(1);
   });
