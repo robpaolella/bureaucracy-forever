@@ -769,8 +769,10 @@ Runs every 60 s, called by the bot. Each step is idempotent and bounded.
    **New (609):** a new raid copies the series' `lockInHours` and its core list (one
    `RaidCore` row per `RaidSeriesCore` row).
 2. **Post.** Raids with `postedAt null` and `startsAt − now ≤ postAheadDays` → enqueue
-   `raid.post`, set `postedAt`. **New (808):** in the same transaction, conditional on
-   `postedAt` still null (so an overlapping tick queues no second post), set `postPing`:
+   `raid.post`, set `postedAt`. **New (808):** in the same transaction, under the raid's slot
+   lock (the one an officer's edit and core list change take), the raid is read again and
+   skipped unless still due; then, conditional on `postedAt` still null (so an overlapping tick
+   queues no second post), set `postPing`:
    `CORE` when the raid's active core entries (`RaidCore` rows with `releasedAt` null) number at
    least its slots (Tanks + Healers + DPS from `requirements`), whatever their roles; otherwise
    `RAIDER`. An empty core list, or a raid with no slots, is `RAIDER`. Series raids alike, from

@@ -12,7 +12,7 @@ vi.mock('@/lib/db', () => ({ get db() { return state.db; } }));
 vi.mock('@/lib/flags', () => ({ lootEnabled: () => false, openUntilStart: () => false }));
 import { notifyVoiceJoin, runTick } from './tick';
 import { GET as BOT_SIGNUPS } from '@/app/api/bot/raids/[id]/signups/route';
-import { removeSignup, withdrawSignup } from './character-switch';
+import { lockRaidSlots, removeSignup, withdrawSignup } from './character-switch';
 import { settleSignups } from './signup-fill';
 import { refreshCharacterLevels } from './character-level-refresh';
 import type { ArmoryClient, ArmoryResult } from './armory';
@@ -344,6 +344,32 @@ describe.skipIf(process.env.TICK_INTEGRATION !== '1')('interview tick steps on P
       await runTick(new Date(now.getTime() + 60_000));
       expect(await decided('full')).toBe('CORE');
       expect(await posts('full')).toHaveLength(1);
+    });
+
+    it("an officer's edit committed while tick waits for the slot lock decides the ping, not the slots tick first read", async () => {
+      await members(3);
+      await raid('raced', [1, 2, 3]);
+      // Answered rows, so step 1b has no core member to top up and takes no lock before posting.
+      await db.signup.createMany({ data: [1, 2, 3].map((i) => ({ raidId: 'raced', userId: `p-${i}`, response: 'ACCEPT' as const, standing: 'ROSTER' as const, source: 'WEB' as const })) });
+      let release!: () => void;
+      let locked!: () => void;
+      const held = new Promise<void>((resolve) => { release = resolve; });
+      const lockTaken = new Promise<void>((resolve) => { locked = resolve; });
+      // The officer raises the raid from 3 slots to 6 under the slot lock, and has not committed yet.
+      const edit = db.$transaction(async (tx) => {
+        await lockRaidSlots(tx, 'raced');
+        await tx.raid.update({ where: { id: 'raced' }, data: { requirements: { tank: 2, healer: 2, dps: 2 } } });
+        locked();
+        await held;
+      }, { timeout: 30_000 });
+      await lockTaken;
+      const tick = runTick(now);
+      const waiting = async () => Number((await pool.query("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted")).rows[0].count);
+      while ((await waiting()) === 0) await new Promise((resolve) => setTimeout(resolve, 50));
+      release();
+      await edit;
+      expect((await tick).posted).toBe(1);
+      expect(await decided('raced')).toBe('RAIDER');
     });
 
     it('a released core entry does not count, so one short keeps the Raider ping', async () => {

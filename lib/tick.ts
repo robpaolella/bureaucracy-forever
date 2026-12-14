@@ -160,22 +160,26 @@ export async function runTick(now = new Date()): Promise<TickCounts> {
   const live = await db.raid.findMany({
     where: { status: { in: ['SCHEDULED', 'LOCKED'] } },
     orderBy: { startsAt: 'asc' },
-    select: { id: true, status: true, startsAt: true, durationMin: true, locksAt: true, postedAt: true, lockInHours: true, lockedInAt: true, coreRemind48At: true, coreRemind24At: true, discordThreadId: true, officerThreadId: true, requirements: true, series: { select: { postAheadDays: true } } },
+    select: { id: true, status: true, startsAt: true, durationMin: true, locksAt: true, postedAt: true, lockInHours: true, lockedInAt: true, coreRemind48At: true, coreRemind24At: true, discordThreadId: true, officerThreadId: true, series: { select: { postAheadDays: true } } },
   });
   for (const raid of live) {
     const postAheadDays = raid.series?.postAheadDays ?? 14;
     if (dueForPost(raid, now, postAheadDays)) {
-      // A raid created inside the window is posted at the bottom and marked late (§8).
-      const late = raid.startsAt.getTime() - now.getTime() < (postAheadDays - 1) * 24 * HOUR_MS;
-      // Who the post pings is decided here, once, with postedAt (#808); conditional on postedAt, so an
-      // overlapping tick neither queues a second post nor records a second decision.
+      // Who the post pings is decided here, once, with postedAt (#808). Under the slot lock an officer's
+      // edit and core list change take, read again, so the decision sees the slots and core list as
+      // they are; an overlapping tick finds postedAt set and neither posts nor decides again.
       const posted = await db.$transaction(async (tx) => {
-        const postPing = await postPingFor(tx, raid.id, raid.requirements);
+        await lockRaidSlots(tx, raid.id);
+        const fresh = await tx.raid.findUnique({ where: { id: raid.id }, select: { status: true, startsAt: true, postedAt: true, requirements: true } });
+        if (!fresh || !dueForPost({ ...raid, ...fresh }, now, postAheadDays)) return false;
+        const postPing = await postPingFor(tx, raid.id, fresh.requirements);
         const { count } = await tx.raid.updateMany({ where: { id: raid.id, postedAt: null }, data: { postedAt: now, postPing } });
         if (count === 0) return false;
+        // A raid created inside the window is posted at the bottom and marked late (§8).
+        const late = fresh.startsAt.getTime() - now.getTime() < (postAheadDays - 1) * 24 * HOUR_MS;
         await enqueue('raid.post', { raidId: raid.id, late }, tx);
         return true;
-      });
+      }, { isolationLevel: 'ReadCommitted' });
       if (posted) counts.posted += 1;
     }
     // 3a. Core reminders, 48 and 24 hours before lock-in, conditional on the raid as read.
