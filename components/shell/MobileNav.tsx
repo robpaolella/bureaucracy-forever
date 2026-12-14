@@ -32,7 +32,7 @@ export function MobileNav() {
     else if (!open && dialog.open) dialog.close();
   }, [open]);
 
-  const officer = session?.role === 'officer';
+  const officer = session?.role === 'officer' || session?.officerAccess === true;
 
   return (
     <div className="flex items-center gap-2">
@@ -122,9 +122,9 @@ export function MobileNav() {
                   <NavLink href={OFFICER_LINKS.lootTables.href} variant="drawer" onNavigate={close}>
                     {OFFICER_LINKS.lootTables.label}
                   </NavLink>
-                  <NavLink href={OFFICER_LINKS.addon.href} variant="drawer" onNavigate={close}>
+                  {session.role === 'officer' && <NavLink href={OFFICER_LINKS.addon.href} variant="drawer" onNavigate={close}>
                     {OFFICER_LINKS.addon.label}
-                  </NavLink>
+                  </NavLink>}
                 </>
               )}
             </>
