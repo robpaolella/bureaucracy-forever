@@ -1,0 +1,56 @@
+{
+  "design_issue": 809,
+  "covers": [
+    815,
+    816,
+    817,
+    818
+  ],
+  "revision": 1,
+  "versions": {
+    "approved": "index.html"
+  },
+  "states": [
+    "schedule-single",
+    "schedule-pair",
+    "schedule-early",
+    "schedule-week",
+    "schedule-done",
+    "cal-none",
+    "cal-one",
+    "cal-both",
+    "cal-locked",
+    "cal-cancelled",
+    "cal-result",
+    "cal-partial",
+    "cal-overlap",
+    "cal-undo",
+    "cal-undo-partial",
+    "cal-officer",
+    "raid-first",
+    "raid-follow",
+    "raid-both",
+    "raid-other-cancelled",
+    "raid-other-ended",
+    "raid-result",
+    "officer-raid",
+    "edit-open",
+    "edit-changed",
+    "edit-other-ended",
+    "edit-order-error",
+    "edit-week-error",
+    "edit-saved",
+    "edit-skipped",
+    "remove-both",
+    "remove-one-night",
+    "add-both",
+    "answer-for",
+    "roster-result",
+    "roster-result-add",
+    "roster-result-answer",
+    "roster-skipped"
+  ],
+  "themes": [
+    "default"
+  ]
+}
