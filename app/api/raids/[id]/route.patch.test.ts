@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-  session: null as { role: string } | null,
+  session: null as { role: string; discordId?: string } | null,
+  rank: vi.fn(),
   findUnique: vi.fn(),
   findTemplate: vi.fn(),
   update: vi.fn(),
@@ -24,7 +25,7 @@ vi.mock('@/lib/raid-edit', () => ({ editRoleNumbers: mocks.editRoleNumbers }));
 // The edit rules themselves are lib/core-list.test.ts's and the integration test's; the checks and warnings run for real.
 vi.mock('@/lib/core-list', async (orig) => ({ ...(await orig<typeof import('@/lib/core-list')>()), editCoreList: mocks.editCoreList, applySeriesCore: mocks.applySeriesCore, lockCoreRaids: mocks.lockCoreRaids, seriesRaidsAfter: mocks.seriesRaidsAfter }));
 vi.mock('@/lib/db', () => {
-  const db = { raid: { findUnique: mocks.findUnique, update: mocks.update, updateMany: mocks.updateMany }, raidTemplate: { findFirst: mocks.findTemplate }, character: { findMany: mocks.characters }, raidCore: { findMany: mocks.coreElsewhere } };
+  const db = { user: { findUnique: mocks.rank }, raid: { findUnique: mocks.findUnique, update: mocks.update, updateMany: mocks.updateMany }, raidTemplate: { findFirst: mocks.findTemplate }, character: { findMany: mocks.characters }, raidCore: { findMany: mocks.coreElsewhere } };
   return { db: { ...db, $transaction: (fn: (tx: typeof db) => unknown) => fn(db) } };
 });
 
@@ -95,6 +96,21 @@ describe('PATCH /api/raids/[id] (edit)', () => {
   it('edits an event whose template is now inactive without looking it up', async () => {
     expect((await patch()).status).toBe(200);
     expect(mocks.findTemplate).not.toHaveBeenCalled();
+  });
+
+  it('lets a Raid Lead, by a fresh rank read, edit and cancel a raid', async () => {
+    vi.stubEnv('DISCORD_ROLE_RAID_LEAD', '200000000000000006');
+    mocks.session = { role: 'member', discordId: '2' };
+    mocks.rank.mockResolvedValue({ rank: 'RAID_LEAD', inGuild: true });
+    expect((await patch()).status).toBe(200);
+    expect(mocks.update).toHaveBeenCalledTimes(1);
+    const cancel = await PATCH(new Request('https://example.test/api/raids/r1', { method: 'PATCH', body: JSON.stringify({ cancelled: true }) }), { params: Promise.resolve({ id: 'r1' }) });
+    expect(cancel.status).toBe(200);
+    expect(mocks.updateMany.mock.lastCall?.[0].data).toMatchObject({ status: 'CANCELLED' });
+    expect(mocks.rank).toHaveBeenCalledWith({ where: { discordId: '2' }, select: { rank: true, inGuild: true } });
+    mocks.rank.mockResolvedValue({ rank: 'RAIDER', inGuild: true });
+    expect((await patch()).status).toBe(403);
+    vi.unstubAllEnvs();
   });
 
   describe('title addition', () => {

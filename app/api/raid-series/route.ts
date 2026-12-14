@@ -6,11 +6,11 @@ import { parseRequirements } from '@/lib/raids';
 import { raidNameError } from '@/lib/series';
 import { generateInstances, rosterUserIds } from '@/lib/tick';
 import { ensureUser } from '@/lib/users';
-import { jsonBody, NO_STORE, requireOfficer } from '../_officer';
+import { jsonBody, NO_STORE, requireOfficerOrRaidLead } from '../_officer';
 
 /** GET /api/raid-series — every series with its template (officers). */
 export async function GET() {
-  const auth = await requireOfficer();
+  const auth = await requireOfficerOrRaidLead();
   if ('deny' in auth) return auth.deny;
   const rows = await db.raidSeries.findMany({ include: { template: { select: { name: true, short: true } }, _count: { select: { raids: true } } }, orderBy: [{ active: 'desc' }, { weekday: 'asc' }, { startTime: 'asc' }] });
   return NextResponse.json({ series: rows }, { headers: NO_STORE });
@@ -22,7 +22,7 @@ export async function GET() {
  * runs within the minute.
  */
 export async function POST(request: Request) {
-  const auth = await requireOfficer();
+  const auth = await requireOfficerOrRaidLead();
   if ('deny' in auth) return auth.deny;
   const parsed = parseSeriesInput(await jsonBody(request));
   if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: 400, headers: NO_STORE });
