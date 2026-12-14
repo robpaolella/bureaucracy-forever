@@ -56,7 +56,7 @@ describe('ApplicationView notes and messages', () => {
   it('uses the new heading and line', async () => {
     const text = await render([]);
     expect(text).toContain('Notes and messages');
-    expect(text).toContain('Notes are for officers only. Rows marked DM went to or came from the applicant.');
+    expect(text).toContain('Notes are for officers and Raid Leads only. Rows marked DM went to or came from the applicant.');
     expect(text).toContain('No notes yet.');
   });
 
