@@ -11,7 +11,7 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock('./AnswerFor', () => ({ AnswerFor: () => <select /> }));
 
 const row = (name: string, over: Partial<DetailRow> = {}): DetailRow => ({
-  userId: name, name, character: `${name} Quill`, wowClass: 'priest', spec: 'Holy', role: 'healer', level: null, standing: 'BENCH',
+  userId: name, name, discordName: `${name}_dc`, character: `${name} Quill`, wowClass: 'priest', spec: 'Holy', role: 'healer', level: null, standing: 'BENCH',
   response: 'accept', attended: null, source: 'web', reason: null, setBy: null, updatedAt: '2030-01-01T00:00:00Z', rank: 'RAIDER', queuedAt: '2030-01-01T00:00:00Z', ...over,
 });
 // Line order is Zoe, Bob, Amy (a Tentative), Cy (a social); by name it is Amy, Bob, Cy, Zoe.
@@ -48,7 +48,7 @@ describe('StandbyCard', () => {
   it('shows officers each role in line order with "Place N" numbers', async () => {
     await render({ showOrder: true });
     expect([...healerNames()].map((n) => n.textContent)).toEqual(['Zoe', 'Bob', 'Amy', 'Cy']);
-    const places = [...host.querySelectorAll('.sr-only')].map((n) => n.textContent);
+    const places = [...host.querySelectorAll('.sr-only')].map((n) => n.textContent).filter((t) => !t?.startsWith('Discord name'));
     expect(places).toEqual(['Place 1', 'Place 1', 'Place 2', 'Place 3', 'Place 4']);
     expect(host.querySelectorAll('ol')).toHaveLength(2);
     expect(host.textContent).toContain('in line order for each role');
@@ -80,8 +80,8 @@ describe('StandbyCard', () => {
   it('names a chosen role in place of the spec, and leaves a row on its own role as it was', async () => {
     await render({ rows: [row('Amy', { role: 'healer', ownRole: 'dps', wowClass: 'druid', spec: 'Balance' }), row('Bob', { ownRole: 'healer' })] });
     const metas = [...host.querySelectorAll('li span.text-small')].map((n) => n.textContent);
-    expect(metas).toContain('Amy Quill · Druid · Healer (chosen for this raid; usually DPS)');
-    expect(metas).toContain('Bob Quill · Priest · Holy');
+    expect(metas).toContain('Discord name Amy_dc · Druid · Healer (chosen for this raid; usually DPS)');
+    expect(metas).toContain('Discord name Bob_dc · Priest · Holy');
   });
 });
 

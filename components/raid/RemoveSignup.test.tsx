@@ -14,7 +14,7 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh }) }));
 vi.mock('./AnswerFor', () => ({ AnswerFor: () => <select /> }));
 
 const row = (name: string, over: Partial<DetailRow> = {}): DetailRow => ({
-  userId: `u-${name}`, name, character: `${name} Quill`, wowClass: 'priest', spec: 'Holy', role: 'healer', level: null, standing: 'ROSTER',
+  userId: `u-${name}`, name, discordName: `${name}_dc`, character: `${name} Quill`, wowClass: 'priest', spec: 'Holy', role: 'healer', level: null, standing: 'ROSTER',
   response: 'accept', attended: null, source: 'web', reason: null, setBy: null, updatedAt: '2030-01-01T00:00:00Z', rank: 'RAIDER', ...over,
 });
 const ahead: RemoveInfo = { started: false, reserves: {} };

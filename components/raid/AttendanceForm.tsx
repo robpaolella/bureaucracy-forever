@@ -2,7 +2,7 @@
 
 import { useRouter } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
-import { Button, Choice, useToast } from '@/components/ui';
+import { Button, Choice, DiscordName, useToast } from '@/components/ui';
 import type { DetailRow } from '@/lib/raid-detail';
 import { attendanceCandidates } from '@/lib/raid-detail';
 import { SAVE_FAILED } from '@/content/calendar';
@@ -71,6 +71,7 @@ export function AttendanceForm({ raidId, rows }: Props) {
                   label={
                     <span className="flex flex-wrap items-baseline gap-x-2">
                       <span className="font-semibold text-fg">{row.name}</span>
+                      {row.character && <span className="text-small text-fg-3"><DiscordName name={row.discordName} /></span>}
                       <span className="text-small text-fg-3">{row.response ? ANSWER_LABEL[row.response] : ''}{row.standing === 'BENCH' ? ` · ${ATTENDANCE.standby}` : ''}</span>
                     </span>
                   }

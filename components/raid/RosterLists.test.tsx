@@ -11,7 +11,7 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock('./AnswerFor', () => ({ AnswerFor: () => null }));
 
 const row = (name: string, over: Partial<DetailRow> = {}): DetailRow => ({
-  userId: name, name, character: `${name} Quill`, wowClass: 'mage', spec: 'Fire', role: 'dps', level: null, standing: 'ROSTER',
+  userId: name, name, discordName: `${name}_dc`, character: `${name} Quill`, wowClass: 'mage', spec: 'Fire', role: 'dps', level: null, standing: 'ROSTER',
   response: null, attended: null, source: 'web', reason: null, setBy: null, updatedAt: '2030-01-01T00:00:00Z', ...over,
 });
 const away = [row('Away', { response: 'absent', reason: 'Family dinner' })];
@@ -49,7 +49,7 @@ describe('RosterLists', () => {
     await act(async () => toggle('Absent').click());
     expect(toggle('Absent').getAttribute('aria-expanded')).toBe('true');
     expect(host.textContent).toContain('Away');
-    expect(host.textContent).toContain('Away Quill · Mage');
+    expect(host.textContent).toContain('Discord name Away_dc · Mage');
     expect(host.textContent).toContain('“Family dinner”');
     await act(async () => toggle('Absent').click());
     expect(toggle('Absent').getAttribute('aria-expanded')).toBe('false');
@@ -67,11 +67,11 @@ describe('RosterLists level text', () => {
   it('shows a level only when it is known and under 60', async () => {
     await render({ absent: [row('Low', { level: 52 }), row('Full', { level: 60 }), row('Unknown', { level: null }), row('Edge', { level: 59 })] });
     await act(async () => toggle('Absent').click());
-    expect(host.textContent).toContain('Low Quill · Mage · Level 52');
-    expect(host.textContent).toContain('Edge Quill · Mage · Level 59');
+    expect(host.textContent).toContain('Discord name Low_dc · Mage · Level 52');
+    expect(host.textContent).toContain('Discord name Edge_dc · Mage · Level 59');
     expect(host.textContent).not.toContain('Level 60');
     expect(host.textContent).not.toContain('Level unknown');
-    expect(host.textContent).toContain('Full Quill · Mage');
+    expect(host.textContent).toContain('Discord name Full_dc · Mage');
   });
 });
 
