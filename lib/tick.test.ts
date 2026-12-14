@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-  raid: { findMany: vi.fn(), updateMany: vi.fn(), create: vi.fn(), update: vi.fn() }, character: { findMany: vi.fn() }, outboxJob: { count: vi.fn() },
-  signup: { findMany: vi.fn(), createMany: vi.fn(), deleteMany: vi.fn() }, raidCore: { findMany: vi.fn() }, reserve: { findMany: vi.fn() },
+  raid: { findMany: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn(), create: vi.fn(), update: vi.fn() }, character: { findMany: vi.fn() }, outboxJob: { count: vi.fn() },
+  signup: { findMany: vi.fn(), createMany: vi.fn(), deleteMany: vi.fn() }, raidCore: { findMany: vi.fn(), count: vi.fn() }, reserve: { findMany: vi.fn() },
   user: { findMany: vi.fn() }, raidSeries: { findMany: vi.fn() },
   application: { findMany: vi.fn(), updateMany: vi.fn() }, interview: { findMany: vi.fn(), updateMany: vi.fn() }, botRequest: { findUnique: vi.fn(), create: vi.fn() },
   enqueue: vi.fn(), enabled: vi.fn(), refresh: vi.fn(), settle: vi.fn(), lockSlots: vi.fn(),
@@ -425,6 +425,80 @@ describe('tick interview digest', () => {
     expect(await run('2026-11-01T15:59:00Z')).toBe(0);
     expect(await run('2026-11-01T16:00:00Z')).toBe(1);
     expect(digestJobs()[0][1].interviews.map((i: { interviewId: string }) => i.interviewId)).toEqual(['in']);
+  });
+});
+
+describe('tick posting step (step 2): who the first post pings (#808)', () => {
+  // Five days out, so posted late inside the 14-day window; Hyjal's 20 slots.
+  const due = { id: 'r', status: 'SCHEDULED', startsAt: new Date('2026-10-21T17:00:00Z'), durationMin: 180, locksAt: new Date('2026-10-21T16:00:00Z'), postedAt: null, lockInHours: 24, lockedInAt: null, coreRemind48At: null, coreRemind24At: null, discordThreadId: null, series: null };
+  const hyjal = { tank: 2, healer: 4, dps: 14 };
+  const posts = () => mocks.enqueue.mock.calls.filter(([type]) => type === 'raid.post');
+  const recorded = () => mocks.raid.updateMany.mock.calls.filter(([args]) => 'postPing' in args.data).map(([args]) => args);
+  // The row as read again under the slot lock.
+  const fresh = (over: Record<string, unknown> = {}) => mocks.raid.findUnique.mockResolvedValue({ status: 'SCHEDULED', startsAt: due.startsAt, postedAt: null, requirements: hyjal, ...over });
+  beforeEach(() => {
+    mocks.enabled.mockReturnValue(false);
+    mocks.raid.findMany.mockImplementation(async (args) => (args.select?.lockInHours ? [{ ...due }] : []));
+    mocks.raid.updateMany.mockResolvedValue({ count: 1 });
+    fresh();
+  });
+
+  it.each([
+    [20, 'CORE', 'the core list fills every slot'],
+    [23, 'CORE', 'there are more core characters than slots'],
+    [19, 'RAIDER', 'the core list is one short'],
+    [0, 'RAIDER', 'the core list is empty'],
+  ])('with %i active core entries records %s (%s), with postedAt, then queues raid.post', async (active, postPing) => {
+    mocks.raidCore.count.mockResolvedValue(active);
+    expect((await runTick(now)).posted).toBe(1);
+    expect(mocks.raidCore.count).toHaveBeenCalledWith({ where: { raidId: 'r', releasedAt: null } });
+    expect(recorded()).toEqual([{ where: { id: 'r', postedAt: null }, data: { postedAt: now, postPing } }]);
+    expect(posts()).toEqual([['raid.post', { raidId: 'r', late: true }, mocks]]);
+  });
+
+  it('takes the slot lock an officer\'s edit takes, then decides from the slots as they are now', async () => {
+    // Read with 20 slots; an officer raised it to 40 before the lock was granted.
+    fresh({ requirements: { tank: 4, healer: 8, dps: 28 } });
+    mocks.raidCore.count.mockResolvedValue(20);
+    expect((await runTick(now)).posted).toBe(1);
+    expect(mocks.lockSlots).toHaveBeenCalledWith(mocks, 'r');
+    expect(mocks.lockSlots.mock.invocationCallOrder[0]).toBeLessThan(mocks.raid.findUnique.mock.invocationCallOrder[0]);
+    expect(recorded()).toEqual([{ where: { id: 'r', postedAt: null }, data: { postedAt: now, postPing: 'RAIDER' } }]);
+  });
+
+  it.each([
+    ['posted by an overlapping tick', { postedAt: new Date('2026-10-16T16:59:00Z') }],
+    ['cancelled', { status: 'CANCELLED' }],
+    ['moved out of the window', { startsAt: new Date('2026-12-01T17:00:00Z') }],
+  ])('posts and decides nothing for a raid %s since it was read', async (_why, over) => {
+    fresh(over);
+    mocks.raidCore.count.mockResolvedValue(20);
+    expect((await runTick(now)).posted).toBe(0);
+    expect(recorded()).toEqual([]);
+    expect(posts()).toEqual([]);
+  });
+
+  it('decides a weekly series raid the same way, from the core list copied onto it', async () => {
+    mocks.raid.findMany.mockImplementation(async (args) => (args.select?.lockInHours ? [{ ...due, series: { postAheadDays: 7 } }] : []));
+    mocks.raidCore.count.mockResolvedValue(20);
+    expect((await runTick(now)).posted).toBe(1);
+    expect(recorded()).toEqual([{ where: { id: 'r', postedAt: null }, data: { postedAt: now, postPing: 'CORE' } }]);
+  });
+
+  it('records the decision once: a tick that loses the conditional update queues nothing', async () => {
+    mocks.raidCore.count.mockResolvedValue(20);
+    mocks.raid.updateMany.mockResolvedValue({ count: 0 });
+    expect((await runTick(now)).posted).toBe(0);
+    expect(posts()).toEqual([]);
+  });
+
+  it('never decides again for a raid already posted, whatever its core list now', async () => {
+    mocks.raid.findMany.mockImplementation(async (args) => (args.select?.lockInHours ? [{ ...due, postedAt: new Date('2026-10-10') }] : []));
+    mocks.raidCore.count.mockResolvedValue(20);
+    expect((await runTick(now)).posted).toBe(0);
+    expect(mocks.raidCore.count).not.toHaveBeenCalled();
+    expect(recorded()).toEqual([]);
+    expect(posts()).toEqual([]);
   });
 });
 
