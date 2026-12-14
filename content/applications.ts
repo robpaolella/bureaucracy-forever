@@ -91,7 +91,7 @@ export const ACTIONS = {
 
 export const NOTE_COMPOSER = {
   label: 'Add a note',
-  placeholder: 'Only officers and Raid Leads will read this.',
+  placeholder: 'Officers and Raid Leads only.',
   post: 'Post',
   posted: 'Note added',
 };
