@@ -3,7 +3,7 @@
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { Chevron } from '@/components/shell/NavGroup';
-import { Button, ClassAvatar, useToast } from '@/components/ui';
+import { Button, ClassAvatar, DiscordName, useToast } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { CLASS_COLORS } from '@/lib/design/class-colors';
 import type { DetailRow } from '@/lib/raid-detail';
@@ -75,7 +75,6 @@ function Disclosure({ id, title, rows, empty, raidId, canAnswerFor, remove }: { 
 
 function CompactItem({ raidId, row, canAnswerFor, remove }: { raidId: string; row: DetailRow; canAnswerFor: boolean; remove: RemoveInfo | null }) {
   const { on } = useManageSignups();
-  const meta = row.wowClass ? raidRowMeta([row.character, CLASS_COLORS[row.wowClass].label], row.level) : UNKNOWN_MAIN;
   return (
     <li className="flex min-h-11 items-start gap-3 py-2">
       <span className="pt-1">
@@ -85,7 +84,9 @@ function CompactItem({ raidId, row, canAnswerFor, remove }: { raidId: string; ro
         <span className="break-words text-sm font-semibold" style={{ color: row.wowClass ? CLASS_COLORS[row.wowClass].onInk : undefined }}>
           {row.name}
         </span>
-        <span className="break-words text-small text-fg-3">{meta}</span>
+        <span className="break-words text-small text-fg-3">
+          {row.wowClass && row.character ? <><DiscordName name={row.discordName} /> · {raidRowMeta([CLASS_COLORS[row.wowClass].label], row.level)}</> : UNKNOWN_MAIN}
+        </span>
         {row.response === 'absent' && row.reason && <span className="break-words text-small italic text-fg-2">“{row.reason}”</span>}
         {canAnswerFor && on && (
           <div className="pt-2">

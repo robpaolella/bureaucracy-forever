@@ -13,7 +13,7 @@ const druid: RowCharacter = { id: 'c1', name: 'Docket Seal', wowClass: 'druid', 
 const warlock: RowCharacter = { id: 'c2', name: 'Docket Hex', wowClass: 'warlock', level: 60, ownRole: 'dps', roles: ['dps'] };
 const young: RowCharacter = { id: 'c3', name: 'Wax Seal', wowClass: 'warrior', level: 54, ownRole: 'tank', roles: ['tank', 'dps'] };
 const row = (over: Partial<DetailRow> = {}): DetailRow => ({
-  userId: 'u1', name: 'docket', character: 'Docket Seal', wowClass: 'druid', spec: 'Restoration', role: 'healer', ownRole: 'healer', level: 60, standing: 'ROSTER',
+  userId: 'u1', name: 'docket', discordName: 'docket_dc', character: 'Docket Seal', wowClass: 'druid', spec: 'Restoration', role: 'healer', ownRole: 'healer', level: 60, standing: 'ROSTER',
   response: 'accept', attended: null, source: 'web', reason: null, setBy: null, updatedAt: '2030-01-01T00:00:00Z', characterId: 'c1', characters: [druid, warlock, young], ...over,
 });
 const load = { taken: { tank: 1, healer: 1, dps: 2 }, slots: { tank: 2, healer: 1, dps: 2 } };

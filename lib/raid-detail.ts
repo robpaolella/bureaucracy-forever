@@ -44,9 +44,11 @@ export function canChangeBringing(row: Pick<DetailRow, 'response' | 'characters'
 /** One Signup row as the detail page shows it. Roster members who have not answered have `response: null`. */
 export type DetailRow = {
   userId: string;
-  /** The member's Discord name: people are named by it, not by their main. */
+  /** What the row is called: the character they bring to this raid (a main when nothing is picked), else their Discord name. */
   name: string;
-  /** The main character's name, shown beside class and spec. Null until officers add a main. */
+  /** The member's Discord name; the small line under `name` shows it when `character` is set. */
+  discordName: string;
+  /** The brought character's name: the signup's, a core slot's, or the main. Null until officers add a main. */
   character: string | null;
   wowClass: WowClass | null;
   spec: string | null;
@@ -146,13 +148,17 @@ const RANK_LABEL: Record<string, string> = { RAID_LEAD: 'Raid Lead', RAIDER: 'Ra
 /**
  * Who "Add someone" offers (SYNC-SPEC §9.5): in-guild Raiders, Raid Leads, Trials and Officers who are on none
  * of the raid's lists, meaning no answer and no core slot (a stale unanswered row counts as none),
- * by name. `members` is already limited to the guild's roster ranks and Guild Members.
+ * by name: the main's, else the Discord name, which `discordName` carries when the main is shown.
+ * `members` is already limited to the guild's roster ranks and Guild Members.
  */
-export function addableMembers(members: readonly { id: string; discordName: string; rank: string }[], rows: readonly Pick<DetailRow, 'userId' | 'response' | 'held'>[]): { id: string; name: string; rank: string }[] {
+export function addableMembers(members: readonly { id: string; discordName: string; rank: string; characters?: readonly { name: string }[] }[], rows: readonly Pick<DetailRow, 'userId' | 'response' | 'held'>[]): { id: string; name: string; discordName: string | null; rank: string }[] {
   const listed = new Set(rows.filter((r) => r.response !== null || r.held).map((r) => r.userId));
   return members
     .filter((m) => !listed.has(m.id))
-    .map((m) => ({ id: m.id, name: m.discordName, rank: RANK_LABEL[m.rank] ?? m.rank }))
+    .map((m) => {
+      const main = m.characters?.[0]?.name ?? null;
+      return { id: m.id, name: main ?? m.discordName, discordName: main ? m.discordName : null, rank: RANK_LABEL[m.rank] ?? m.rank };
+    })
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 

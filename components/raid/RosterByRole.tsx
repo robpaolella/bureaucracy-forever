@@ -1,4 +1,4 @@
-import { ClassAvatar, SourceBadge, StatusPill } from '@/components/ui';
+import { ClassAvatar, DiscordName, SourceBadge, StatusPill } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { CLASS_COLORS, COMPOSITION_LABELS, COMPOSITION_ROLES, type CompositionRole } from '@/lib/design/class-colors';
 import { canChangeBringing, chosenRole, groupByRole, replacementChoices, splitStanding, type DetailRow } from '@/lib/raid-detail';
@@ -50,16 +50,18 @@ type Props = {
 };
 
 /**
- * A row's second line: "Character · Class · Spec" (and the level under 60). A role the member chose
- * for this raid takes the spec's place, and screen readers also hear what the character usually plays.
+ * A row's second line: "Discord name · Class · Spec" (and the level under 60), the Discord name led by its mark.
+ * A role the member chose for this raid takes the spec's place, and screen readers also hear what the
+ * character usually plays. A row with no character is already named by its Discord name, so it says only that.
  */
 export function RowMeta({ row }: { row: DetailRow }) {
-  if (!row.wowClass) return <>{UNKNOWN_MAIN}</>;
+  if (!row.wowClass || !row.character) return <>{UNKNOWN_MAIN}</>;
   const chosen = chosenRole(row);
-  if (!chosen) return <>{raidRowMeta([row.character, CLASS_COLORS[row.wowClass].label, row.spec], row.level)}</>;
+  const discord = <DiscordName name={row.discordName} />;
+  if (!chosen) return <>{discord} · {raidRowMeta([CLASS_COLORS[row.wowClass].label, row.spec], row.level)}</>;
   return (
     <>
-      {[row.character, CLASS_COLORS[row.wowClass].label].join(' · ')} · <span className="font-semibold text-fg-2">{COMPOSITION_LABELS[chosen]}</span>
+      {discord} · {CLASS_COLORS[row.wowClass].label} · <span className="font-semibold text-fg-2">{COMPOSITION_LABELS[chosen]}</span>
       <span className="sr-only">{ROSTER.chosenFor(COMPOSITION_LABELS[row.ownRole!])}</span>
       {isUnderRaidLevel(row.level) && ` · ${levelText(row.level)}`}
     </>
