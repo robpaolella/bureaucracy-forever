@@ -49,10 +49,11 @@ export function StatusPill({ tone, className, children, ...rest }: SpanProps & {
   );
 }
 
-export type Rank = 'officer' | 'raider' | 'trial' | 'social';
+export type Rank = 'officer' | 'raid_lead' | 'raider' | 'trial' | 'social';
 
 const RANK: Record<Rank, { label: string; className: string }> = {
   officer: { label: 'Officer', className: 'border-sand-dim bg-sand-wash text-sand' },
+  raid_lead: { label: 'Raid Lead', className: 'border-line-strong bg-ink-700 text-fg-2' },
   raider: { label: 'Raider', className: 'border-line-strong bg-ink-700 text-fg-2' },
   trial: { label: 'Trial', className: 'border-line bg-ink-700 text-fg-3' },
   social: { label: 'Social', className: 'border-line bg-ink-700 text-fg-3' },

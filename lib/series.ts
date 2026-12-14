@@ -8,7 +8,7 @@ import { parseHHMM, zonedParts, zonedTimeToUtc, type Weekday } from '@/lib/time'
 
 export type SeriesShape = { weekday: number; startTime: string; horizonWeeks: number };
 
-export const ROSTER_RANKS = ['RAIDER', 'TRIAL', 'OFFICER'] as const;
+export const ROSTER_RANKS = ['RAIDER', 'RAID_LEAD', 'TRIAL', 'OFFICER'] as const;
 export type RosterRank = (typeof ROSTER_RANKS)[number];
 
 export function isRosterRank(rank: string): rank is RosterRank {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { answerEvent, coreCharacterToBring, coreGoAhead, endHold, heldSlots, holdState, placeCoreAnswer, type CoreHold, type HoldEvent, type HoldSignup } from './core-hold';
+import { answerEvent, coreCharacterToBring, coreGoAhead, endHold, heldSlots, holdState, placeCoreAnswer, roleChangeEvent, type CoreHold, type HoldEvent, type HoldSignup } from './core-hold';
 import { freeSlots, placeAnswer } from './signup-slots';
 
 const hold = (over: Partial<CoreHold> = {}): CoreHold => ({ userId: 'u1', characterId: 'core', role: 'healer', releasedAt: null, ...over });
@@ -98,6 +98,7 @@ describe('endHold', () => {
       ['declined', null, false, { release: 'DECLINED' }],
       ['switched', signup(), false, { release: 'SWITCHED' }],
       ['switched', null, false, { release: 'SWITCHED' }],
+      ['role_changed', signup(), false, { release: 'SWITCHED' }],
       ['lock_in', null, true, { release: 'NO_ANSWER' }],
       ['lock_in', signup({ response: null }), true, { release: 'NO_ANSWER' }],
       ['lock_in', signup({ characterId: 'alt' }), true, { release: 'NOT_BROUGHT' }],
@@ -127,7 +128,7 @@ describe('endHold', () => {
   });
 
   it('never ends an ended hold again, and nothing but an officer brings it back', () => {
-    for (const event of ['declined', 'switched', 'lock_in', 'withdrew', 'officer', 'left_guild'] as const) {
+    for (const event of ['declined', 'switched', 'role_changed', 'lock_in', 'withdrew', 'officer', 'left_guild'] as const) {
       expect(endHold(released, signup(), event, true), event).toBeNull();
     }
     // A later Accept with the core character is an ordinary Accept: no held slot, no roster by right.
@@ -179,5 +180,30 @@ describe('answerEvent', () => {
     expect(answerEvent(hold(), { response: 'absent', characterId: 'core' })).toBe('declined');
     expect(answerEvent(hold(), { response: 'accept', characterId: 'alt' })).toBe('switched');
     expect(answerEvent(hold(), { response: 'tentative', characterId: 'core' })).toBeNull();
+  });
+});
+
+describe('roleChangeEvent (713)', () => {
+  const before = { ...signup(), role: 'healer' as const };
+
+  it('gives up the core slot when the core character changes into a full role', () => {
+    expect(roleChangeEvent(hold(), before, { characterId: 'core', role: 'tank', free: 0 })).toBe('role_changed');
+    expect(roleChangeEvent(hold(), { ...before, response: 'tentative' }, { characterId: 'core', role: 'dps', free: 0 })).toBe('role_changed');
+  });
+
+  it('keeps the hold when the new role has a free slot, or the role stays', () => {
+    expect(roleChangeEvent(hold(), before, { characterId: 'core', role: 'tank', free: 1 })).toBeNull();
+    expect(roleChangeEvent(hold(), before, { characterId: 'core', role: 'healer', free: 0 })).toBeNull();
+  });
+
+  it('leaves another character, and a pending or ended hold, to the other rules', () => {
+    expect(roleChangeEvent(hold(), before, { characterId: 'alt', role: 'tank', free: 0 })).toBeNull();
+    expect(roleChangeEvent(hold(), { ...before, characterId: 'alt' }, { characterId: 'alt', role: 'tank', free: 0 })).toBeNull();
+    expect(roleChangeEvent(released, before, { characterId: 'core', role: 'tank', free: 0 })).toBeNull();
+  });
+
+  it("ends it as a switch, and only while it's answered", () => {
+    expect(endHold(hold(), signup({ characterId: 'alt' }), 'role_changed', false)).toBeNull();
+    expect(endHold(hold(), signup({ response: null }), 'role_changed', false)).toBeNull();
   });
 });

@@ -1,0 +1,158 @@
+// @vitest-environment happy-dom
+import { act, useEffect } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ToastHost } from '@/components/ui';
+import type { DetailRow } from '@/lib/raid-detail';
+import { ManageSignupsProvider, useManageSignups } from './ManageSignups';
+import { RemoveSignup, removeLines, type RemoveInfo } from './RemoveSignup';
+import { RosterByRole } from './RosterByRole';
+import { StandbyCard } from './StandbyCard';
+
+const refresh = vi.fn();
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh }) }));
+vi.mock('./AnswerFor', () => ({ AnswerFor: () => <select /> }));
+
+const row = (name: string, over: Partial<DetailRow> = {}): DetailRow => ({
+  userId: `u-${name}`, name, character: `${name} Quill`, wowClass: 'priest', spec: 'Holy', role: 'healer', level: null, standing: 'ROSTER',
+  response: 'accept', attended: null, source: 'web', reason: null, setBy: null, updatedAt: '2030-01-01T00:00:00Z', rank: 'RAIDER', ...over,
+});
+const ahead: RemoveInfo = { started: false, reserves: {} };
+const QUIET = "They aren't told. They can answer again, or you can add them back with Add someone.";
+// Conditional: a role over its number frees no slot, and Tentatives, socials and moved-off members never move up by themselves.
+const MOVES_UP = 'If that frees a Healer slot and a raider who accepted is waiting on stand-by, the first one moves up and gets a message.';
+
+describe('removeLines', () => {
+  it('for a roster Accept: the slot opens and stand-by moves up', () => {
+    expect(removeLines(row('notary'), ahead)).toEqual(['notary comes off the roster and gives up their Healer slot.', MOVES_UP, QUIET]);
+  });
+
+  it('for a Tentative with no main: off the roster, no role named', () => {
+    expect(removeLines(row('ink', { response: 'tentative', role: null }), ahead)).toEqual(['ink comes off the roster.', QUIET]);
+  });
+
+  it("for a core member who hasn't answered: the held slot opens and the core slot ends for this raid only", () => {
+    expect(removeLines(row('lumen', { response: null, core: true, held: true }), ahead)).toEqual([
+      "lumen hasn't answered yet. They come off the roster and give up the Healer slot held for them.",
+      MOVES_UP,
+      "Their core slot with lumen Quill ends for this raid only. They stay core for later raids.",
+      QUIET,
+    ]);
+  });
+
+  it('for stand-by and Absent, with reserves', () => {
+    expect(removeLines(row('kaelm', { standing: 'BENCH' }), { started: false, reserves: { 'u-kaelm': 2 } })).toEqual(['kaelm comes off stand-by.', 'Their 2 loot reserves for this raid are deleted.', QUIET]);
+    expect(removeLines(row('away', { response: 'absent' }), { started: false, reserves: { 'u-away': 1 } })).toEqual(["away comes off the Absent list.", 'Their loot reserve for this raid is deleted.', QUIET]);
+  });
+
+  it('after the start: nobody moves up and nobody can answer again', () => {
+    expect(removeLines(row('notary'), { started: true, reserves: {} })).toEqual(['notary comes off the roster and gives up their Healer slot.', "They aren't told."]);
+  });
+});
+
+let root: Root, host: HTMLDivElement;
+const fetchMock = vi.fn();
+const dialog = () => host.querySelector('dialog')!;
+const inDialog = (label: string) => [...dialog().querySelectorAll('button')].find((b) => b.textContent === label)!;
+const removeButtons = () => [...host.querySelectorAll<HTMLButtonElement>('button[aria-label^="Remove "]')];
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  fetchMock.mockResolvedValue({ ok: true, json: async () => ({ removed: true }) });
+  vi.stubGlobal('fetch', fetchMock);
+  host = document.createElement('div'); document.body.append(host); root = createRoot(host);
+});
+afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
+
+describe('RemoveSignup', () => {
+  const render = (r = row('notary')) => act(async () => root.render(<ToastHost><RemoveSignup raidId="r" row={r} info={ahead} /></ToastHost>));
+  const open = () => act(async () => removeButtons()[0].click());
+
+  it('opens a window naming the member, and Remove sends the DELETE and refreshes', async () => {
+    await render();
+    expect(removeButtons()[0].getAttribute('aria-label')).toBe('Remove notary from this raid');
+    await open();
+    expect(dialog().open).toBe(true);
+    expect(dialog().querySelector('h2')?.textContent).toBe('Remove notary from this raid?');
+    expect(dialog().textContent).toContain('notary comes off the roster and gives up their Healer slot.');
+    // Long names wrap in the title.
+    expect(dialog().firstElementChild?.className).toContain('[&_h2]:[overflow-wrap:anywhere]');
+    await act(async () => inDialog('Remove').click());
+    expect(fetchMock).toHaveBeenCalledWith('/api/raids/r/signups/u-notary', { method: 'DELETE', credentials: 'same-origin' });
+    expect(host.textContent).toContain('notary removed from this raid');
+    expect(dialog().open).toBe(false);
+    expect(refresh).toHaveBeenCalled();
+  });
+
+  it("shows the server's refusal inside the window and keeps it open, changing nothing on the page", async () => {
+    fetchMock.mockResolvedValue({ ok: false, json: async () => ({ error: 'This raid is over.' }) });
+    await render();
+    await open();
+    await act(async () => inDialog('Remove').click());
+    expect(dialog().open).toBe(true);
+    expect(dialog().querySelector('[role="alert"]')?.textContent).toBe('This raid is over.');
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it('says "Couldn\'t save that" when the request fails, and Keep them closes without sending', async () => {
+    fetchMock.mockRejectedValue(new Error('offline'));
+    await render();
+    await open();
+    await act(async () => inDialog('Remove').click());
+    expect(dialog().querySelector('[role="alert"]')?.textContent).toBe("Couldn't save that — try again.");
+    await act(async () => inDialog('Keep them').click());
+    expect(dialog().open).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Remove on each kind of row, with Manage sign-ups on', () => {
+  function Switch({ on }: { on: boolean }) {
+    const { setOn } = useManageSignups();
+    useEffect(() => setOn(on), [on, setOn]);
+    return null;
+  }
+  const page = (on: boolean, remove: RemoveInfo | null, canMove = true) => act(async () => root.render(
+    <ToastHost><ManageSignupsProvider><Switch on={on} />
+      <RosterByRole raidId="r" rows={[row('notary'), row('lumen', { response: null, core: true, held: true }), row('away', { response: 'absent' })]} now="2030-01-02T00:00:00Z" canAnswerFor={canMove} showAttendance={false} officer posted open
+        requirements={{ tank: 0, healer: 2, dps: 0 }} coreUnanswered={1} lockedIn={false} live canMove={canMove} remove={remove} />
+      <StandbyCard raidId="r" rows={[row('kaelm', { standing: 'BENCH' })]} showOrder officer={canMove} remove={remove} />
+    </ManageSignupsProvider></ToastHost>,
+  ));
+  const openAbsent = () => act(async () => [...host.querySelectorAll<HTMLButtonElement>('button[aria-expanded]')].find((b) => b.textContent?.includes('Absent'))!.click());
+
+  it('puts Remove on roster, Not answered, stand-by and Absent rows', async () => {
+    await page(true, ahead);
+    await openAbsent();
+    expect(removeButtons().map((b) => b.getAttribute('aria-label'))).toEqual(['Remove notary from this raid', 'Remove lumen from this raid', 'Remove away from this raid', 'Remove kaelm from this raid']);
+  });
+
+  it('puts Remove on the name line of a roster row (phones), ordered last on the row (desktop)', async () => {
+    await page(true, ahead);
+    const remove = removeButtons()[0];
+    const li = remove.closest('li')!;
+    expect(remove.parentElement).toBe(li);
+    expect(remove.className).toContain('md:order-last');
+    const kids = [...li.children].filter((c) => c.tagName !== 'DIALOG');
+    expect(kids.indexOf(remove)).toBe(2);
+    expect(kids[1].textContent).toContain('notary');
+    expect(kids[3].textContent).toContain('Move to stand-by');
+  });
+
+  it('keeps Remove after the start, when moves and answers are gone', async () => {
+    await page(true, { started: true, reserves: {} }, false);
+    await openAbsent();
+    expect(removeButtons()).toHaveLength(4);
+    expect(host.textContent).not.toContain('Move to stand-by');
+    expect(host.textContent).not.toContain('Move to roster');
+  });
+
+  it('shows no Remove with the switch off, or to anyone without it', async () => {
+    await page(false, ahead);
+    await openAbsent();
+    expect(removeButtons()).toHaveLength(0);
+    await page(true, null);
+    expect(removeButtons()).toHaveLength(0);
+  });
+});

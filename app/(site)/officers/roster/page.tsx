@@ -5,6 +5,7 @@ import type { Rank } from '@/components/ui/Badges';
 import { freshLevel } from '@/lib/character-level';
 import { db } from '@/lib/db';
 import type { Role, WowClass } from '@/lib/design/class-colors';
+import { raidLeadConfigured } from '@/lib/rank-rules';
 import { getSession } from '@/lib/session';
 import { ROSTER_EDITOR_HEAD } from '@/content/roster-editor';
 
@@ -46,7 +47,7 @@ export default async function RosterEditorPage() {
         <h1 className="font-display text-[34px] font-medium leading-[1.05] tracking-[-0.02em] md:text-[44px]">{ROSTER_EDITOR_HEAD.title}</h1>
         <p className="max-w-[640px] text-[15px] leading-[1.65] text-fg-2">{ROSTER_EDITOR_HEAD.lede}</p>
       </section>
-      <RosterEditor members={members} />
+      <RosterEditor members={members} raidLead={raidLeadConfigured()} />
     </div>
   );
 }

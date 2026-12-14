@@ -50,11 +50,22 @@ describe('parseOperation', () => {
     ['an unknown method', { method: 'NEED' }],
     ['no winner', { char: '' }],
     ['a roll over 100', { roll: 101 }],
+    ['loot council with no winner', { method: 'LOOT_COUNCIL', roll: undefined, char: undefined, user: undefined }],
     ['a note over 200 characters', { note: 'x'.repeat(201) }],
     ['no sender', { sender: undefined }],
     ['an unknown type', { type: 'delete' }],
   ])('refuses %s', (_, change) => {
     expect(parseOperation({ ...AWARD, ...change }).ok).toBe(false);
+  });
+
+  it('takes loot council with a winner and no roll, refusing a roll; other methods still take one', () => {
+    expect(op({ ...AWARD, method: 'LOOT_COUNCIL', roll: undefined })).toMatchObject({ method: 'LOOT_COUNCIL', char: 'Ana Vale', roll: null });
+    expect(op({ ...AWARD, method: 'LOOT_COUNCIL', roll: null })).toMatchObject({ roll: null });
+    expect(parseOperation({ ...AWARD, method: 'LOOT_COUNCIL' })).toEqual({ ok: false, error: 'Loot council has no roll.' });
+    expect(parseOperation({ ...AWARD, method: 'LOOT_COUNCIL', roll: 101 })).toEqual({ ok: false, error: 'Loot council has no roll.' });
+    expect(parseOperation({ ...REPLACE, award: { ...NEW_AWARD, method: 'LOOT_COUNCIL' } })).toEqual({ ok: false, error: 'Loot council has no roll.' });
+    expect(op({ ...REPLACE, award: { ...NEW_AWARD, method: 'LOOT_COUNCIL', roll: undefined } })).toMatchObject({ award: { method: 'LOOT_COUNCIL', roll: null } });
+    for (const method of ['HR', 'SR', 'MAIN_SPEC', 'OFF_SPEC', 'OPEN_ROLL']) expect(op({ ...AWARD, method })).toMatchObject({ roll: 91 });
   });
 
   it('refuses a correction with no key, or a replacement whose new award reuses a key', () => {

@@ -150,8 +150,8 @@ describe('AtlasLoot', () => {
 
 describe('foreverchanges.pro', () => {
   it('lists dungeons as keys and names, and surfaces the server’s sentence', async () => {
-    const dungeons = [{ slug: 'the-deadmines', name: 'The Deadmines' }, { slug: 5, name: 'bad' }];
-    await expect(loadForeverDungeons(vi.fn().mockResolvedValue(response({ dungeons })))).resolves.toEqual({ kind: 'ready', source: 'FOREVER', raids: [{ key: 'the-deadmines', name: 'The Deadmines' }] });
+    const entries = [{ slug: 'the-deadmines', name: 'The Deadmines', section: 'dungeons' }, { slug: 5, name: 'bad' }];
+    await expect(loadForeverDungeons(vi.fn().mockResolvedValue(response({ entries })))).resolves.toEqual({ kind: 'ready', source: 'FOREVER', raids: [{ key: 'the-deadmines', name: 'The Deadmines' }] });
     await expect(loadForeverDungeons(vi.fn().mockResolvedValue(response({ error: 'Try again later, or load a file manually.' }, 502)))).resolves.toEqual({ kind: 'error', error: 'Try again later, or load a file manually.' });
     await expect(loadForeverDungeons(vi.fn().mockResolvedValue(response({})))).resolves.toEqual({ kind: 'error', error: LOAD_TABLE_MESSAGES.UNREACHABLE });
     await expect(loadForeverDungeons(vi.fn().mockRejectedValue(new Error('offline')))).resolves.toEqual({ kind: 'error', error: LOAD_TABLE_MESSAGES.UNREACHABLE });

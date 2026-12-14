@@ -4,9 +4,9 @@ import { decideRespond, raidClosed } from '@/lib/signup-rules';
 import { answerSignup, lockSignup, withdrawSignup } from '@/lib/character-switch';
 import { db } from '@/lib/db';
 import { characterBrought, MAIN_CHARACTER } from '@/lib/signup-character';
-import type { Role } from '@/lib/design/class-colors';
 import { countAccepted, isRaidResponse, type RaidResponse } from '@/lib/raids';
 import { getSession } from '@/lib/session';
+import { signupCountRole } from '@/lib/signup-slots';
 import type { Place } from '@/lib/signup-placement';
 import { webReason } from '@/lib/signup-web-reason';
 
@@ -26,10 +26,10 @@ const RESPONSE_ENUM = { accept: 'ACCEPT', tentative: 'TENTATIVE', absent: 'ABSEN
  * `source: WEB`; the last write wins on updatedAt (docs/06 § Discord bot sync). Members
  * only: socials do not sign up (docs/03 § Roles). Officers may pass `forUserId` to answer
  * on a member's behalf (docs/04 § Raid detail); that write records `setBy`. Returns the
- * The member's own change that gives up their slot needs `confirm: true` (SYNC-SPEC §7,
- * Go-ahead); without it the reply is 409 `{ error: <warning>, needsConfirm: true }` and nothing
+ * The member's own change that gives up their slot, or a first answer to a raid that overlaps one they are core in, needs `confirm: true` (SYNC-SPEC §7,
+ * Go-ahead); without it the reply is 409 `{ error: <warning>, needsConfirm: true }` (with `overlap: true` for the overlap) and nothing
  * changes. An officer answering for someone needs none. Returns the
- * answered user's id, response and brought character's id and role with the raid's accepted counts,
+ * answered user's id, response, brought character's id and the role the sign-up counts in with the raid's accepted counts,
  * and `place` and `placement` (SYNC-SPEC §8; both null when unanswered or declined).
  */
 export async function PUT(request: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -114,19 +114,19 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
       decide: () => decideRespond(actor, raid, response, new Date(), setByUserId !== null),
       fields: (outcome) => ({ response: RESPONSE_ENUM[outcome.response], source: 'WEB', reason: outcome.response === 'absent' ? reason : null, setByUserId }),
     });
-    if (!result.ok) return NextResponse.json({ error: webReason(result.reason), ...(result.needsConfirm && { needsConfirm: true }) }, { status: result.status, headers: NO_STORE });
+    if (!result.ok) return NextResponse.json({ error: webReason(result.reason), ...(result.needsConfirm && { needsConfirm: true, ...(result.overlap && { overlap: true }) }) }, { status: result.status, headers: NO_STORE });
     placed = { place: result.place, placement: result.placement };
   }
 
   const signups = await db.signup.findMany({
     where: { raidId: raid.id },
-    select: { userId: true, response: true, standing: true, character: { select: MAIN_CHARACTER.select }, user: { select: { characters: MAIN_CHARACTER } } },
+    select: { userId: true, response: true, standing: true, chosenRole: true, character: { select: MAIN_CHARACTER.select }, user: { select: { characters: MAIN_CHARACTER } } },
   });
   // Composition counts roster acceptances only (SYNC-SPEC §7), the same as the cards.
   const counts = countAccepted(
-    signups.filter((s) => s.standing === 'ROSTER').map((s) => ({ response: (s.response?.toLowerCase() as RaidResponse | undefined) ?? null, role: (characterBrought(s)?.raidRole.toLowerCase() as Role | undefined) ?? null })),
+    signups.filter((s) => s.standing === 'ROSTER').map((s) => ({ response: (s.response?.toLowerCase() as RaidResponse | undefined) ?? null, role: signupCountRole(s.chosenRole, characterBrought(s)) })),
   );
   const own = signups.find((s) => s.userId === targetId);
   const brought = own ? characterBrought(own) : null;
-  return NextResponse.json({ raidId: raid.id, userId: targetId, response, characterId: brought?.id ?? null, role: (brought?.raidRole.toLowerCase() as Role | undefined) ?? null, counts, ...placed }, { headers: NO_STORE });
+  return NextResponse.json({ raidId: raid.id, userId: targetId, response, characterId: brought?.id ?? null, role: own ? signupCountRole(own.chosenRole, brought) : null, counts, ...placed }, { headers: NO_STORE });
 }

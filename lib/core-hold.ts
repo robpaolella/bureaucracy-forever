@@ -4,10 +4,10 @@
  * rule is unit-tested; the slot rules (lib/signup-slots.ts) take `heldSlots`, and the sign-up
  * flow, the core-list edits and lock-in apply `endHold` (#625, #627, #626).
  */
-import type { Role } from '@/lib/design/class-colors';
+import type { CompositionRole, Role } from '@/lib/design/class-colors';
 import type { Composition, RaidResponse } from '@/lib/raids';
 import type { Standing } from '@/lib/signup-rules';
-import { slotRole } from '@/lib/signup-slots';
+import { characterSlotRole } from '@/lib/signup-slots';
 
 /** Why a hold ended; the `CoreRelease` enum in the schema. */
 export type CoreRelease = 'DECLINED' | 'SWITCHED' | 'NO_ANSWER' | 'NOT_BROUGHT' | 'OFFICER' | 'LEFT_GUILD';
@@ -42,7 +42,7 @@ export function heldSlots(holds: CoreHold[], signups: HoldSignup[], exceptUserId
   const out: Composition = { tank: 0, healer: 0, dps: 0 };
   const byUser = new Map(signups.map((s) => [s.userId, s]));
   for (const hold of holds) {
-    const role = slotRole(hold.role);
+    const role = characterSlotRole(hold.role);
     if (role && hold.userId !== exceptUserId && holdState(hold, byUser.get(hold.userId) ?? null) === 'unanswered') out[role] += 1;
   }
   return out;
@@ -88,9 +88,21 @@ export function answerEvent(hold: CoreHold, after: { response: RaidResponse; cha
 }
 
 /**
+ * The event a change of the role the core character counts in is for the hold (SYNC-SPEC §7,
+ * Chosen role): while the hold occupies a slot through the sign-up, a new role with no free slot
+ * gives up the core slot (`role_changed`); with one, the hold keeps it and the slot moves. `free`
+ * is the new role's free slots, not counting the member's own. Null when it changes nothing.
+ */
+export function roleChangeEvent(hold: CoreHold, before: HoldSignup & { role: CompositionRole | null }, after: { characterId: string | null; role: CompositionRole | null; free: number }): 'role_changed' | null {
+  if (holdState(hold, before) !== 'answered' || after.characterId !== hold.characterId || after.role === before.role) return null;
+  return after.free > 0 ? null : 'role_changed';
+}
+
+/**
  * The events that end a hold (critique finding 1):
  * - `declined`: the member declines.
  * - `switched`: the member answers or switches to another character.
+ * - `role_changed`: the member chooses a full role for the core character (roleChangeEvent).
  * - `lock_in`: lock-in arrives (also a character added to the list after lock-in).
  * - `withdrew`: the member withdraws their answer; ends the hold only after lock-in.
  * - `officer`: an officer releases it, or moves the member to stand-by.
@@ -98,7 +110,7 @@ export function answerEvent(hold: CoreHold, after: { response: RaidResponse; cha
  * - `deleted`: the character is deleted.
  * - `left_guild`: the member leaves the guild.
  */
-export type HoldEvent = 'declined' | 'switched' | 'lock_in' | 'withdrew' | 'officer' | 'removed' | 'deleted' | 'left_guild';
+export type HoldEvent = 'declined' | 'switched' | 'role_changed' | 'lock_in' | 'withdrew' | 'officer' | 'removed' | 'deleted' | 'left_guild';
 
 /** `release`: set `releasedAt` and this reason. `remove`: the row goes. Null: the hold stays as it is. */
 export type HoldEnd = { release: CoreRelease } | { remove: true } | null;
@@ -116,6 +128,7 @@ export function endHold(hold: CoreHold, signup: HoldSignup | null, event: HoldEv
   switch (event) {
     case 'declined': return { release: 'DECLINED' };
     case 'switched': return state === 'pending' ? null : { release: 'SWITCHED' };
+    case 'role_changed': return state === 'answered' ? { release: 'SWITCHED' } : null;
     case 'lock_in':
       if (state === 'unanswered') return { release: 'NO_ANSWER' };
       if (state === 'pending') return { release: signup?.response === 'absent' ? 'DECLINED' : 'NOT_BROUGHT' };

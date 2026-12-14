@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Pool } from 'pg';
+import { startTestDatabase } from '@/lib/test-db';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient, type Prisma } from '@/lib/generated/prisma/client';
 
@@ -33,16 +34,10 @@ describe.skipIf(process.env.STANDBY_ANSWERS_INTEGRATION !== '1')('stand-by answe
 
   beforeAll(async () => {
     process.env.BOT_SHARED_SECRET = SECRET;
-    container = docker('run', '-d', '--rm', '-p', '127.0.0.1::5432', '-e', 'POSTGRES_PASSWORD=worker', '-e', 'POSTGRES_USER=worker', '-e', 'POSTGRES_DB=standby_test', 'postgres:17');
-    const binding = docker('port', container, '5432/tcp');
-    if (!/^127\.0\.0\.1:\d+$/.test(binding)) throw new Error('Expected loopback-only database');
+    const started = await startTestDatabase('standby_test');
+    container = started.container;
+    const binding = started.binding;
     pool = new Pool({ connectionString: `postgresql://worker:worker@${binding}/standby_test`, max: 20 });
-    for (let attempt = 0; ; attempt++) {
-      try { await pool.query('SELECT 1'); break; } catch (error) {
-        if (attempt === 60) throw error;
-        await new Promise((resolve) => setTimeout(resolve, 250));
-      }
-    }
     for (const folder of readdirSync('prisma/migrations').filter((f) => /^\d/.test(f)).sort()) {
       await pool.query(readFileSync(`prisma/migrations/${folder}/migration.sql`, 'utf8'));
     }
@@ -166,8 +161,10 @@ describe.skipIf(process.env.STANDBY_ANSWERS_INTEGRATION !== '1')('stand-by answe
     expect(await given()).toEqual([expect.objectContaining({ discordId: id(3) })]);
   });
 
-  it('withdrawing: a raider goes back to unanswered, a social goes, a moved-off row stays; the slot fills', async () => {
+  it('withdrawing: a core member goes back to unanswered, anyone else goes, a moved-off row included; the slot fills', async () => {
     await seed(1, { characterId: 'c1', standing: 'ROSTER', response: 'ACCEPT', queuedAt: at(100) });
+    // Released core: its row survives a withdraw (reset, not deleted) and holds no slot, so the stand-by fills.
+    await db.raidCore.create({ data: { raidId: 'raid', userId: 'u1', characterId: 'c1', releasedAt: new Date(), releaseReason: 'OFFICER' } });
     await seed(6, { standing: 'BENCH', response: 'TENTATIVE', queuedAt: at(90) });
     await seed(5, { standing: 'BENCH', response: 'TENTATIVE', queuedAt: at(90), movedOffAt: at(90) });
     await db.user.update({ where: { id: 'u5' }, data: { rank: 'SOCIAL' } });
@@ -175,7 +172,7 @@ describe.skipIf(process.env.STANDBY_ANSWERS_INTEGRATION !== '1')('stand-by answe
     for (const n of [1, 6, 5]) expect((await web(n, { response: null })).status).toBe(200);
     expect(await row(1)).toMatchObject({ standing: 'ROSTER', response: null });
     expect(await row(6)).toBeNull();
-    expect(await row(5)).toMatchObject({ standing: 'ROSTER', response: null, movedOffAt: expect.any(Date) });
+    expect(await row(5)).toBeNull();
     expect(await row(3)).toMatchObject({ standing: 'ROSTER', response: 'ACCEPT' });
     expect(await given()).toEqual([expect.objectContaining({ discordId: id(3), role: 'healer' })]);
   });
@@ -407,12 +404,12 @@ describe.skipIf(process.env.STANDBY_ANSWERS_INTEGRATION !== '1')('stand-by answe
       await seed(7, { standing: 'ROSTER', response: 'ACCEPT', queuedAt: at(80) });
       expect((await bot(RESPOND, 7, { response: 'ABSENT' })).status).toBe(200);
       expect(await row(7)).toMatchObject({ response: 'ABSENT' });
-      // An officer moving a member into a full role needs none either.
+      // An officer moving a member into a full role needs none either, and keeps their slot past the number (#718).
       await fillTanks();
       await db.signup.update({ where: { raidId_userId: { raidId: 'raid', userId: 'u2' } }, data: { response: 'ACCEPT', standing: 'ROSTER' } });
       await db.character.create({ data: { id: 'tank2', userId: 'u2', name: 'Tanktwo', class: 'WARRIOR', spec: 'Protection', raidRole: 'TANK', isMain: false } });
       expect((await webCharacter(2, { characterId: 'tank2', forUserId: 'u2' }, 9)).status).toBe(200);
-      expect(await row(2)).toMatchObject({ standing: 'BENCH', characterId: 'tank2' });
+      expect(await row(2)).toMatchObject({ standing: 'ROSTER', characterId: 'tank2' });
     });
 
     it("warns an officer changing their own answer like a member", async () => {

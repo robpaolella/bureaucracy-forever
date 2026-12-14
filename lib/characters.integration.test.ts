@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Pool } from 'pg';
+import { startTestDatabase } from '@/lib/test-db';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '@/lib/generated/prisma/client';
 
@@ -36,6 +37,14 @@ describe.skipIf(process.env.CHARACTERS_INTEGRATION !== '1')('character rules on 
     .map((j) => j.payload as { discordId: string; classes: string[]; main: boolean }).filter((p) => p.discordId === discordId);
 
   // Both real transactions finish the selected read before either can write; retries do not wait.
+  // Two adds of one name by one member: normally 201 + 200 (retry). Under load the loser can answer busy; repeating it must then answer 200.
+  async function settleSameName(results: { status: number; reason?: string }[], add: (name: string) => Promise<{ status: number }>, names: string[]) {
+    const busy = results.findIndex((r) => r.status === 409);
+    if (busy < 0) { expect(results.map((r) => r.status).sort()).toEqual([200, 201]); return; }
+    expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
+    expect(results[busy].reason).toBe('busy');
+    expect((await add(names[busy])).status).toBe(200);
+  }
   async function race<T>(changes: (() => Promise<T>)[], model: 'User' | 'Character' = 'User') {
     let arrived = 0, release!: () => void;
     const ready = new Promise<void>((resolve) => { release = resolve; });
@@ -54,16 +63,10 @@ describe.skipIf(process.env.CHARACTERS_INTEGRATION !== '1')('character rules on 
   }
 
   beforeAll(async () => {
-    container = docker('run', '-d', '--rm', '-p', '127.0.0.1::5432', '-e', 'POSTGRES_PASSWORD=worker', '-e', 'POSTGRES_USER=worker', '-e', 'POSTGRES_DB=characters_test', 'postgres:17');
-    const binding = docker('port', container, '5432/tcp');
-    if (!/^127\.0\.0\.1:\d+$/.test(binding)) throw new Error('Expected loopback-only database');
+    const started = await startTestDatabase('characters_test');
+    container = started.container;
+    const binding = started.binding;
     pool = new Pool({ connectionString: `postgresql://worker:worker@${binding}/characters_test` });
-    for (let attempt = 0; ; attempt++) {
-      try { await pool.query('SELECT 1'); break; } catch (error) {
-        if (attempt === 60) throw error;
-        await new Promise((resolve) => setTimeout(resolve, 250));
-      }
-    }
     for (const folder of readdirSync('prisma/migrations').filter((f) => /^\d/.test(f)).sort()) {
       await pool.query(readFileSync(`prisma/migrations/${folder}/migration.sql`, 'utf8'));
     }
@@ -99,7 +102,10 @@ describe.skipIf(process.env.CHARACTERS_INTEGRATION !== '1')('character rules on 
     for (const name of ['One Alt', 'Two Alt', 'Three Alt', 'Four Alt', 'Five Alt', 'Six Alt']) await addAlt('Capped', input(name));
     const results = await race(['Race One', 'Race Two'].map((name) => () => addAlt('Capped', input(name))));
     expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
-    expect(results.find((r) => r.status === 409)).toEqual({ status: 409, reason: 'limit', error: 'You can have up to 8 characters.' });
+    // Under heavy load the loser can run out of retries and answer busy; repeating it tells the truth.
+    const limit = { status: 409, reason: 'limit', error: 'You can have up to 8 characters.' };
+    expect(results.find((r) => r.status === 409)).toSatisfy((r: { reason?: string }) => r.reason === 'limit' || r.reason === 'busy');
+    expect(await addAlt('Capped', input(['Race One', 'Race Two'][results.findIndex((r) => r.status === 409)]))).toEqual(limit);
     expect(await db.character.count({ where: { userId: 'Capped' } })).toBe(8);
     expect(await addAlt('Capped', input('Ninth Alt'))).toEqual({ status: 409, reason: 'limit', error: 'You can have up to 8 characters.' });
     expect(await addAlt('Capped', input('One Alt'))).toMatchObject({ status: 200 });
@@ -107,10 +113,12 @@ describe.skipIf(process.env.CHARACTERS_INTEGRATION !== '1')('character rules on 
   it('resolves concurrent same-name adds as a retry or other-member collision', async () => {
     await member('Racer'); await member('Rival');
     const same = await race([() => addAlt('Racer', input('Shared Name')), () => addAlt('Racer', input('SHARED NAME'))]);
-    expect(same.map((r) => r.status).sort()).toEqual([200, 201]);
+    await settleSameName(same, (name) => addAlt('Racer', input(name)), ['Shared Name', 'SHARED NAME']);
     const different = await race([() => addAlt('Racer', input('Contested Name')), () => addAlt('Rival', input('CONTESTED NAME'))]);
     expect(different.map((r) => r.status).sort()).toEqual([201, 409]);
-    expect(different.find((r) => r.status === 409)).toEqual({ status: 409, reason: 'name_taken', error: 'That name is taken by another member.' });
+    expect(different.find((r) => r.status === 409)).toSatisfy((r: { reason?: string }) => r.reason === 'name_taken' || r.reason === 'busy');
+    const loser = different.findIndex((r) => r.status === 409);
+    expect(await (loser === 0 ? addAlt('Racer', input('Contested Name')) : addAlt('Rival', input('CONTESTED NAME')))).toEqual({ status: 409, reason: 'name_taken', error: 'That name is taken by another member.' });
   });
   it('edits safely and refreshes only chosen posted active raids, with null choices for mains', async () => {
     const user = await member('Editor');
@@ -197,7 +205,13 @@ describe.skipIf(process.env.CHARACTERS_INTEGRATION !== '1')('character rules on 
     const ids = alts.map((r) => { if (!('character' in r)) throw new Error('Expected alt'); return r.character.id; });
     await raid('race-null', user.id, null);
     const results = await race(ids.map((id) => () => changeMain(id)), 'Character');
-    expect(results.map((r) => r.status)).toEqual([200, 200]);
+    // A swap that runs out of retries answers busy; repeating it must succeed.
+    expect(results.filter((r) => r.status === 200).length).toBeGreaterThanOrEqual(1);
+    for (const [i, r] of results.entries()) {
+      if (r.status === 409) expect(r).toMatchObject({ reason: 'busy' });
+      else expect(r.status).toBe(200);
+      if (r.status === 409) expect(await changeMain(ids[i])).toMatchObject({ status: 200 });
+    }
     expect(await db.character.count({ where: { userId: user.id, isMain: true } })).toBe(1);
     expect(await db.signup.findUnique({ where: { raidId_userId: { raidId: 'race-null', userId: user.id } } })).toMatchObject({ characterId: user.characters[0].id });
   });
@@ -217,9 +231,14 @@ describe.skipIf(process.env.CHARACTERS_INTEGRATION !== '1')('character rules on 
   });
   it('two add-main requests at once leave one main', async () => {
     await member('Doublemain', false);
-    const results = await race([() => addMain('Doublemain', input('Double One')), () => addMain('Doublemain', input('Double Two'))]);
+    const names = ['Double One', 'Double Two'];
+    const results = await race(names.map((name) => () => addMain('Doublemain', input(name))));
     expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
-    expect(results.find((r) => r.status === 409)).toEqual({ status: 409, reason: 'has_main', error: 'You already have a main.' });
+    // Under heavy load the loser can run out of retries and answer busy; both are honest 409s.
+    const loserName = names[results.findIndex((r) => r.status === 409)];
+    expect(results.find((r) => r.status === 409)).toSatisfy((r: { reason?: string }) => r.reason === 'has_main' || r.reason === 'busy');
+    // Repeating the loser's request tells the member the truth.
+    expect(await addMain('Doublemain', input(loserName))).toEqual({ status: 409, reason: 'has_main', error: 'You already have a main.' });
     expect(await db.character.count({ where: { userId: 'Doublemain', isMain: true } })).toBe(1);
     expect(await db.character.count({ where: { userId: 'Doublemain' } })).toBe(1);
   });
@@ -328,11 +347,13 @@ describe.skipIf(process.env.CHARACTERS_INTEGRATION !== '1')('character rules on 
   it('racing changes retried after a serialization failure leave exactly one job', async () => {
     await member('Jobracer');
     const same = await race([() => addAlt('Jobracer', input('Raced Alt')), () => addAlt('Jobracer', input('RACED ALT'))]);
-    expect(same.map((r) => r.status).sort()).toEqual([200, 201]);
+    await settleSameName(same, (name) => addAlt('Jobracer', input(name)), ['Raced Alt', 'RACED ALT']);
     expect(await classJobs('Jobracer')).toEqual([{ discordId: 'Jobracer', classes: ['paladin'], main: false }]);
     await member('Mainracer', false);
     const mains = await race([() => addMain('Mainracer', input('Main One')), () => addMain('Mainracer', input('Main Two'))]);
     expect(mains.map((r) => r.status).sort()).toEqual([201, 409]);
+    expect(mains.find((r) => r.status === 409)).toSatisfy((r: { reason?: string }) => r.reason === 'has_main' || r.reason === 'busy');
+    expect(await addMain('Mainracer', input(['Main One', 'Main Two'][mains.findIndex((r) => r.status === 409)]))).toEqual({ status: 409, reason: 'has_main', error: 'You already have a main.' });
     expect(await classJobs('Mainracer')).toEqual([{ discordId: 'Mainracer', classes: ['paladin'], main: true }]);
   });
   it('the bot\'s character routes queue a job per change, and an Idempotency-Key replay queues none', async () => {

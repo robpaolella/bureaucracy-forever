@@ -5,15 +5,15 @@ const m = vi.hoisted(() => ({ session: vi.fn(), users: [] as Record<string, unkn
 vi.mock('server-only', () => ({}));
 vi.mock('next/cache', () => ({ unstable_cache: (fn: unknown) => fn }));
 vi.mock('@/lib/session', () => ({ getSession: m.session }));
-// Stand-in for Prisma that honours the roster's inGuild and role filters.
+// Stand-in for Prisma that honours the roster's inGuild and rank filters.
 vi.mock('@/lib/db', () => ({
-  db: { user: { findMany: async ({ where }: { where: { inGuild?: boolean; role?: { not: string } } }) =>
-    m.users.filter((u) => (where.inGuild === undefined || u.inGuild === where.inGuild) && (!where.role || u.role !== where.role.not)) } },
+  db: { user: { findMany: async ({ where }: { where: { inGuild?: boolean; rank?: { in: string[] } } }) =>
+    m.users.filter((u) => (where.inGuild === undefined || u.inGuild === where.inGuild) && (!where.rank || where.rank.in.includes(u.rank as string))) } },
 }));
 import { GET } from './route';
 
 const user = (discordName: string, over: Record<string, unknown> = {}) => ({
-  discordName, role: 'MEMBER', inGuild: true, timezone: null, availability: null, characters: [], ...over,
+  discordName, role: 'MEMBER', rank: 'RAIDER', inGuild: true, timezone: null, availability: null, characters: [], ...over,
 });
 const call = (tz = 'UTC') => GET(new NextRequest(`http://localhost/api/availability/heatmap?tz=${tz}`));
 beforeEach(() => { vi.clearAllMocks(); m.session.mockResolvedValue({ role: 'officer' }); m.users = []; });
@@ -26,7 +26,7 @@ it('rejects a bad zone', async () => {
   expect((await call('Nope')).status).toBe(400);
 });
 it('leaves out a member who left the server and a social', async () => {
-  m.users = [user('Here'), user('Left', { inGuild: false }), user('Social', { role: 'SOCIAL' })];
+  m.users = [user('Here'), user('Left', { inGuild: false }), user('Social', { rank: 'SOCIAL' })];
   const response = await call();
   expect(response.status).toBe(200);
   const body = await response.json();

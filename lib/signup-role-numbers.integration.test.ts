@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Pool } from 'pg';
+import { startTestDatabase } from '@/lib/test-db';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient, type Prisma } from '@/lib/generated/prisma/client';
 
@@ -13,7 +14,7 @@ vi.mock('@/lib/flags', () => ({ lootEnabled: () => false, openUntilStart: () => 
 vi.mock('next/server', async (orig) => ({ ...(await orig<typeof import('next/server')>()), after: vi.fn() }));
 import { PATCH as EDIT_RAID } from '@/app/api/raids/[id]/route';
 import { PATCH as EDIT_SERIES } from '@/app/api/raid-series/[id]/route';
-import { overBy } from './signup-slots';
+import { overBy, signupRole } from './signup-slots';
 
 // Role-number edits on a raid and through its series (SYNC-SPEC §7, #616), on a real PostgreSQL.
 // ROLE_NUMBERS_INTEGRATION=1 npx vitest run lib/signup-role-numbers.integration.test.ts
@@ -31,16 +32,10 @@ describe.skipIf(process.env.ROLE_NUMBERS_INTEGRATION !== '1')('role-number edits
   const docker = (...args: string[]) => execFileSync('docker', args, { encoding: 'utf8', timeout: 120_000 }).trim();
 
   beforeAll(async () => {
-    container = docker('run', '-d', '--rm', '-p', '127.0.0.1::5432', '-e', 'POSTGRES_PASSWORD=worker', '-e', 'POSTGRES_USER=worker', '-e', 'POSTGRES_DB=role_numbers_test', 'postgres:17');
-    const binding = docker('port', container, '5432/tcp');
-    if (!/^127\.0\.0\.1:\d+$/.test(binding)) throw new Error('Expected loopback-only database');
+    const started = await startTestDatabase('role_numbers_test');
+    container = started.container;
+    const binding = started.binding;
     pool = new Pool({ connectionString: `postgresql://worker:worker@${binding}/role_numbers_test`, max: 20 });
-    for (let attempt = 0; ; attempt++) {
-      try { await pool.query('SELECT 1'); break; } catch (error) {
-        if (attempt === 60) throw error;
-        await new Promise((resolve) => setTimeout(resolve, 250));
-      }
-    }
     for (const folder of readdirSync('prisma/migrations').filter((f) => /^\d/.test(f)).sort()) {
       await pool.query(readFileSync(`prisma/migrations/${folder}/migration.sql`, 'utf8'));
     }
@@ -74,7 +69,7 @@ describe.skipIf(process.env.ROLE_NUMBERS_INTEGRATION !== '1')('role-number edits
   const given = (raidId: string) => db.outboxJob.findMany({ where: { type: 'raid.slot.given', payload: { path: ['raidId'], equals: raidId } } }).then((jobs) => jobs.map((j) => j.payload));
   const overOf = async (raidId: string) => {
     const raid = await db.raid.findUniqueOrThrow({ where: { id: raidId }, include: { signups: { include: { character: true } } } });
-    const rows = raid.signups.map((s) => ({ standing: s.standing, response: s.response === 'ACCEPT' ? 'accept' as const : null, role: s.character ? (s.character.raidRole.toLowerCase() as 'tank' | 'ranged') : null }));
+    const rows = raid.signups.map((s) => ({ standing: s.standing, response: s.response === 'ACCEPT' ? 'accept' as const : null, role: signupRole(s.chosenRole, s.character) }));
     return overBy(raid.requirements as typeof ONE_EACH, NONE, rows);
   };
   const editRaid = (requirements: typeof ONE_EACH) => EDIT_RAID(new Request('https://example.test', { method: 'PATCH', body: JSON.stringify({ date: '2099-01-08', time: '20:00', durationMin: 180, requirements, notes: '' }) }), { params: Promise.resolve({ id: 'r1' }) });

@@ -111,9 +111,16 @@ async function applyResult(type: JobType, payload: Record<string, unknown>, resu
     return 'raid ids stored';
   }
   // The officers' thread: the first id stays, so a later post never moves the raid to another thread.
+  // Only a bot that found the stored thread gone says so (`replacesThreadId`), and the id is swapped
+  // only while it still is the stored one: a stale or repeated ack changes nothing.
   if (type === 'raid.officers.post' && threadId) {
     const raidId = String(payload.raidId);
-    const stored = await db.raid.updateMany({ where: { id: raidId, officerThreadId: null }, data: { officerThreadId: threadId } });
+    const replaces = str(result.replacesThreadId);
+    if (replaces && replaces !== threadId) {
+      const swapped = await db.raid.updateMany({ where: { id: raidId, officerThreadId: replaces }, data: { officerThreadId: threadId } });
+      if (swapped.count > 0) return 'officers thread replaced';
+    }
+    const stored = replaces ? { count: 0 } : await db.raid.updateMany({ where: { id: raidId, officerThreadId: null }, data: { officerThreadId: threadId } });
     if (stored.count > 0) return 'officers thread stored';
     // Deleted while the bot was posting it: archive the new thread quietly, as raid.delete does.
     if (!(await raidExists(payload))) {

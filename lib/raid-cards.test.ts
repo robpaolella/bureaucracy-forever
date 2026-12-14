@@ -19,14 +19,14 @@ const load = async (r: object, viewer: string | null = 'd1') => { mocks.raids.mo
 
 beforeEach(() => mocks.raids.mockReset());
 
-describe('loadRaidCards slots filled', () => {
-  it('counts Accept and Tentative on the roster and held core slots; stand-by and declines count nothing', async () => {
+describe('loadRaidCards counts', () => {
+  it('counts Accepts on the roster only: a roster Tentative, a held core slot, stand-by and declines add nothing', async () => {
     const card = await load(raid({
       core: [core(5), core(2, { characterId: 'c2' })],
       signups: [signup(1), signup(2), signup(3, { response: 'TENTATIVE' }), signup(4, { standing: 'BENCH' }), signup(6, { response: 'ABSENT' }), signup(7, {}, 'MELEE')],
     }));
-    // u5 is core and has no sign-up: a held Healer slot. u2 is core and answered with their own character, so the row counts, not a second slot.
-    expect(card.counts).toEqual({ tank: 0, healer: 4, melee: 1, ranged: 0 });
+    // u5 is core and has no sign-up: a held Healer slot, which is not an Accept. u3 is a Tentative.
+    expect(card.counts).toEqual({ tank: 0, healer: 2, melee: 1, ranged: 0 });
   });
 });
 
@@ -60,7 +60,7 @@ describe('loadRaidCards place', () => {
   it('holds a core slot for a member with no sign-up', async () => {
     const card = await load(raid({ core: [core(1)] }), 'd1');
     expect(card.place).toMatchObject({ pill: 'Core slot held', answer: null });
-    expect(card.counts.healer).toBe(1);
+    expect(card.counts.healer).toBe(0);
   });
 
   it('invites an unanswered member to stand-by when every slot is filled, and not before', async () => {

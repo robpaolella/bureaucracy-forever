@@ -1,23 +1,20 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { useId, useState, type FormEvent } from 'react';
-import { Button, ButtonLink, Field, Modal, Select, Sheet, Textarea, Toggle, useToast, type ToastData } from '@/components/ui';
-import { lockOffsetMinutes, raidToInput, RESPONSES, type RaidCard, type RaidInput, type RaidResponse, type RaidTemplateOption } from '@/lib/raids';
+import { useId, useState } from 'react';
+import { Button, ButtonLink, Field, Modal, Sheet, Textarea, Toggle, useToast } from '@/components/ui';
+import { lockOffsetMinutes, raidToInput, type RaidCard, type RaidInput, type RaidTemplateOption } from '@/lib/raids';
 import { cn } from '@/lib/cn';
 import { GUILD_TIMEZONE } from '@/lib/config';
 import { titleBase } from '@/lib/series';
 import { WEEKDAY_NAMES, zonedParts } from '@/lib/time';
 import { SAVE_FAILED } from '@/content/calendar';
-import { OFFICER_ACTIONS, onBehalfToast, RAID_TOASTS } from '@/content/raid';
+import { OFFICER_ACTIONS, RAID_TOASTS } from '@/content/raid';
 import { useManageSignups } from './ManageSignups';
 import { RaidForm } from './RaidForm';
 
-export type MemberOption = { id: string; label: string };
-
 type Props = {
   raid: RaidCard;
-  members: MemberOption[];
   /** A finished raid is history: nothing here changes it. */
   past: boolean;
   /** The #raid-signups thread, once the bot has posted the raid. */
@@ -31,9 +28,9 @@ type Props = {
   /** Loot is on, so Edit shows the Reserves allowed switch. */
   lootOn: boolean;
   openUntilStart?: boolean;
+  /** Manage sign-ups is offered: until the raid is marked done, past its end, when only "Remove" is left. Defaults to the raid not having ended. */
+  manageable?: boolean;
 };
-
-const RESPONSE_LABEL: Record<RaidResponse, string> = { accept: 'Accept', tentative: 'Tentative', absent: 'Absent' };
 
 async function patchRaid(id: string, body: unknown): Promise<Response> {
   return fetch(`/api/raids/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), credentials: 'same-origin' });
@@ -59,7 +56,7 @@ export function seriesNameFor(startsAt: string, template: { name: string } | nul
   return `${WEEKDAY_NAMES[zonedParts(new Date(startsAt), GUILD_TIMEZONE).weekday]} ${template ? titleBase(template.name, raid.titleAddition ?? null) : raid.name}`;
 }
 
-export function OfficerActions({ raid, members, past, threadUrl, fromSeries, template, templates, lootOn, openUntilStart }: Props) {
+export function OfficerActions({ raid, past, threadUrl, fromSeries, template, templates, lootOn, openUntilStart, manageable }: Props) {
   const router = useRouter();
   const setToast = useToast();
   const [open, setOpen] = useState(false);
@@ -69,7 +66,7 @@ export function OfficerActions({ raid, members, past, threadUrl, fromSeries, tem
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const { on: managing, setOn: setManaging } = useManageSignups();
-  const canManage = !past && !raid.cancelled;
+  const canManage = manageable ?? (!past && !raid.cancelled);
   const sheetId = useId();
   const reasonId = useId();
 
@@ -137,7 +134,7 @@ export function OfficerActions({ raid, members, past, threadUrl, fromSeries, tem
           label={
             <span className="flex flex-col">
               <span className="font-semibold text-fg">{OFFICER_ACTIONS.manage}</span>
-              <span className="text-small text-fg-3">{OFFICER_ACTIONS.manageHint}</span>
+              <span className="text-small text-fg-3">{past ? OFFICER_ACTIONS.manageHintEnded : OFFICER_ACTIONS.manageHint}</span>
             </span>
           }
           checked={managing}
@@ -199,7 +196,6 @@ export function OfficerActions({ raid, members, past, threadUrl, fromSeries, tem
         </div>
       {canManage && !inSheet && <Toggle label={<span className="whitespace-nowrap font-semibold text-fg">{OFFICER_ACTIONS.manage}</span>} checked={managing} onChange={setManaging} />}
       </div>
-      {canManage && managing && <OnBehalfForm raidId={raid.id} members={members} onToast={setToast} onDone={() => setOpen(false)} />}
     </div>
   );
 
@@ -263,51 +259,5 @@ export function OfficerActions({ raid, members, past, threadUrl, fromSeries, tem
         </div>
       </Modal>
     </section>
-  );
-}
-
-function OnBehalfForm({ raidId, members, onToast, onDone }: { raidId: string; members: MemberOption[]; onToast: (t: ToastData) => void; onDone: () => void }) {
-  const router = useRouter();
-  const [userId, setUserId] = useState('');
-  const [response, setResponse] = useState<RaidResponse | ''>('accept');
-  const [saving, setSaving] = useState(false);
-
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    if (!userId || saving) return;
-    setSaving(true);
-    try {
-      const res = await fetch(`/api/raids/${raidId}/signup`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ response: response || null, forUserId: userId }),
-        credentials: 'same-origin',
-      });
-      if (!res.ok) throw new Error(String(res.status));
-      const name = members.find((m) => m.id === userId)?.label ?? 'Member';
-      onToast({ tone: 'ok', title: onBehalfToast(name, response ? RESPONSE_LABEL[response].toLowerCase() : null) });
-      router.refresh();
-      onDone();
-    } catch {
-      onToast({ tone: 'stop', title: SAVE_FAILED });
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <form onSubmit={submit} className="flex flex-col gap-3 md:flex-row md:items-end" aria-label={OFFICER_ACTIONS.onBehalf}>
-      <Select label={OFFICER_ACTIONS.member} options={[{ value: '', label: OFFICER_ACTIONS.choose }, ...members.map((m) => ({ value: m.id, label: m.label }))]} value={userId} onChange={(e) => setUserId(e.target.value)} className="md:w-[220px]" />
-      <Select
-        label={OFFICER_ACTIONS.response}
-        options={[...RESPONSES.map((r) => ({ value: r, label: RESPONSE_LABEL[r] })), { value: '', label: OFFICER_ACTIONS.clear }]}
-        value={response}
-        onChange={(e) => setResponse(e.target.value as RaidResponse | '')}
-        className="md:w-[200px]"
-      />
-      <Button type="submit" variant="secondary" size="md" loading={saving} disabled={!userId}>
-        {OFFICER_ACTIONS.apply}
-      </Button>
-    </form>
   );
 }

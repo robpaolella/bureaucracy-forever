@@ -1,24 +1,24 @@
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   session: vi.fn(), findUnique: vi.fn(), findFirst: vi.fn(), create: vi.fn(), update: vi.fn(),
-  remove: vi.fn(), count: vi.fn(), user: vi.fn(), transaction: vi.fn(), rank: vi.fn(), refresh: vi.fn(), discordId: vi.fn(), job: vi.fn(), lookup: vi.fn(), coreOptions: vi.fn(),
+  remove: vi.fn(), count: vi.fn(), user: vi.fn(), transaction: vi.fn(), rank: vi.fn(), refresh: vi.fn(), discordId: vi.fn(), job: vi.fn(), lookup: vi.fn(), coreOptions: vi.fn(), dbUser: vi.fn(),
 }));
 vi.mock('@/lib/armory-store', () => ({ queueLevelLookup: mocks.lookup }));
 vi.mock('@/lib/session', () => ({ getSession: mocks.session }));
 vi.mock('@/lib/core-options', () => ({ loadCoreOptions: mocks.coreOptions }));
 vi.mock('@/lib/db', () => ({ db: {
-  character: { findUnique: mocks.findUnique }, $transaction: mocks.transaction,
+  character: { findUnique: mocks.findUnique }, user: { findUnique: mocks.dbUser }, $transaction: mocks.transaction,
 } }));
 vi.mock('@/lib/roles-sync', () => ({ setRankFromWeb: mocks.rank, refreshPostedRaidsForCharacter: mocks.refresh }));
-vi.mock('@/lib/signup-fill', () => ({ settleSignups: (_tx: unknown, _userIds: string[], change: () => unknown) => change() }));
+vi.mock('@/lib/signup-fill', () => ({ lockMembersRaids: vi.fn(), settleSignups: (_tx: unknown, _userIds: string[], change: () => unknown) => change() }));
 import { GET, POST } from './route';
 import { PATCH, DELETE } from './[characterId]/route';
-import { OFFICER_RANK_ERROR } from '@/content/roster-editor';
+import { OFFICER_RANK_ERROR, RAID_LEAD_RANK_ERROR } from '@/content/roster-editor';
 
 const body = { userId: 'member', name: 'Sample Name', wowClass: 'paladin', spec: 'Protection', role: 'tank', rank: 'raider' };
 const character = { id: 'character', userId: 'member', name: 'Sample Name', class: 'PALADIN', isMain: false, raidRole: 'TANK', rank: 'RAIDER' };
-const tx = { user: { findUnique: mocks.user, findUniqueOrThrow: mocks.discordId }, outboxJob: { create: mocks.job }, character: {
+const tx = { user: { findUnique: mocks.user, findUniqueOrThrow: mocks.discordId }, signup: { updateMany: vi.fn(), count: vi.fn() }, $queryRaw: vi.fn(), outboxJob: { create: mocks.job }, character: {
   findFirst: mocks.findFirst, create: mocks.create, update: mocks.update, delete: mocks.remove, count: mocks.count,
 } };
 /** The member.classes.sync payloads queued, in order. */
@@ -235,4 +235,52 @@ it('GET passes the series named to the options, and answers 404 for one that doe
 it('GET answers 404 for a raid that does not exist', async () => {
   mocks.coreOptions.mockResolvedValue(null);
   expect((await get('?raidId=gone')).status).toBe(404);
+});
+
+describe('Raid Lead (#802)', () => {
+  beforeEach(() => { vi.unstubAllEnvs(); });
+
+  it('GET gives a Raid Lead the core options for a raid being scheduled, and nothing for a saved raid or series', async () => {
+    mocks.session.mockResolvedValue({ role: 'member', discordId: 'lead' });
+    mocks.dbUser.mockResolvedValue({ rank: 'RAID_LEAD', inGuild: true });
+    mocks.coreOptions.mockResolvedValue({ characters: [], lockInHours: null });
+    expect((await get('?startsAt=2026-12-03T04:00:00.000Z&durationMin=180')).status).toBe(200);
+    expect(mocks.dbUser).toHaveBeenCalledWith({ where: { discordId: 'lead' }, select: { rank: true, inGuild: true } });
+    mocks.coreOptions.mockClear();
+    expect((await get('?raidId=r1')).status).toBe(403);
+    expect((await get('?seriesId=s1')).status).toBe(403);
+    expect(mocks.coreOptions).not.toHaveBeenCalled();
+  });
+
+  it('GET refuses a Raider the core options for a raid being scheduled', async () => {
+    mocks.session.mockResolvedValue({ role: 'member', discordId: 'raider' });
+    mocks.dbUser.mockResolvedValue({ rank: 'RAIDER', inGuild: true });
+    expect((await get()).status).toBe(403);
+    expect(mocks.coreOptions).not.toHaveBeenCalled();
+  });
+
+  it('sets Raid Lead on a main once its Discord role is set up', async () => {
+    vi.stubEnv('DISCORD_ROLE_RAID_LEAD', '123');
+    mocks.findUnique.mockResolvedValue({ ...character, isMain: true, user: { rank: 'RAIDER' } });
+    mocks.findFirst.mockResolvedValueOnce({ ...character, isMain: true }).mockResolvedValueOnce(null);
+    expect((await PATCH(request('PATCH', { ...body, rank: 'raid_lead' }), params)).status).toBe(200);
+    expect(mocks.rank).toHaveBeenCalledWith('member', 'RAID_LEAD');
+  });
+
+  it('refuses Raid Lead without its Discord role, unless the member already holds it', async () => {
+    vi.stubEnv('DISCORD_ROLE_RAID_LEAD', '');
+    mocks.findUnique.mockResolvedValue({ ...character, isMain: true, user: { rank: 'RAIDER' } });
+    const refused = await PATCH(request('PATCH', { ...body, rank: 'raid_lead' }), params);
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toEqual({ error: RAID_LEAD_RANK_ERROR });
+    expect(mocks.transaction).not.toHaveBeenCalled();
+    expect(mocks.rank).not.toHaveBeenCalled();
+    mocks.dbUser.mockResolvedValue({ rank: 'RAIDER' });
+    expect((await POST(request('POST', { ...body, rank: 'raid_lead' }))).status).toBe(400);
+    expect(mocks.transaction).not.toHaveBeenCalled();
+
+    mocks.findUnique.mockResolvedValue({ ...character, isMain: true, user: { rank: 'RAID_LEAD' } });
+    mocks.findFirst.mockResolvedValueOnce({ ...character, isMain: true }).mockResolvedValueOnce(null);
+    expect((await PATCH(request('PATCH', { ...body, rank: 'raid_lead' }), params)).status).toBe(200);
+  });
 });

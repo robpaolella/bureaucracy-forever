@@ -43,6 +43,13 @@ describe('parseCopyout', () => {
     expect(result.ok && result.operations[1]).toMatchObject({ char: null, user: null, roll: null });
   });
 
+  it('reads a loot council award with no roll, and refuses one with a roll', () => {
+    const council = 'A;aw-3c9k2m9q;lb_lucifron;16805;Ana Vale;u_ana;LOOT_COUNCIL;;;Rae Quill;1792001220;';
+    const result = parse(text([council]));
+    expect(result.ok && result.operations[0]).toMatchObject({ method: 'LOOT_COUNCIL', char: 'Ana Vale', roll: null });
+    expect(parse(text([council.replace('LOOT_COUNCIL;;', 'LOOT_COUNCIL;64;')]))).toEqual({ ok: false, code: 'malformed-line', line: 2 });
+  });
+
   it('passes the practice mark through, including to a replacement\'s new award', () => {
     const practice = [LINES[0].replace(/;$/, ';1'), LINES[4].replace('1792001300;;aw-2', '1792001300;1;aw-2')];
     const result = parse(text(practice));

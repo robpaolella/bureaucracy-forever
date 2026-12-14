@@ -39,3 +39,26 @@ describe('PUT /api/raids/[id]/signup reply', () => {
     expect(await (await put({ response: 'accept' })).json()).toMatchObject({ characterId: null, role: null });
   });
 });
+
+describe('PUT /api/raids/[id]/signup overlap go-ahead', () => {
+  const refusal = { ok: false, status: 409, reason: 'You\'re also core in Sample raid, Mon, Jun 1 · 1:00 PM guild time. It overlaps this raid, so you may not make both.', needsConfirm: true, overlap: true };
+
+  it('replies 409 with the text in error, needsConfirm and overlap, and asks the server for the go-ahead', async () => {
+    state.answer.mockResolvedValue(refusal);
+    const res = await put({ response: 'accept' });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: refusal.reason, needsConfirm: true, overlap: true });
+    expect(state.answer.mock.calls[0][0].goAhead).toEqual({ confirmed: false });
+  });
+
+  it('leaves overlap out of a give-up warning', async () => {
+    state.answer.mockResolvedValue({ ok: false, status: 409, reason: 'Declining gives up your Healer slot.', needsConfirm: true });
+    expect(await (await put({ response: 'absent' })).json()).toEqual({ error: 'Declining gives up your Healer slot.', needsConfirm: true });
+  });
+
+  it('sends confirm through', async () => {
+    state.signups = [];
+    await put({ response: 'accept', confirm: true });
+    expect(state.answer.mock.calls[0][0].goAhead).toEqual({ confirmed: true });
+  });
+});

@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Pool } from 'pg';
+import { startTestDatabase } from '@/lib/test-db';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient, type Prisma } from '@/lib/generated/prisma/client';
 
@@ -26,16 +27,10 @@ describe.skipIf(process.env.OFFICER_MOVE_INTEGRATION !== '1')('officer moves on 
   const docker = (...args: string[]) => execFileSync('docker', args, { encoding: 'utf8', timeout: 120_000 }).trim();
 
   beforeAll(async () => {
-    container = docker('run', '-d', '--rm', '-p', '127.0.0.1::5432', '-e', 'POSTGRES_PASSWORD=worker', '-e', 'POSTGRES_USER=worker', '-e', 'POSTGRES_DB=officer_move_test', 'postgres:17');
-    const binding = docker('port', container, '5432/tcp');
-    if (!/^127\.0\.0\.1:\d+$/.test(binding)) throw new Error('Expected loopback-only database');
+    const started = await startTestDatabase('officer_move_test');
+    container = started.container;
+    const binding = started.binding;
     pool = new Pool({ connectionString: `postgresql://worker:worker@${binding}/officer_move_test`, max: 20 });
-    for (let attempt = 0; ; attempt++) {
-      try { await pool.query('SELECT 1'); break; } catch (error) {
-        if (attempt === 60) throw error;
-        await new Promise((resolve) => setTimeout(resolve, 250));
-      }
-    }
     for (const folder of readdirSync('prisma/migrations').filter((f) => /^\d/.test(f)).sort()) {
       await pool.query(readFileSync(`prisma/migrations/${folder}/migration.sql`, 'utf8'));
     }
@@ -247,8 +242,9 @@ describe.skipIf(process.env.OFFICER_MOVE_INTEGRATION !== '1')('officer moves on 
     }
   }, 60_000);
 
-  // #658: a withdrawal keeps the officer's move (SYNC-SPEC §7), and the tick's roster clean-up must too.
-  it('keeps a moved-off row through withdrawal and the tick, so a later Accept stays on stand-by even with room', async () => {
+  // #658, narrowed by #731: a core member's withdrawal keeps the officer's move (SYNC-SPEC §7), and the tick's roster clean-up must too.
+  it('keeps a moved-off core member\'s row through withdrawal and the tick, so a later Accept stays on stand-by even with room', async () => {
+    await db.raidCore.create({ data: { raidId: 'raid', userId: 'u6', characterId: 'c6', releasedAt: new Date(), releaseReason: 'OFFICER' } });
     await seed(6, { standing: 'BENCH', response: 'ACCEPT', characterId: 'c6', queuedAt: at(99), movedOffAt: at(10) });
     expect((await answer(6, { response: null })).status).toBe(200);
     expect(await row(6)).toMatchObject({ standing: 'ROSTER', response: null, movedOffAt: expect.any(Date) });
@@ -257,6 +253,12 @@ describe.skipIf(process.env.OFFICER_MOVE_INTEGRATION !== '1')('officer moves on 
     await db.user.update({ where: { id: 'u6' }, data: { rank: 'RAIDER' } });
     expect((await answer(6, { response: 'accept' })).status).toBe(200);
     expect(await row(6)).toMatchObject({ standing: 'BENCH', response: 'ACCEPT', movedOffAt: expect.any(Date) });
+  });
+
+  it('deletes a moved-off row of a member who is not core when they withdraw, so it is never an unanswered row (#731)', async () => {
+    await seed(6, { standing: 'BENCH', response: 'ACCEPT', characterId: 'c6', queuedAt: at(99), movedOffAt: at(10) });
+    expect((await answer(6, { response: null })).status).toBe(200);
+    expect(await row(6)).toBeNull();
   });
 
   it('still removes an unanswered, never-moved row of someone outside the roster', async () => {

@@ -11,27 +11,28 @@ import { SAVE_FAILED } from '@/content/calendar';
 import { ROSTER, UNANSWERED, UNKNOWN_MAIN } from '@/content/raid';
 import { AnswerFor } from './AnswerFor';
 import { useManageSignups } from './ManageSignups';
+import { RemoveSignup, type RemoveInfo } from './RemoveSignup';
 import { raidRowMeta } from '@/lib/roster-level';
 
 type Props = {
   raidId: string;
-  noResponse: DetailRow[];
   absent: DetailRow[];
   /** Officers get "Answer for them" under each name once Manage sign-ups is on. */
   canAnswerFor: boolean;
+  /** Officers get "Remove" on each item once Manage sign-ups is on, until the raid is marked done. */
+  remove?: RemoveInfo | null;
 };
 
-/** The two collapsible lists under the role groups (SYNC-SPEC §9.5): roster members who have not answered, and those who declined. Closed until opened. */
-export function RosterLists({ raidId, noResponse, absent, canAnswerFor }: Props) {
+/** The collapsible Absent list under the role groups (SYNC-SPEC §9.5): members who declined. Closed until opened. Core members who haven't answered are in the roster above, as Not answered. */
+export function RosterLists({ raidId, absent, canAnswerFor, remove = null }: Props) {
   return (
     <div className="flex flex-col gap-3 pt-2">
-      <Disclosure id="list-noresponse" title={ROSTER.noResponse} rows={noResponse} empty={UNANSWERED.empty} raidId={raidId} canAnswerFor={canAnswerFor} />
-      <Disclosure id="list-absent" title={ROSTER.absent} rows={absent} empty={ROSTER.noAbsent} raidId={raidId} canAnswerFor={canAnswerFor} />
+      <Disclosure id="list-absent" title={ROSTER.absent} rows={absent} empty={ROSTER.noAbsent} raidId={raidId} canAnswerFor={canAnswerFor} remove={remove} />
     </div>
   );
 }
 
-function Disclosure({ id, title, rows, empty, raidId, canAnswerFor }: { id: string; title: string; rows: DetailRow[]; empty: string; raidId: string; canAnswerFor: boolean }) {
+function Disclosure({ id, title, rows, empty, raidId, canAnswerFor, remove }: { id: string; title: string; rows: DetailRow[]; empty: string; raidId: string; canAnswerFor: boolean; remove: RemoveInfo | null }) {
   const [expanded, setExpanded] = useState(false);
   if (rows.length === 0) {
     return (
@@ -64,7 +65,7 @@ function Disclosure({ id, title, rows, empty, raidId, canAnswerFor }: { id: stri
       {expanded && (
         <ul id={id} className="grid gap-x-6 border-t border-line px-4 py-2 md:grid-cols-2">
           {rows.map((row) => (
-            <CompactItem key={row.userId} raidId={raidId} row={row} canAnswerFor={canAnswerFor} />
+            <CompactItem key={row.userId} raidId={raidId} row={row} canAnswerFor={canAnswerFor} remove={remove} />
           ))}
         </ul>
       )}
@@ -72,7 +73,7 @@ function Disclosure({ id, title, rows, empty, raidId, canAnswerFor }: { id: stri
   );
 }
 
-function CompactItem({ raidId, row, canAnswerFor }: { raidId: string; row: DetailRow; canAnswerFor: boolean }) {
+function CompactItem({ raidId, row, canAnswerFor, remove }: { raidId: string; row: DetailRow; canAnswerFor: boolean; remove: RemoveInfo | null }) {
   const { on } = useManageSignups();
   const meta = row.wowClass ? raidRowMeta([row.character, CLASS_COLORS[row.wowClass].label], row.level) : UNKNOWN_MAIN;
   return (
@@ -92,6 +93,7 @@ function CompactItem({ raidId, row, canAnswerFor }: { raidId: string; row: Detai
           </div>
         )}
       </div>
+      {remove && on && <RemoveSignup raidId={raidId} row={row} info={remove} />}
     </li>
   );
 }

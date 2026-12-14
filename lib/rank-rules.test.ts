@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { extendedCheckInAt, inGuildFromDiscordRoles, memberState, memberUpdate, parseSnapshotMember, parseTrialAction, rankFromDiscordRoles, rankRoleIdsFromEnv, roleChangesForAccept, roleChangesForRank, sweepAllowed, trialCheckInDue, type RankRoleIds, type SyncedUser } from './rank-rules';
+import { extendedCheckInAt, inGuildFromDiscordRoles, raidLeadConfigured, memberState, memberUpdate, parseSnapshotMember, parseTrialAction, rankFromDiscordRoles, rankRoleIdsFromEnv, roleChangesForAccept, roleChangesForRank, sweepAllowed, trialCheckInDue, type RankRoleIds, type SyncedUser } from './rank-rules';
 
 const IDS: RankRoleIds = { officer: 'O', member: 'M', raider: 'R', trial: 'T', social: 'S', guest: 'G' };
+const WITH_LEAD: RankRoleIds = { ...IDS, raidLead: 'L' };
 
 describe('rank from Discord roles', () => {
   it('reads Officer, then Trial, then Raider, else Social; membership needs Guild Member or Officer', () => {
@@ -13,6 +14,18 @@ describe('rank from Discord roles', () => {
     expect(inGuildFromDiscordRoles(['M'], IDS)).toBe(true);
     expect(inGuildFromDiscordRoles(['O'], IDS)).toBe(true);
     expect(inGuildFromDiscordRoles(['G', 'R'], IDS)).toBe(false);
+  });
+
+  it('reads Raid Lead below Officer and above Trial and Raider, only when its id is configured', () => {
+    expect(rankFromDiscordRoles(['M', 'R', 'L'], WITH_LEAD)).toBe('RAID_LEAD');
+    expect(rankFromDiscordRoles(['M', 'L'], WITH_LEAD)).toBe('RAID_LEAD');
+    expect(rankFromDiscordRoles(['M', 'R', 'T', 'L'], WITH_LEAD)).toBe('RAID_LEAD');
+    expect(rankFromDiscordRoles(['O', 'R', 'L'], WITH_LEAD)).toBe('OFFICER');
+    expect(rankFromDiscordRoles(['M', 'R'], WITH_LEAD)).toBe('RAIDER');
+    expect(rankFromDiscordRoles(['M', 'R', 'L'], IDS)).toBe('RAIDER');
+    expect(raidLeadConfigured({ DISCORD_ROLE_RAID_LEAD: 'L' })).toBe(true);
+    expect(raidLeadConfigured({ DISCORD_ROLE_RAID_LEAD: '' })).toBe(false);
+    expect(raidLeadConfigured({})).toBe(false);
   });
 
   it('refuses to judge rank at all when the Trial or Raider id is not configured', () => {
@@ -27,6 +40,14 @@ describe('roles from rank', () => {
     expect(roleChangesForRank('OFFICER', IDS)).toEqual({ add: ['R'], remove: ['T', 'S'] });
     expect(roleChangesForRank('TRIAL', IDS)).toEqual({ add: ['R', 'T'], remove: ['S'] });
     expect(roleChangesForRank('SOCIAL', IDS)).toEqual({ add: ['S'], remove: ['R', 'T'] });
+  });
+
+  it('raid leads hold Raider and Raid Lead; every other rank loses Raid Lead', () => {
+    expect(roleChangesForRank('RAID_LEAD', WITH_LEAD)).toEqual({ add: ['R', 'L'], remove: ['T', 'S'] });
+    expect(roleChangesForRank('RAIDER', WITH_LEAD)).toEqual({ add: ['R'], remove: ['T', 'S', 'L'] });
+    expect(roleChangesForRank('TRIAL', WITH_LEAD)).toEqual({ add: ['R', 'T'], remove: ['S', 'L'] });
+    expect(roleChangesForRank('SOCIAL', WITH_LEAD)).toEqual({ add: ['S'], remove: ['R', 'T', 'L'] });
+    expect(roleChangesForRank('RAID_LEAD', IDS)).toEqual({ add: ['R'], remove: ['T', 'S'] });
   });
 
   it('leaves out ids that are not configured', () => {
@@ -90,7 +111,8 @@ describe('snapshot members', () => {
   });
 
   it('reads the optional role ids from the environment', () => {
-    expect(rankRoleIdsFromEnv({ DISCORD_ROLE_OFFICER: 'O', DISCORD_ROLE_MEMBER: 'M', DISCORD_ROLE_TRIAL: '' })).toEqual({ officer: 'O', member: 'M', raider: undefined, trial: undefined, social: undefined, guest: undefined });
+    expect(rankRoleIdsFromEnv({ DISCORD_ROLE_OFFICER: 'O', DISCORD_ROLE_MEMBER: 'M', DISCORD_ROLE_TRIAL: '' })).toEqual({ officer: 'O', member: 'M', raider: undefined, raidLead: undefined, trial: undefined, social: undefined, guest: undefined });
+    expect(rankRoleIdsFromEnv({ DISCORD_ROLE_OFFICER: 'O', DISCORD_ROLE_MEMBER: 'M', DISCORD_ROLE_RAID_LEAD: 'L' }).raidLead).toBe('L');
     expect(() => rankRoleIdsFromEnv({ DISCORD_ROLE_OFFICER: 'O' })).toThrow();
   });
 });
@@ -101,9 +123,10 @@ describe('applying a snapshot entry', () => {
   const entry = (roles: string[], name = 'Konvett') => ({ discordId: '202297378256977920', name, avatarUrl: null, roles });
 
   it('reads role, membership and rank from the roles', () => {
-    expect(memberState(entry(['M', 'R']), IDS)).toEqual({ role: 'MEMBER', inGuild: true, rank: 'RAIDER' });
-    expect(memberState(entry(['O']), IDS)).toEqual({ role: 'OFFICER', inGuild: true, rank: 'OFFICER' });
-    expect(memberState(entry([]), IDS)).toEqual({ role: 'SOCIAL', inGuild: false, rank: 'SOCIAL' });
+    expect(memberState(entry(['M', 'R']), IDS)).toEqual({ role: 'MEMBER', inGuild: true, rank: 'RAIDER', raidLeadKnown: false });
+    expect(memberState(entry(['O']), IDS)).toEqual({ role: 'OFFICER', inGuild: true, rank: 'OFFICER', raidLeadKnown: false });
+    expect(memberState(entry([]), IDS)).toEqual({ role: 'SOCIAL', inGuild: false, rank: 'SOCIAL', raidLeadKnown: false });
+    expect(memberState(entry(['M', 'R', 'L']), WITH_LEAD)).toEqual({ role: 'MEMBER', inGuild: true, rank: 'RAID_LEAD', raidLeadKnown: true });
   });
 
   it('writes nothing when nothing changed', () => {
@@ -117,6 +140,21 @@ describe('applying a snapshot entry', () => {
   it('leaves the rank alone when the ids cannot judge it', () => {
     const partial: RankRoleIds = { officer: 'O', member: 'M' };
     expect(memberUpdate(base, entry(['M']), memberState(entry(['M']), partial), false, now)).toBeNull();
+  });
+
+  it('takes Raid Lead on and off from the roles when its id is configured', () => {
+    const lead: SyncedUser = { ...base, rank: 'RAID_LEAD' };
+    expect(memberUpdate(base, entry(['M', 'R', 'L']), memberState(entry(['M', 'R', 'L']), WITH_LEAD), false, now)).toEqual({ rank: 'RAID_LEAD', trialStartedAt: null, trialNudgedAt: null, trialCheckInAt: null });
+    expect(memberUpdate(lead, entry(['M', 'R']), memberState(entry(['M', 'R']), WITH_LEAD), false, now)).toEqual({ rank: 'RAIDER', trialStartedAt: null, trialNudgedAt: null, trialCheckInAt: null });
+  });
+
+  it('without the Raid Lead id, keeps a stored Raid Lead but still syncs everyone else and the other fields', () => {
+    const lead: SyncedUser = { ...base, rank: 'RAID_LEAD' };
+    expect(memberUpdate(lead, entry(['M', 'R']), memberState(entry(['M', 'R']), IDS), false, now)).toBeNull();
+    expect(memberUpdate(lead, entry(['M', 'S'], 'Konv'), memberState(entry(['M', 'S']), IDS), false, now)).toEqual({ discordName: 'Konv' });
+    expect(memberUpdate(lead, entry(['O', 'R']), memberState(entry(['O', 'R']), IDS), false, now)).toMatchObject({ role: 'OFFICER', rank: 'OFFICER' });
+    expect(memberUpdate(lead, entry([]), memberState(entry([]), IDS), false, now)).toMatchObject({ inGuild: false, rank: 'SOCIAL' });
+    expect(memberUpdate(base, entry(['M', 'R', 'T']), memberState(entry(['M', 'R', 'T']), IDS), false, now)).toMatchObject({ rank: 'TRIAL' });
   });
 
   it('starts the trial clock on entering Trial, keeps it while staying, clears it, the nudge and any extension on leaving', () => {

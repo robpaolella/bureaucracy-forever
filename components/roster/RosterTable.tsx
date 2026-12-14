@@ -48,7 +48,7 @@ function altLines(row: RosterRow, id: string) {
   );
 }
 
-const RANK_LABEL: Record<(typeof RANK_ORDER)[number], string> = { officer: 'Officer', raider: 'Raider', trial: 'Trial', social: 'Social' };
+const RANK_LABEL: Record<(typeof RANK_ORDER)[number], string> = { officer: 'Officer', raid_lead: 'Raid Lead', raider: 'Raider', trial: 'Trial', social: 'Social' };
 const GROUPS: { value: GroupBy; label: string }[] = [
   { value: 'flat', label: 'Flat' },
   { value: 'role', label: 'By role' },

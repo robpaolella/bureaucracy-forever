@@ -2,14 +2,18 @@ import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Pool } from 'pg';
+import { startTestDatabase } from '@/lib/test-db';
 import { PrismaPg } from '@prisma/adapter-pg';
-import { PrismaClient } from '@/lib/generated/prisma/client';
+import { PrismaClient, type Prisma } from '@/lib/generated/prisma/client';
 
 const state = vi.hoisted(() => ({ db: null as unknown as PrismaClient }));
 vi.mock('server-only', () => ({}));
 vi.mock('@/lib/db', () => ({ get db() { return state.db; } }));
 vi.mock('@/lib/flags', () => ({ lootEnabled: () => false, openUntilStart: () => false }));
 import { notifyVoiceJoin, runTick } from './tick';
+import { GET as BOT_SIGNUPS } from '@/app/api/bot/raids/[id]/signups/route';
+import { lockRaidSlots, removeSignup, withdrawSignup } from './character-switch';
+import { settleSignups } from './signup-fill';
 import { refreshCharacterLevels } from './character-level-refresh';
 import type { ArmoryClient, ArmoryResult } from './armory';
 
@@ -29,16 +33,10 @@ describe.skipIf(process.env.TICK_INTEGRATION !== '1')('interview tick steps on P
   }
 
   beforeAll(async () => {
-    container = docker('run', '-d', '--rm', '-p', '127.0.0.1::5432', '-e', 'POSTGRES_PASSWORD=worker', '-e', 'POSTGRES_USER=worker', '-e', 'POSTGRES_DB=tick_test', 'postgres:17');
-    const binding = docker('port', container, '5432/tcp');
-    if (!/^127\.0\.0\.1:\d+$/.test(binding)) throw new Error('Expected loopback-only database');
+    const started = await startTestDatabase('tick_test');
+    container = started.container;
+    const binding = started.binding;
     pool = new Pool({ connectionString: `postgresql://worker:worker@${binding}/tick_test` });
-    for (let attempt = 0; ; attempt++) {
-      try { await pool.query('SELECT 1'); break; } catch (error) {
-        if (attempt === 60) throw error;
-        await new Promise((resolve) => setTimeout(resolve, 250));
-      }
-    }
     for (const folder of readdirSync('prisma/migrations').filter((f) => /^\d/.test(f)).sort()) {
       await pool.query(readFileSync(`prisma/migrations/${folder}/migration.sql`, 'utf8'));
     }
@@ -127,6 +125,146 @@ describe.skipIf(process.env.TICK_INTEGRATION !== '1')('interview tick steps on P
     expect(await jobs('interview.joined')).toHaveLength(1);
     expect(await notifyVoiceJoin('d-app-join', at(-4))).toEqual({ notified: false });
   });
+  describe('roster rows are core members only (#731)', () => {
+    const now = new Date('2099-05-30T12:00:00.000Z');
+    const SECRET = 'tick-roster-secret';
+    const listed = async () => (await db.signup.findMany({ where: { raidId: 'rr' }, select: { userId: true }, orderBy: { userId: 'asc' } })).map((r) => r.userId);
+    async function members() {
+      for (const [n, rank] of [['officer', 'OFFICER'], ['core', 'RAIDER'], ['other', 'RAIDER'], ['trial', 'TRIAL'], ['released', 'RAIDER']] as const) {
+        await db.user.create({ data: { id: `r-${n}`, discordId: `${n === 'officer' ? '9' : '1'}0000000000000${n.length}${n.charCodeAt(0)}`.padEnd(18, '0'), discordName: n, role: n === 'officer' ? 'OFFICER' : 'MEMBER', rank, inGuild: true, characters: { create: { id: `rc-${n}`, name: `Sample ${n}`, class: 'PRIEST', spec: 'Holy', raidRole: 'HEALER', isMain: true, rank } } } });
+      }
+      await db.raid.create({ data: { id: 'rr', name: 'Roster raid', startsAt: new Date('2099-06-03T20:00:00.000Z'), locksAt: new Date('2099-06-03T18:00:00.000Z'), requirements: { tank: 1, healer: 1, dps: 1 }, core: { create: [{ userId: 'r-core', characterId: 'rc-core' }, { userId: 'r-released', characterId: 'rc-released', releasedAt: now, releaseReason: 'OFFICER' }] } } });
+    }
+    beforeEach(async () => { await db.raid.deleteMany(); vi.stubEnv('BOT_SHARED_SECRET', SECRET); });
+
+    it('tops up core members only, removes non-core unanswered rows, keeps the rest, and settles after one tick', async () => {
+      await members();
+      await db.signup.createMany({ data: [
+        { raidId: 'rr', userId: 'r-other', standing: 'ROSTER', source: 'WEB' },
+        { raidId: 'rr', userId: 'r-trial', standing: 'ROSTER', response: 'ACCEPT', source: 'WEB' },
+        { raidId: 'rr', userId: 'r-officer', standing: 'ROSTER', response: 'ABSENT', source: 'WEB' },
+      ] });
+      await runTick(now);
+      // The unanswered non-core row is gone; the core and released-core members have theirs; answered and absent rows stay.
+      expect(await listed()).toEqual(['r-core', 'r-officer', 'r-released', 'r-trial']);
+      await runTick(now);
+      expect(await listed()).toEqual(['r-core', 'r-officer', 'r-released', 'r-trial']);
+    });
+
+    it('leaves rows on a LOCKED raid and a past raid alone', async () => {
+      await members();
+      await db.raid.update({ where: { id: 'rr' }, data: { status: 'LOCKED' } });
+      await db.signup.create({ data: { raidId: 'rr', userId: 'r-other', standing: 'ROSTER', source: 'WEB' } });
+      await runTick(now);
+      expect(await listed()).toEqual(['r-other']);
+      await db.raid.update({ where: { id: 'rr' }, data: { status: 'SCHEDULED', startsAt: new Date('2099-05-01T20:00:00.000Z') } });
+      await runTick(now);
+      expect(await listed()).toEqual(['r-other']);
+    });
+
+    it('a non-core member who withdraws loses the row; a core member keeps an unanswered one', async () => {
+      await members();
+      await db.signup.createMany({ data: [{ raidId: 'rr', userId: 'r-other', standing: 'ROSTER', response: 'ACCEPT', source: 'WEB' }, { raidId: 'rr', userId: 'r-core', standing: 'ROSTER', response: 'ACCEPT', source: 'WEB' }] });
+      for (const userId of ['r-other', 'r-core']) await db.$transaction((tx) => withdrawSignup(tx, 'rr', userId, null));
+      expect(await listed()).toEqual(['r-core']);
+      expect(await db.signup.findUniqueOrThrow({ where: { raidId_userId: { raidId: 'rr', userId: 'r-core' } } })).toMatchObject({ standing: 'ROSTER', response: null });
+    });
+
+    it("a non-core member an officer moved to stand-by is not left as a No response row after withdrawing, so the bot's list never returns them", async () => {
+      await members();
+      await db.signup.create({ data: { raidId: 'rr', userId: 'r-other', standing: 'BENCH', response: 'ACCEPT', movedOffAt: now, queuedAt: now, source: 'WEB' } });
+      await db.$transaction((tx) => withdrawSignup(tx, 'rr', 'r-other', null));
+      await runTick(now);
+      const officer = (await db.user.findUniqueOrThrow({ where: { id: 'r-officer' } })).discordId;
+      const other = (await db.user.findUniqueOrThrow({ where: { id: 'r-other' } })).discordId;
+      const res = await BOT_SIGNUPS(new Request(`http://localhost/api/bot/raids/rr/signups?byDiscordId=${officer}`, { headers: { authorization: `Bearer ${SECRET}` } }), { params: Promise.resolve({ id: 'rr' }) });
+      const { signups } = (await res.json()) as { signups: { discordId: string }[] };
+      expect(signups.find((s) => s.discordId === other)).toBeUndefined();
+    });
+
+    it("the bot's signups list returns an unanswered core member and no unanswered non-core member (so /broadcast No response matches only core)", async () => {
+      await members();
+      await db.signup.create({ data: { raidId: 'rr', userId: 'r-other', standing: 'ROSTER', source: 'WEB' } });
+      await runTick(now);
+      const officer = (await db.user.findUniqueOrThrow({ where: { id: 'r-officer' } })).discordId;
+      const res = await BOT_SIGNUPS(new Request(`http://localhost/api/bot/raids/rr/signups?byDiscordId=${officer}`, { headers: { authorization: `Bearer ${SECRET}` } }), { params: Promise.resolve({ id: 'rr' }) });
+      expect(res.status).toBe(200);
+      const { signups } = (await res.json()) as { signups: { discordId: string; response: string | null; standing: string }[] };
+      const core = (await db.user.findUniqueOrThrow({ where: { id: 'r-core' } })).discordId;
+      const other = (await db.user.findUniqueOrThrow({ where: { id: 'r-other' } })).discordId;
+      expect(signups.find((s) => s.discordId === core)).toEqual({ discordId: core, response: null, standing: 'ROSTER' });
+      expect(signups.find((s) => s.discordId === other)).toBeUndefined();
+    });
+  });
+
+  describe("the tick's core rows and an officer's Remove (#757)", () => {
+    const now = new Date('2099-05-30T12:00:00.000Z');
+    const row = (userId: string) => db.signup.findUnique({ where: { raidId_userId: { raidId: 'rr', userId } } });
+    beforeEach(async () => {
+      await db.raid.deleteMany();
+      for (const n of ['core', 'other']) {
+        await db.user.create({ data: { id: `r-${n}`, discordId: `d-${n}`, discordName: n, rank: 'RAIDER', inGuild: true, characters: { create: { id: `rc-${n}`, name: `Sample ${n}`, class: 'PRIEST', spec: 'Holy', raidRole: 'HEALER', isMain: true, rank: 'RAIDER' } } } });
+      }
+      await db.raid.create({ data: { id: 'rr', name: 'Roster raid', startsAt: new Date('2099-06-03T20:00:00.000Z'), locksAt: new Date('2099-06-03T18:00:00.000Z'), requirements: { healer: 1 }, core: { create: { userId: 'r-core', characterId: 'rc-core' } } } });
+    });
+    /** A transaction that runs `step`, then stays open until released. */
+    function holdOpen(step: (tx: Prisma.TransactionClient) => Promise<unknown>) {
+      let ran!: () => void, release!: () => void;
+      const ready = new Promise<void>((resolve) => { ran = resolve; });
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      const done = db.$transaction(async (tx) => { await step(tx); ran(); await gate; }, { timeout: 10_000 });
+      return { ready, release, done };
+    }
+    /** Resolves once some query waits on another transaction's lock. */
+    async function blocked() {
+      for (let attempt = 0; attempt < 250; attempt++) {
+        const r = await pool.query('SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0) AS waiting');
+        if (r.rows[0].waiting) return;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    }
+
+    it('a Remove committing after the tick read the core list leaves the removed member no row', async () => {
+      // The Remove has deleted the core entry but not committed when the tick reads the raid.
+      const removal = holdOpen((tx) => removeSignup(tx, { raidId: 'rr', userId: 'r-core' }));
+      await removal.ready;
+      const tick = runTick(now);
+      await Promise.race([tick, blocked()]);
+      removal.release();
+      await removal.done;
+      await tick;
+      expect(await db.raidCore.count({ where: { raidId: 'rr' } })).toBe(0);
+      expect(await row('r-core')).toBeNull();
+    });
+    it('a settle holding the raid waits the tick out, and the tick adds the row after it', async () => {
+      await db.signup.create({ data: { raidId: 'rr', userId: 'r-other', response: 'ACCEPT', source: 'WEB' } });
+      const settle = holdOpen((tx) => settleSignups(tx, ['r-other'], async () => {}, { now }));
+      await settle.ready;
+      const tick = runTick(now);
+      await Promise.race([tick, blocked()]);
+      settle.release();
+      await Promise.all([settle.done, tick]);
+      expect(await row('r-core')).toMatchObject({ response: null, standing: 'ROSTER', characterId: 'rc-core' });
+    });
+    it('a settle arriving while the tick holds the raid waits for it', async () => {
+      await db.signup.create({ data: { raidId: 'rr', userId: 'r-other', response: 'ACCEPT', source: 'WEB' } });
+      // The tick has its slot lock and has added the row, uncommitted, when the settle starts.
+      let reached!: () => void, release!: () => void;
+      const paused = new Promise<void>((resolve) => { reached = resolve; });
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      state.db = db.$extends({ query: { signup: { async createMany({ args, query }) { const result = await query(args); reached(); await gate; return result; } } } }) as unknown as PrismaClient;
+      try {
+        const tick = runTick(now);
+        await paused;
+        state.db = db;
+        const settle = db.$transaction((tx) => settleSignups(tx, ['r-other'], async () => {}, { now }), { timeout: 10_000 });
+        await Promise.race([settle, blocked()]);
+        release();
+        await Promise.all([tick, settle]);
+      } finally { state.db = db; }
+      expect(await row('r-core')).toMatchObject({ response: null, standing: 'ROSTER' });
+    });
+  });
   describe('character levels', () => {
     const now = new Date('2099-06-01T12:00:00.000Z');
     const ago = (ms: number) => new Date(now.getTime() - ms);
@@ -178,6 +316,79 @@ describe.skipIf(process.env.TICK_INTEGRATION !== '1')('interview tick steps on P
       expect(await refreshCharacterLevels(now)).toBe(0);
       expect(await db.character.findUniqueOrThrow({ where: { id: 'Expired One' } })).toMatchObject({ level: null, levelCheckedAt: null });
       expect(await db.character.findUniqueOrThrow({ where: { id: 'Kept One' } })).toMatchObject({ level: 55 });
+    });
+  });
+
+  describe('who the first post pings (#808)', () => {
+    const now = new Date('2099-05-30T12:00:00.000Z');
+    const slots = { tank: 1, healer: 1, dps: 1 };
+    const decided = async (id: string) => (await db.raid.findUniqueOrThrow({ where: { id }, select: { postPing: true } })).postPing;
+    const posts = async (raidId: string) => (await jobs('raid.post')).filter((j) => (j.payload as { raidId: string }).raidId === raidId);
+    async function members(n: number) {
+      for (let i = 1; i <= n; i += 1) {
+        await db.user.create({ data: { id: `p-${i}`, discordId: `30000000000000000${i}`, discordName: `ping ${i}`, role: 'MEMBER', rank: 'RAIDER', inGuild: true, characters: { create: { id: `pc-${i}`, name: `Sample Ping${'abcdef'[i]}`, class: 'PRIEST', spec: 'Holy', raidRole: 'HEALER', isMain: true } } } });
+      }
+    }
+    const raid = (id: string, core: number[], released: number[] = []) => db.raid.create({ data: { id, name: id, startsAt: new Date('2099-06-03T20:00:00.000Z'), locksAt: new Date('2099-06-03T18:00:00.000Z'), requirements: slots,
+      core: { create: [...core.map((i) => ({ userId: `p-${i}`, characterId: `pc-${i}` })), ...released.map((i) => ({ userId: `p-${i}`, characterId: `pc-${i}`, releasedAt: now, releaseReason: 'OFFICER' as const }))] } } });
+    beforeEach(async () => { await db.raid.deleteMany(); await db.raidSeries.deleteMany(); });
+
+    it('two overlapping ticks queue one post and record core once; a later core list edit changes nothing', async () => {
+      await members(3);
+      await raid('full', [1, 2, 3]);
+      const counts = await Promise.all([runTick(now), runTick(now)]);
+      expect(counts.reduce((n, c) => n + c.posted, 0)).toBe(1);
+      expect(await posts('full')).toHaveLength(1);
+      expect(await decided('full')).toBe('CORE');
+      await db.raidCore.updateMany({ where: { raidId: 'full', userId: 'p-3' }, data: { releasedAt: now, releaseReason: 'OFFICER' } });
+      await runTick(new Date(now.getTime() + 60_000));
+      expect(await decided('full')).toBe('CORE');
+      expect(await posts('full')).toHaveLength(1);
+    });
+
+    it("an officer's edit committed while tick waits for the slot lock decides the ping, not the slots tick first read", async () => {
+      await members(3);
+      await raid('raced', [1, 2, 3]);
+      // Answered rows, so step 1b has no core member to top up and takes no lock before posting.
+      await db.signup.createMany({ data: [1, 2, 3].map((i) => ({ raidId: 'raced', userId: `p-${i}`, response: 'ACCEPT' as const, standing: 'ROSTER' as const, source: 'WEB' as const })) });
+      let release!: () => void;
+      let locked!: () => void;
+      const held = new Promise<void>((resolve) => { release = resolve; });
+      const lockTaken = new Promise<void>((resolve) => { locked = resolve; });
+      // The officer raises the raid from 3 slots to 6 under the slot lock, and has not committed yet.
+      const edit = db.$transaction(async (tx) => {
+        await lockRaidSlots(tx, 'raced');
+        await tx.raid.update({ where: { id: 'raced' }, data: { requirements: { tank: 2, healer: 2, dps: 2 } } });
+        locked();
+        await held;
+      }, { timeout: 30_000 });
+      await lockTaken;
+      const tick = runTick(now);
+      const waiting = async () => Number((await pool.query("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted")).rows[0].count);
+      while ((await waiting()) === 0) await new Promise((resolve) => setTimeout(resolve, 50));
+      release();
+      await edit;
+      expect((await tick).posted).toBe(1);
+      expect(await decided('raced')).toBe('RAIDER');
+    });
+
+    it('a released core entry does not count, so one short keeps the Raider ping', async () => {
+      await members(3);
+      await raid('short', [1, 2], [3]);
+      await runTick(now);
+      expect(await decided('short')).toBe('RAIDER');
+      expect(await posts('short')).toHaveLength(1);
+    });
+
+    it('a weekly series raid is decided from the core list copied from its series', async () => {
+      await members(3);
+      await db.raidTemplate.upsert({ where: { id: 'ping-tpl' }, create: { id: 'ping-tpl', name: 'Ping template', short: 'PT', size: 3, requirements: slots }, update: {} });
+      await db.raidSeries.create({ data: { id: 'ping-series', templateId: 'ping-tpl', weekday: 3, startTime: '20:00', durationMin: 180, horizonWeeks: 1, createdById: 'p-1',
+        core: { create: [1, 2, 3].map((i) => ({ userId: `p-${i}`, characterId: `pc-${i}` })) } } });
+      expect((await runTick(now)).generated).toBe(1);
+      const made = await db.raid.findFirstOrThrow({ where: { seriesId: 'ping-series' }, select: { id: true, postPing: true, _count: { select: { core: true } } } });
+      expect(made).toMatchObject({ postPing: 'CORE', _count: { core: 3 } });
+      expect(await posts(made.id)).toHaveLength(1);
     });
   });
 });

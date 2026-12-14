@@ -45,6 +45,7 @@ enum RaidRole {
 /// OFFICER, but a TRIAL is role MEMBER.
 enum Rank {
   OFFICER
+  RAID_LEAD
   RAIDER
   TRIAL
   SOCIAL
@@ -98,6 +99,22 @@ enum Standing {
   BENCH
 }
 
+/// Who a raid's first Discord post pings (SYNC-SPEC §3, 808): the Raider role, the raid's core
+/// members in its thread, or nobody (a linked follow-up night, #814).
+enum PostPing {
+  RAIDER
+  CORE
+  NONE
+}
+
+/// The three roles a raid's slots count (SYNC-SPEC §3, 713). Never MELEE or RANGED, and never
+/// read as a character's RaidRole.
+enum SlotRole {
+  TANK
+  HEALER
+  DPS
+}
+
 /// Why a core hold ended (SYNC-SPEC §7, Core characters).
 enum CoreRelease {
   DECLINED
@@ -148,7 +165,7 @@ enum ReserveKind {
   SR
 }
 
-/// How a drop was handed out. DISENCHANT_BANK has no character.
+/// How a drop was handed out. DISENCHANT_BANK has no character; LOOT_COUNCIL has no roll.
 enum LootMethod {
   HR
   SR
@@ -156,6 +173,7 @@ enum LootMethod {
   OFF_SPEC
   OPEN_ROLL
   DISENCHANT_BANK
+  LOOT_COUNCIL
 }
 
 /// Where an award came from: typed into the loot log, or sent by the loot add-on.
@@ -204,7 +222,7 @@ model User {
   discordName     String
   avatarUrl       String?
   role            Role          @default(SOCIAL)
-  /// Roster rank. Follows the Discord Raider / Trial / Officer roles and the web roster editor,
+  /// Roster rank. Follows the Discord Raider / Trial / Raid Lead / Officer roles and the web roster editor,
   /// whichever wrote last; the main character's rank mirrors it (docs/04 § Roster).
   rank            Rank          @default(SOCIAL)
   /// Holds Guild Member or Officer in Discord. Only these appear on the roster.
@@ -361,6 +379,8 @@ model Raid {
   discordThreadId  String?       @unique
   discordMessageId String?
   postedAt         DateTime?
+  /// Who the first Discord post pings, decided once when tick queues it (SYNC-SPEC §6 step 2); null = queued before 808, read as RAIDER.
+  postPing         PostPing?
   /// Set when each reminder was enqueued.
   remind72At       DateTime?
   remind24At       DateTime?
@@ -454,6 +474,8 @@ model Signup {
   queuedAt    DateTime?
   /// An officer moved them to stand-by: never moved back in automatically (SYNC-SPEC §7).
   movedOffAt  DateTime?
+  /// The role chosen for this raid; null is the default, the brought character's own role (SYNC-SPEC §3, 713).
+  chosenRole  SlotRole?
 
   @@unique([raidId, userId])
   @@index([characterId])

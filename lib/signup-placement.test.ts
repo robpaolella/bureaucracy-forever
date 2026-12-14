@@ -1,22 +1,27 @@
 import { describe, expect, it } from 'vitest';
-import { coreWarning, goAheadWarning, placeOf, placement, placementSentence, type Change, type Placed } from './signup-placement';
+import { coreRoleWarning, coreWarning, goAheadWarning, overlapWarning, placeOf, placement, placementSentence, type Change, type Placed } from './signup-placement';
+import { signupRole } from './signup-slots';
 
 const row = (over: Partial<Placed> = {}): Placed => ({ standing: 'ROSTER', response: 'accept', role: 'healer', rank: 'RAIDER', movedOffAt: null, ...over });
+
+// A melee and a ranged character's sign-up on the default role: both count as DPS (signupRole).
+const melee = signupRole(null, { class: 'ROGUE', raidRole: 'MELEE' });
+const ranged = signupRole(null, { class: 'MAGE', raidRole: 'RANGED' });
 
 // Word for word from SYNC-SPEC §8, Placement sentences.
 describe('placement sentences', () => {
   it('names the role a slot is in, a Tank, a Healer or DPS', () => {
     expect(placementSentence(row())).toBe("You're on the roster as a Healer.");
     expect(placementSentence(row({ role: 'tank' }))).toBe("You're on the roster as a Tank.");
-    expect(placementSentence(row({ role: 'melee' }))).toBe("You're on the roster as DPS.");
-    expect(placementSentence(row({ role: 'ranged', response: 'tentative' }))).toBe("You're on the roster as DPS.");
+    expect(placementSentence(row({ role: melee }))).toBe("You're on the roster as DPS.");
+    expect(placementSentence(row({ role: ranged, response: 'tentative' }))).toBe("You're on the roster as DPS.");
     expect(placementSentence(row({ role: null }))).toBe("You're on the roster.");
   });
 
   it('says a raider\'s Accept waits because the role is full', () => {
     expect(placementSentence(row({ standing: 'BENCH' }))).toBe("Healers are full. You're on stand-by; we'll message you if a slot opens.");
     expect(placementSentence(row({ standing: 'BENCH', role: 'tank' }))).toBe("Tanks are full. You're on stand-by; we'll message you if a slot opens.");
-    expect(placementSentence(row({ standing: 'BENCH', role: 'ranged' }))).toBe("DPS are full. You're on stand-by; we'll message you if a slot opens.");
+    expect(placementSentence(row({ standing: 'BENCH', role: ranged }))).toBe("DPS are full. You're on stand-by; we'll message you if a slot opens.");
   });
 
   it('tells a Tentative on stand-by to switch to Accept', () => {
@@ -75,7 +80,7 @@ describe('go-ahead warnings', () => {
   });
 
   it('says DPS for melee and ranged, singular and plural', () => {
-    for (const role of ['melee', 'ranged'] as const) {
+    for (const role of [melee, ranged]) {
       expect(goAheadWarning(change({ before: { standing: 'ROSTER', response: 'accept', role } }))).toBe('Switching to Tentative gives up your DPS slot. It may go to someone on stand-by.');
       expect(goAheadWarning(change({ before: { standing: 'ROSTER', response: 'accept', role }, response: 'absent', standing: 'ROSTER' }))).toBe('Declining gives up your DPS slot. It may go to someone on stand-by.');
       expect(goAheadWarning(change({ before: { standing: 'ROSTER', response: 'accept', role: 'tank' }, response: 'accept', character: { name: 'Paper Trail', role } })))
@@ -119,6 +124,24 @@ describe('core placement sentences', () => {
   });
 });
 
+describe('go-ahead warnings for a chosen role (713)', () => {
+  const change = (character: Change['character']): Change => ({ before: { standing: 'ROSTER', response: 'accept', role: 'healer' }, response: 'accept', standing: 'BENCH', character });
+
+  it('warns choosing a full role for the character already brought', () => {
+    expect(goAheadWarning(change({ name: 'Red Tape', role: 'tank', roleOnly: true }))).toBe("Tanks are full. Switching to Tank gives up your Healer slot, and you'll go on stand-by for Tanks.");
+    expect(goAheadWarning(change({ name: 'Red Tape', role: 'dps', roleOnly: true }))).toBe("DPS are full. Switching to DPS gives up your Healer slot, and you'll go on stand-by for DPS.");
+  });
+
+  it('names the chosen role when bringing another character in it, and keeps the old sentence on its default', () => {
+    expect(goAheadWarning(change({ name: 'Rubber Stamp', role: 'tank', chosen: true }))).toBe("Tanks are full. Bringing Rubber Stamp as a Tank gives up your Healer slot, and you'll go on stand-by for Tanks.");
+    expect(goAheadWarning(change({ name: 'Paper Trail', role: 'tank' }))).toBe("Tanks are full. Bringing Paper Trail gives up your Healer slot, and you'll go on stand-by for Tanks.");
+  });
+
+  it('says nothing when the new role has room', () => {
+    expect(goAheadWarning({ ...change({ name: 'Red Tape', role: 'tank', roleOnly: true }), standing: 'ROSTER' })).toBeNull();
+  });
+});
+
 describe('core go-ahead warnings', () => {
   it('warns declining a core slot', () => {
     expect(coreWarning('declined', 'Red Tape', 'Red Tape')).toBe("Declining gives up your core slot with Red Tape. It may go to someone else, and it won't come back if you change your mind.");
@@ -126,5 +149,24 @@ describe('core go-ahead warnings', () => {
 
   it('warns switching away from the core character, naming both', () => {
     expect(coreWarning('switched', 'Red Tape', 'Paper Trail')).toBe("Bringing Paper Trail gives up your core slot with Red Tape. Paper Trail signs up like anyone else, and the core slot won't come back if you change your mind.");
+  });
+
+  it('warns choosing a full role for the core character (713)', () => {
+    expect(coreRoleWarning('Rubber Stamp', 'healer')).toBe("Switching to Healer gives up your core slot with Rubber Stamp. Healers are full, so you'll go on stand-by for Healers, and the core slot won't come back if you change your mind.");
+    expect(coreRoleWarning('Rubber Stamp', 'dps')).toBe("Switching to DPS gives up your core slot with Rubber Stamp. DPS are full, so you'll go on stand-by for DPS, and the core slot won't come back if you change your mind.");
+  });
+});
+
+describe('overlapWarning', () => {
+  const at = (iso: string) => new Date(iso);
+  it('names one raid without its date, with its guild time', () => {
+    expect(overlapWarning([{ name: "Onyxia's Lair — Mon Jun 1", startsAt: at('2099-06-01T20:00:00Z') }]))
+      .toBe("You're also core in Onyxia's Lair, Mon, Jun 1 · 1:00 PM guild time. It overlaps this raid, so you may not make both.");
+  });
+  it('names several raids in one sentence', () => {
+    expect(overlapWarning([{ name: 'A', startsAt: at('2099-06-01T20:00:00Z') }, { name: 'B', startsAt: at('2099-06-01T21:30:00Z') }]))
+      .toBe("You're also core in A, Mon, Jun 1 · 1:00 PM guild time, and B, Mon, Jun 1 · 2:30 PM guild time. They overlap this raid, so you may not make more than one.");
+    expect(overlapWarning([{ name: 'A', startsAt: at('2099-06-01T20:00:00Z') }, { name: 'B', startsAt: at('2099-06-01T21:00:00Z') }, { name: 'C', startsAt: at('2099-06-01T22:00:00Z') }]))
+      .toContain('A, Mon, Jun 1 · 1:00 PM guild time, B, Mon, Jun 1 · 2:00 PM guild time, and C,');
   });
 });

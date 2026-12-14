@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { moveSignup } from '@/lib/character-switch';
+import { moveSignup, removeSignup } from '@/lib/character-switch';
 import { db } from '@/lib/db';
 import { enqueue } from '@/lib/outbox';
 import { jsonBody, NO_STORE, requireOfficer } from '../../../../_officer';
@@ -29,4 +29,24 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   }, { isolationLevel: 'ReadCommitted' });
   if (!moved.ok) return NextResponse.json({ error: moved.reason }, { status: moved.status, headers: NO_STORE });
   return NextResponse.json({ raidId: id, userId, standing }, { headers: NO_STORE });
+}
+
+/**
+ * DELETE /api/raids/:id/signups/:userId — officers take a member off the raid until it is marked
+ * done (SYNC-SPEC §7): their sign-up, reserves and core entry on it go, and nobody is told.
+ * Nothing to remove is `{ removed: false }`, so a stale page or a second click is no error.
+ */
+export async function DELETE(_request: Request, { params }: { params: Promise<{ id: string; userId: string }> }) {
+  const auth = await requireOfficer();
+  if ('deny' in auth) return auth.deny;
+  const { id, userId } = await params;
+  const [raid, member] = await Promise.all([
+    db.raid.findUnique({ where: { id }, select: { id: true } }),
+    db.user.findUnique({ where: { id: userId }, select: { id: true } }),
+  ]);
+  if (!raid) return NextResponse.json({ error: 'No such raid.' }, { status: 404, headers: NO_STORE });
+  if (!member) return NextResponse.json({ error: 'No such member.' }, { status: 404, headers: NO_STORE });
+  const result = await db.$transaction((tx) => removeSignup(tx, { raidId: id, userId }), { isolationLevel: 'ReadCommitted' });
+  if (!result.ok) return NextResponse.json({ error: result.reason }, { status: result.status, headers: NO_STORE });
+  return NextResponse.json({ raidId: id, userId, removed: result.removed }, { headers: NO_STORE });
 }

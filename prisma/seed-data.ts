@@ -25,7 +25,7 @@ export function rng(seed: number): () => number {
   };
 }
 
-export type SeedRank = 'OFFICER' | 'RAIDER' | 'TRIAL' | 'SOCIAL';
+export type SeedRank = 'OFFICER' | 'RAID_LEAD' | 'RAIDER' | 'TRIAL' | 'SOCIAL';
 export type SeedRole = 'SOCIAL' | 'MEMBER' | 'OFFICER';
 
 /** `level` is a sample level looked up at seed time; omitted means unknown. */
@@ -112,7 +112,9 @@ export function buildRoster(): SeedMember[] {
     const isOfficer = i < 3; // Ledgerline (GM), Redtape (healing), Subclause (recruitment) — the About page officers
     const isSocial = i === SLOTS.length - 1;
     const isTrial = !isOfficer && !isSocial && i % 9 === 8;
-    const rank: SeedRank = isOfficer ? 'OFFICER' : isSocial ? 'SOCIAL' : isTrial ? 'TRIAL' : 'RAIDER';
+    // Paperclip is the Raid Lead: the dev session's `raid-lead` stand-in signs in as them.
+    const isRaidLead = i === 3;
+    const rank: SeedRank = isOfficer ? 'OFFICER' : isSocial ? 'SOCIAL' : isTrial ? 'TRIAL' : isRaidLead ? 'RAID_LEAD' : 'RAIDER';
     const role: SeedRole = isOfficer ? 'OFFICER' : isSocial ? 'SOCIAL' : 'MEMBER';
     // Mostly US Central; a few coasts and two Europeans.
     const zone = i % 7 === 4 ? ZONES[4] : i % 11 === 5 ? ZONES[5] : ZONES[[0, 0, 1, 2, 0, 3, 0, 6][i % 8]];

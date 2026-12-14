@@ -218,9 +218,9 @@ it('stores a reply without character level fields but returns them the first tim
   const replay = await withIdempotency(request('switch'), vi.fn());
   expect(await replay.json()).toEqual({ character: { id: 'c', name: 'A B' }, removedReserves: [] });
 
-  const answered = { raidId: 'r', viewer: { standing: 'ROSTER', character: { id: 'c', level: null, underRaidLevel: false }, characters: [{ id: 'c' }] }, counts: null };
+  const answered = { raidId: 'r', viewer: { standing: 'ROSTER', character: { id: 'c', level: null, underRaidLevel: false }, characters: [{ id: 'c', level: 54, underRaidLevel: true, roles: ['dps'] }] }, counts: null };
   await withIdempotency(request('respond'), async () => reply(200, answered));
-  expect(rows.get('respond')?.body).toEqual({ raidId: 'r', viewer: { standing: 'ROSTER', character: { id: 'c' }, characters: [{ id: 'c' }] }, counts: null });
+  expect(rows.get('respond')?.body).toEqual({ raidId: 'r', viewer: { standing: 'ROSTER', character: { id: 'c' }, characters: [{ id: 'c', roles: ['dps'] }] }, counts: null });
 
   await withIdempotency(request('none'), async () => reply(200, { viewer: null, character: null }));
   expect(rows.get('none')?.body).toEqual({ viewer: null, character: null });

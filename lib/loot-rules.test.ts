@@ -275,8 +275,8 @@ describe('resolveDrop', () => {
     expect(defaultMethodFor('OPEN')).toBe('OPEN_ROLL');
   });
 
-  it('offers only the four current loot methods for new records', () => {
-    expect(LOOT_LOG_METHODS).toEqual(['HR', 'SR', 'OPEN_ROLL', 'DISENCHANT_BANK']);
+  it('offers only the five current loot methods for new records', () => {
+    expect(LOOT_LOG_METHODS).toEqual(['HR', 'SR', 'OPEN_ROLL', 'LOOT_COUNCIL', 'DISENCHANT_BANK']);
   });
 
   it('groups holders by item and kind, keeping their order', () => {
@@ -439,6 +439,14 @@ describe('parseAwardInput', () => {
   it('drops the character for disenchant/bank and needs one otherwise', () => {
     expect(parseAwardInput({ itemId: 100, characterId: 'c1', method: 'DISENCHANT_BANK' })).toMatchObject({ ok: true, value: { characterId: null, bossId: null, roll: null } });
     expect(parseAwardInput({ itemId: 100, method: 'OPEN_ROLL' })).toEqual({ ok: false, error: 'Pick who won it.' });
+  });
+
+  it('takes loot council with a winner and no roll, refusing a roll; other methods still take one', () => {
+    expect(parseAwardInput({ itemId: 100, characterId: 'c1', method: 'LOOT_COUNCIL' })).toMatchObject({ ok: true, value: { characterId: 'c1', method: 'LOOT_COUNCIL', roll: null } });
+    expect(parseAwardInput({ itemId: 100, characterId: 'c1', method: 'LOOT_COUNCIL', roll: '' })).toMatchObject({ ok: true, value: { roll: null } });
+    expect(parseAwardInput({ itemId: 100, characterId: 'c1', method: 'LOOT_COUNCIL', roll: 64 })).toEqual({ ok: false, error: 'Loot council has no roll.' });
+    expect(parseAwardInput({ itemId: 100, method: 'LOOT_COUNCIL' })).toEqual({ ok: false, error: 'Pick who won it.' });
+    for (const method of ['HR', 'SR', 'MAIN_SPEC', 'OFF_SPEC', 'OPEN_ROLL']) expect(parseAwardInput({ itemId: 100, characterId: 'c1', method, roll: 64 })).toMatchObject({ ok: true, value: { roll: 64 } });
   });
 
   it.each([

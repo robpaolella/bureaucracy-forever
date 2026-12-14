@@ -111,10 +111,10 @@ describe('CalendarList place', () => {
   const place = { tone: 'closed' as const, pill: 'Stand-by', text: 'x', answer: 'accept' as const };
   const pills = () => [...host.querySelectorAll('ol li')].map((li) => li.querySelector('h2 + div')?.textContent ?? null);
 
-  it('shows a pill beside the raid name and counts slots filled', async () => {
+  it('shows a pill beside the raid name and counts Accepts', async () => {
     await render({ raids: [{ ...raid, mine: 'accept', place }, { ...raid, id: 'other', place: null }] });
     expect(pills()).toEqual([null, 'Stand-by']); // the unanswered raid is listed first
-    expect(host.querySelector('dl')?.getAttribute('aria-label')).toBe('Slots filled by role');
+    expect(host.querySelector('dl')?.getAttribute('aria-label')).toBe('Accepted by role');
   });
 
   it('hides the pill from a social, and once a newer answer is waiting on the refresh', async () => {

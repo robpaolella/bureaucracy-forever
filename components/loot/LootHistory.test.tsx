@@ -28,6 +28,10 @@ describe('LootHistory', () => {
     for (const text of ['Treaty', 'No loot', 'No longer on the roster', 'Stipulate', '1 of 4 awards', 'Item', 'Raid', 'Method · roll', 'Boss', 'Molten Core']) expect(html).toContain(text);
     expect(html).not.toContain('Winner');
   });
+  it('reads Loot council with no roll after it', () => {
+    const html = render({ ...base, raids: [{ ...base.raids[0], awards: [{ ...award, method: 'LOOT_COUNCIL', roll: null }] }] });
+    expect(html).toContain('font-semibold text-fg">Loot council</span></span>');
+  });
   it('links current character names in Everyone view but not deleted names', () => {
     const html = render({ ...base, filters: {}, filteredTotal: 4 });
     expect(html).toContain('href="/members/loot?characterId=c1"');

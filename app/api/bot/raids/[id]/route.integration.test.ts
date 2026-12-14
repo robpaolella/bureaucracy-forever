@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Pool } from 'pg';
+import { startTestDatabase } from '@/lib/test-db';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '@/lib/generated/prisma/client';
 
@@ -33,16 +34,10 @@ describe.skipIf(process.env.RAID_VIEW_INTEGRATION !== '1')('GET /api/bot/raids/:
 
   beforeAll(async () => {
     process.env.BOT_SHARED_SECRET = SECRET;
-    container = docker('run', '-d', '--rm', '-p', '127.0.0.1::5432', '-e', 'POSTGRES_PASSWORD=worker', '-e', 'POSTGRES_USER=worker', '-e', 'POSTGRES_DB=raid_view_test', 'postgres:17');
-    const binding = docker('port', container, '5432/tcp');
-    if (!/^127\.0\.0\.1:\d+$/.test(binding)) throw new Error('Expected loopback-only database');
+    const started = await startTestDatabase('raid_view_test');
+    container = started.container;
+    const binding = started.binding;
     pool = new Pool({ connectionString: `postgresql://worker:worker@${binding}/raid_view_test` });
-    for (let attempt = 0; ; attempt++) {
-      try { await pool.query('SELECT 1'); break; } catch (error) {
-        if (attempt === 60) throw error;
-        await new Promise((resolve) => setTimeout(resolve, 250));
-      }
-    }
     for (const folder of readdirSync('prisma/migrations').filter((f) => /^\d/.test(f)).sort()) {
       await pool.query(readFileSync(`prisma/migrations/${folder}/migration.sql`, 'utf8'));
     }
@@ -92,6 +87,8 @@ describe.skipIf(process.env.RAID_VIEW_INTEGRATION !== '1')('GET /api/bot/raids/:
       placement: "You're on the roster as DPS.",
       core: null,
       character: { id: 'c1', name: 'Sampleone', wowClass: 'mage', spec: 'Frost', raidRole: 'ranged', level: null, underRaidLevel: false },
+      role: 'dps',
+      roleChosen: false,
       lootTable: true,
       reservesLocked: false,
       reservesComplete: false,
@@ -119,6 +116,21 @@ describe.skipIf(process.env.RAID_VIEW_INTEGRATION !== '1')('GET /api/bot/raids/:
     const body = await res.json();
     expect(body.requirements).toEqual({ tank: 2, healer: 8, dps: 20 });
     expect(body.bars).toEqual({ tank: 0, healer: 0, dps: 0 });
+  });
+
+  it('sends who the first post pings: null until queued, then the recorded decision, core with the active core members now (#808)', async () => {
+    const read = async () => (await GET(new Request('http://localhost/api/bot/raids/r-ping', { headers: { authorization: `Bearer ${SECRET}` } }), { params: Promise.resolve({ id: 'r-ping' }) })).json();
+    for (const n of [3, 4, 5]) await client.user.create({ data: { id: `p${n}`, discordId: `20000000000000000${n}`, discordName: `Sample ${n}`, rank: 'RAIDER', characters: { create: { id: `pc${n}`, name: `Sample${n}`, class: 'MAGE', spec: 'Frost', raidRole: 'RANGED', isMain: true } } } });
+    await client.raid.create({ data: { id: 'r-ping', name: 'r-ping', templateId: 't-table', startsAt: new Date('2099-07-01'), locksAt: new Date('2099-07-01'), requirements: { tank: 1, healer: 1, dps: 1 },
+      core: { create: [3, 4, 5].map((n) => ({ characterId: `pc${n}`, userId: `p${n}`, createdAt: new Date(Date.UTC(2099, 0, n)) })) } } });
+    expect(await read()).toMatchObject({ postPing: null, postPingDiscordIds: [] });
+    await client.raid.update({ where: { id: 'r-ping' }, data: { postedAt: new Date(), postPing: 'CORE' } });
+    expect(await read()).toMatchObject({ postPing: 'core', postPingDiscordIds: ['200000000000000003', '200000000000000004', '200000000000000005'] });
+    // Taken off before the bot runs the job: not pinged, and the recorded decision stands.
+    await client.raidCore.update({ where: { raidId_characterId: { raidId: 'r-ping', characterId: 'pc4' } }, data: { releasedAt: new Date(), releaseReason: 'OFFICER' } });
+    expect(await read()).toMatchObject({ postPing: 'core', postPingDiscordIds: ['200000000000000003', '200000000000000005'] });
+    await client.raid.update({ where: { id: 'r-ping' }, data: { postPing: 'RAIDER' } });
+    expect(await read()).toMatchObject({ postPing: 'raider', postPingDiscordIds: [] });
   });
 
   it('gives no viewer to a member without a sign-up', async () => {
@@ -188,10 +200,8 @@ describe.skipIf(process.env.RAID_VIEW_INTEGRATION !== '1')('GET /api/bot/raids/:
     expect(body.viewer.character).toMatchObject({ level: null, underRaidLevel: false });
     expect(replayBody.viewer.character).not.toHaveProperty('level');
     expect(replayBody.viewer.character).not.toHaveProperty('underRaidLevel');
-    expect(replayBody).toEqual({
-      ...body,
-      viewer: { ...body.viewer, character: Object.fromEntries(Object.entries(body.viewer.character).filter(([key]) => key !== 'level' && key !== 'underRaidLevel')) },
-    });
+    const noLevel = (c: Record<string, unknown>) => Object.fromEntries(Object.entries(c).filter(([key]) => key !== 'level' && key !== 'underRaidLevel'));
+    expect(replayBody).toEqual({ ...body, viewer: { ...body.viewer, character: noLevel(body.viewer.character), characters: body.viewer.characters.map(noLevel) } });
     expect((await (await answer('removals', { characterId: 'alt' })).json()).removedReserves).toEqual([]);
   });
 

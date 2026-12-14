@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Pool } from 'pg';
+import { startTestDatabase } from '@/lib/test-db';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient, type Prisma } from '@/lib/generated/prisma/client';
 const holder = vi.hoisted(() => ({ db: null as unknown as PrismaClient }));
@@ -47,16 +48,10 @@ describe.skipIf(process.env.ADDON_BATCH_INTEGRATION !== '1')('writing add-on ope
   const awards = () => db.lootAward.findMany({ orderBy: { requestKey: 'asc' } });
 
   beforeAll(async () => {
-    container = docker('run', '-d', '--rm', '-p', '127.0.0.1::5432', '-e', 'POSTGRES_PASSWORD=worker', '-e', 'POSTGRES_USER=worker', '-e', 'POSTGRES_DB=addon_batch_test', 'postgres:17');
-    const binding = docker('port', container, '5432/tcp');
-    if (!/^127\.0\.0\.1:\d+$/.test(binding)) throw new Error('Expected loopback-only database');
+    const started = await startTestDatabase('addon_batch_test');
+    container = started.container;
+    const binding = started.binding;
     pool = new Pool({ connectionString: `postgresql://worker:worker@${binding}/addon_batch_test` });
-    for (let attempt = 0; ; attempt++) {
-      try { await pool.query('SELECT 1'); break; } catch (error) {
-        if (attempt === 60) throw error;
-        await new Promise((resolve) => setTimeout(resolve, 250));
-      }
-    }
     for (const folder of readdirSync('prisma/migrations').filter((f) => /^\d/.test(f)).sort()) {
       await pool.query(readFileSync(`prisma/migrations/${folder}/migration.sql`, 'utf8'));
     }
@@ -206,6 +201,16 @@ describe.skipIf(process.env.ADDON_BATCH_INTEGRATION !== '1')('writing add-on ope
   it('records disenchant/bank with no winner', async () => {
     expect(statuses(await write([{ ...AWARD, method: 'DISENCHANT_BANK', char: undefined, user: undefined }]))).toEqual(['recorded']);
     expect(await awards()).toMatchObject([{ characterId: null, characterName: null, userId: null, method: 'DISENCHANT_BANK' }]);
+  });
+
+  it('records loot council with its winner and no roll, from the helper and from Import awards', async () => {
+    const council = { ...AWARD, method: 'LOOT_COUNCIL', roll: undefined };
+    expect(statuses(await write([council]))).toEqual(['recorded']);
+    expect(statuses(await write([{ ...council, id: 'aw-3c9k2m9q', char: 'Bo Marsh', user: 'u_bo' }], { via: 'import' }))).toEqual(['recorded']);
+    expect(await awards()).toMatchObject([
+      { requestKey: 'aw-3c9k2m9q', characterName: 'Bo Marsh', userId: 'u_bo', method: 'LOOT_COUNCIL', roll: null },
+      { requestKey: AWARD.id, characterName: 'Ana Vale', userId: 'u_ana', method: 'LOOT_COUNCIL', roll: null },
+    ]);
   });
 
   it('refuses a replace whose new award can\'t be recorded, whether its original is held or not, and holds nothing', async () => {

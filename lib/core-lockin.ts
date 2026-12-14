@@ -13,7 +13,7 @@ import type { Prisma } from '@/lib/generated/prisma/client';
 import { enqueue } from '@/lib/outbox';
 import { lockInPost, queueOfficerPost, type CoreEntry } from '@/lib/officer-thread';
 import { toComposition } from '@/lib/raids';
-import { slotRole } from '@/lib/signup-slots';
+import { characterSlotRole } from '@/lib/signup-slots';
 
 type Tx = Prisma.TransactionClient;
 
@@ -70,7 +70,7 @@ export async function lockInRaid(raid: LockInRaid, now: Date): Promise<boolean> 
       for (const { hold, release, notify } of ends) {
         await tx.raidCore.updateMany({ where: { raidId: raid.id, characterId: hold.characterId, releasedAt: null }, data: { releasedAt: now, releaseReason: release } });
         if (!notify) continue;
-        const role = slotRole(hold.role);
+        const role = characterSlotRole(hold.role);
         freed.push(role);
         await enqueue('raid.core.released', { raidId: raid.id, discordId: discordIds.get(hold.userId), characterName: hold.characterName, role }, tx);
       }
@@ -79,7 +79,11 @@ export async function lockInRaid(raid: LockInRaid, now: Date): Promise<boolean> 
     }
     // The released slots are listed here, not in a core_slot post each.
     const holds = await coreHolds(tx, raid.id);
-    const entry = (h: Held): CoreEntry => ({ userId: h.userId, characterId: h.characterId, characterName: h.characterName, role: slotRole(h.role) });
+    // An answered hold's slot counts in its sign-up's role; an unanswered one in the core character's own.
+    const entry = (h: Held): CoreEntry => {
+      const row = rows.find((r) => r.userId === h.userId) ?? null;
+      return { userId: h.userId, characterId: h.characterId, characterName: h.characterName, role: holdState(h, row) === 'answered' && row ? row.role : characterSlotRole(h.role) };
+    };
     const { requirements } = await slotRaid(tx, raid.id);
     await queueOfficerPost(tx, raid.id, lockInPost(toComposition(requirements), heldSlots(holds, rows), rows,
       holds.filter((h) => !h.releasedAt).map(entry), ends.filter((e) => e.notify).map((e) => entry(e.hold))));

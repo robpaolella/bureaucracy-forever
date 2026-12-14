@@ -99,7 +99,7 @@ export function fetchAtlasTable(raidKey: string, fetcher: Fetcher = fetch): Prom
   return fetchTable(fetcher, '/api/loot/atlasloot', { raidKey });
 }
 
-/** foreverchanges.pro's dungeons, as the same key/name list the raid choice uses (the key is the slug). */
+/** foreverchanges.pro's dungeons and raids, as the same key/name list the raid choice uses (the key is the slug). */
 export async function loadForeverDungeons(fetcher: Fetcher = fetch): Promise<AtlasRaidsResult> {
   let response: Response;
   try {
@@ -109,15 +109,15 @@ export async function loadForeverDungeons(fetcher: Fetcher = fetch): Promise<Atl
   }
   const json = await responseJson(response);
   if (!response.ok) return { kind: 'error', error: routeError(json) };
-  if (!json || !Array.isArray(json.dungeons)) return { kind: 'error', error: UNREACHABLE };
-  const dungeons = json.dungeons.flatMap((d: unknown) => {
+  if (!json || !Array.isArray(json.entries)) return { kind: 'error', error: UNREACHABLE };
+  const dungeons = json.entries.flatMap((d: unknown) => {
     const { slug, name } = (d && typeof d === 'object' ? d : {}) as { slug?: unknown; name?: unknown };
     return typeof slug === 'string' && typeof name === 'string' ? [{ key: slug, name }] : [];
   });
   return { kind: 'ready', raids: dungeons, source: 'FOREVER' };
 }
 
-/** One dungeon's table, by slug only. */
+/** One dungeon's or raid's table, by slug only. */
 export function fetchForeverTable(slug: string, fetcher: Fetcher = fetch): Promise<AtlasTableResult> {
   return fetchTable(fetcher, '/api/loot/foreverchanges', { slug });
 }

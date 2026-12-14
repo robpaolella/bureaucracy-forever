@@ -239,7 +239,7 @@ describe('LoadTableWindow WoW Forever', () => {
     expect(client.loadForeverDungeons).not.toHaveBeenCalled();
     await useForever();
     expect(select().value).toBe('molten-core');
-    expect([...select().options].map((o) => o.textContent)).toEqual(['Choose a dungeon', 'The Deadmines', 'Molten Core']);
+    expect([...select().options].map((o) => o.textContent)).toEqual(['Choose a dungeon or raid', 'The Deadmines', 'Molten Core']);
     expect(host.textContent).toContain('foreverchanges.pro, a fan site for WoW Forever');
     expect(button('Preview')!.disabled).toBe(false);
   });
@@ -313,7 +313,7 @@ describe('LoadTableWindow WoW Forever', () => {
     client.loadForeverDungeons.mockResolvedValue({ kind: 'ready', source: 'FOREVER', raids: [dungeons[0]] });
     await render(); await useForever();
     expect(select().value).toBe('');
-    expect(host.querySelector('[role="alert"]')!.textContent).toBe('foreverchanges.pro has no Molten Core. Choose another dungeon or load a file manually.');
+    expect(host.querySelector('[role="alert"]')!.textContent).toBe('foreverchanges.pro has no Molten Core. Choose another dungeon or raid, or load a file manually.');
     expect(button('Preview')!.disabled).toBe(true);
   });
 });

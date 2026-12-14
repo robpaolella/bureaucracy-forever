@@ -20,6 +20,14 @@ describe('listHelperRaids and the template instance number', () => {
   });
 });
 
+describe('listHelperRaids and hasLootTable', () => {
+  it('is true for a tier with boss rows whether or not they have items, false for no rows or no tier', async () => {
+    mocks.rows = [row('cmraid1withrows', { instance: 249, lootBosses: [{ id: 'lb1' }] }), row('cmraid2norows', { instance: 249, lootBosses: [] }), row('cmraid3notier', null)];
+    expect((await listHelperRaids('production', now)).map((r) => r.hasLootTable)).toEqual([true, false, false]);
+    expect(JSON.stringify(mocks.findMany.mock.calls.at(-1)![0])).not.toMatch(/entries/);
+  });
+});
+
 describe('listHelperRaids and the Reserves allowed switch', () => {
   it('marks a raid with a loot table whatever the switch says, because it never reads it', async () => {
     mocks.rows = [row('cmraid0000set', { instance: 249, lootBosses: [{ id: 'lb1' }] })];

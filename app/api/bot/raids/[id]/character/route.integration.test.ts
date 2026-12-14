@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Pool } from 'pg';
+import { startTestDatabase } from '@/lib/test-db';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '@/lib/generated/prisma/client';
 
@@ -27,16 +28,10 @@ describe.skipIf(process.env.BOT_CHARACTER_INTEGRATION !== '1')('bot character sw
 
   beforeAll(async () => {
     vi.stubEnv('BOT_SHARED_SECRET', secret);
-    container = docker('run', '-d', '--rm', '-p', '127.0.0.1::5432', '-e', 'POSTGRES_PASSWORD=worker', '-e', 'POSTGRES_USER=worker', '-e', 'POSTGRES_DB=bot_character_test', 'postgres:17');
-    const binding = docker('port', container, '5432/tcp');
-    if (!/^127\.0\.0\.1:\d+$/.test(binding)) throw new Error('Expected loopback-only database');
+    const started = await startTestDatabase('bot_character_test');
+    container = started.container;
+    const binding = started.binding;
     pool = new Pool({ connectionString: `postgresql://worker:worker@${binding}/bot_character_test` });
-    for (let attempt = 0; ; attempt++) {
-      try { await pool.query('SELECT 1'); break; } catch (error) {
-        if (attempt === 60) throw error;
-        await new Promise((resolve) => setTimeout(resolve, 250));
-      }
-    }
     for (const folder of readdirSync('prisma/migrations').filter((f) => /^\d/.test(f)).sort()) {
       await pool.query(readFileSync(`prisma/migrations/${folder}/migration.sql`, 'utf8'));
     }
@@ -47,8 +42,9 @@ describe.skipIf(process.env.BOT_CHARACTER_INTEGRATION !== '1')('bot character sw
     await pool.query('TRUNCATE "User", "Raid", "RaidTemplate", "LootItem", "OutboxJob", "BotRequest" CASCADE');
     await db.user.create({ data: { id: 'member', discordId, discordName: 'Sample', role: 'MEMBER' } });
     await db.user.create({ data: { id: 'stranger', discordId: '100000000000000002', discordName: 'Other', role: 'MEMBER' } });
-    for (const [id, userId, isMain, raidRole] of [['main', 'member', true, 'TANK'], ['alt', 'member', false, 'HEALER'], ['foreign', 'stranger', true, 'TANK']] as const) {
-      await db.character.create({ data: { id, userId, name: id, isMain, raidRole, class: 'WARRIOR', spec: 'Sample' } });
+    // The alt is a Priest, so it can't keep the main's Tank role on a switch (SYNC-SPEC §7, Chosen role).
+    for (const [id, userId, isMain, raidRole, wowClass] of [['main', 'member', true, 'TANK', 'WARRIOR'], ['alt', 'member', false, 'HEALER', 'PRIEST'], ['foreign', 'stranger', true, 'TANK', 'WARRIOR']] as const) {
+      await db.character.create({ data: { id, userId, name: id, isMain, raidRole, class: wowClass, spec: 'Sample' } });
     }
     await db.raidTemplate.create({ data: { id: 'tier', name: 'Sample tier', short: 'S', size: 10, requirements: {} } });
     for (const id of ['raid', 'other']) await db.raid.create({ data: { id, name: id, startsAt: new Date('2099-06-01'), locksAt: new Date('2099-06-01'), templateId: 'tier', requirements: {}, discordThreadId: `${id}-thread` } });
@@ -68,9 +64,9 @@ describe.skipIf(process.env.BOT_CHARACTER_INTEGRATION !== '1')('bot character sw
     const res = await request();
     expect(res.status).toBe(200);
     expect(res.headers.get('cache-control')).toBe('private, no-store');
-    expect(await res.json()).toEqual({ character: { id: 'alt', name: 'alt', wowClass: 'warrior', spec: 'Sample', raidRole: 'healer', level: null, underRaidLevel: false }, removedReserves: [],
+    expect(await res.json()).toEqual({ character: { id: 'alt', name: 'alt', wowClass: 'priest', spec: 'Sample', raidRole: 'healer', level: null, underRaidLevel: false }, removedReserves: [],
       // A social with no Healer slots: stand-by until an officer moves them in (SYNC-SPEC §8).
-      place: 'standby', placement: "You're on stand-by; we'll message you if an officer gives you a slot." });
+      place: 'standby', placement: "You're on stand-by; we'll message you if an officer gives you a slot.", role: 'healer', roleChosen: false });
     expect(await db.signup.findUnique({ where: { id: 'signup' } })).toMatchObject({ characterId: 'alt', response });
     expect((await db.reserve.findMany()).map((r) => r.characterId)).toEqual(['alt', 'alt']);
   });

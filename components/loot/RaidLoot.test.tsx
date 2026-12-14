@@ -29,6 +29,10 @@ describe('RaidLoot', () => {
     expect(html).toContain('text-fg">Stipulate</span>'); expect(html).toContain('deleted');
     for (const text of ['Disenchant / bank', 'Main spec', 'Off spec']) expect(html).toContain(text);
   });
+  it('reads Loot council with the winner and no roll after it', () => {
+    const html = render({ ...initial, awards: [{ ...initial.awards[0], method: 'LOOT_COUNCIL', roll: null }] });
+    expect(html).toContain('Treaty'); expect(html).toContain('font-semibold text-fg">Loot council</span></span>');
+  });
   it('polls after 30 seconds, retains the list on failure, announces it and retries to recovery', async () => {
     const next = { ...initial, awards: [...initial.awards, { ...initial.awards[0], id: 'b', characterName: 'Redtape' }] };
     const fetcher = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ ok: true, json: async () => next });

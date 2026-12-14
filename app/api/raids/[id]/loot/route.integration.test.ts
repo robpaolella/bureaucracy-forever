@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Pool } from 'pg';
+import { startTestDatabase } from '@/lib/test-db';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '@/lib/generated/prisma/client';
 
@@ -25,16 +26,10 @@ describe.skipIf(process.env.UNLISTED_DROP_INTEGRATION !== '1')('recording an unl
   let container: string, pool: Pool, db: PrismaClient;
   const docker = (...args: string[]) => execFileSync('docker', args, { encoding: 'utf8', timeout: 120_000 }).trim();
   beforeAll(async () => {
-    container = docker('run', '-d', '--rm', '-p', '127.0.0.1::5432', '-e', 'POSTGRES_PASSWORD=worker', '-e', 'POSTGRES_USER=worker', '-e', 'POSTGRES_DB=unlisted_drop_test', 'postgres:17');
-    const binding = docker('port', container, '5432/tcp');
-    if (!/^127\.0\.0\.1:\d+$/.test(binding)) throw new Error('Expected loopback-only database');
+    const started = await startTestDatabase('unlisted_drop_test');
+    container = started.container;
+    const binding = started.binding;
     pool = new Pool({ connectionString: `postgresql://worker:worker@${binding}/unlisted_drop_test` });
-    for (let attempt = 0; ; attempt++) {
-      try { await pool.query('SELECT 1'); break; } catch (error) {
-        if (attempt === 60) throw error;
-        await new Promise((resolve) => setTimeout(resolve, 250));
-      }
-    }
     for (const folder of readdirSync('prisma/migrations').filter((f) => /^\d/.test(f)).sort()) {
       await pool.query(readFileSync(`prisma/migrations/${folder}/migration.sql`, 'utf8'));
     }
@@ -69,6 +64,13 @@ describe.skipIf(process.env.UNLISTED_DROP_INTEGRATION !== '1')('recording an unl
     items: await db.lootItem.count({ where: { id: 231044 } }),
     entries: await db.lootTableEntry.findMany({ where: { itemId: 231044 }, select: { bossId: true, position: true } }),
     awards: await db.lootAward.count({ where: { itemId: 231044 } }),
+  });
+
+  it('records loot council with its winner and no roll, and refuses one with a roll', async () => {
+    const council = { itemId: 1, bossId: 'boss', characterId: 'char', method: 'LOOT_COUNCIL' };
+    expect((await record({ ...council, roll: 64 })).status).toBe(400);
+    expect((await record(council)).status).toBe(201);
+    expect(await db.lootAward.findMany({ select: { characterId: true, characterName: true, method: true, roll: true } })).toEqual([{ characterId: 'char', characterName: 'Notary', method: 'LOOT_COUNCIL', roll: null }]);
   });
 
   it('adds the item to the boss’s table and records it', async () => {

@@ -49,4 +49,19 @@ describe('GiveUpSlotModal', () => {
     await act(async () => { button(GIVE_UP.confirm).click(); });
     expect(onConfirm).toHaveBeenCalledOnce();
   });
+
+  it('asks about an overlapping raid with its own title and buttons, Go back first', async () => {
+    await render({ overlap: true, text: "You're also core in Onyxia's Lair, Sat, Nov 30 · 8:00 PM guild time. It overlaps this raid, so you may not make both." });
+    expect(dialog().querySelector('h2')?.textContent).toBe('Answer for an overlapping raid?');
+    expect(dialog().textContent).toContain("You're also core in Onyxia's Lair");
+    expect(dialog().querySelector('button')?.textContent).toBe('Go back');
+    expect(host.textContent).not.toContain('Keep my slot');
+    await act(async () => { button('Go back').click(); });
+    await act(async () => { dialog().dispatchEvent(new Event('cancel', { cancelable: true })); });
+    await act(async () => { dialog().click(); });
+    expect(onKeep).toHaveBeenCalledTimes(3);
+    expect(onConfirm).not.toHaveBeenCalled();
+    await act(async () => { button('Answer anyway').click(); });
+    expect(onConfirm).toHaveBeenCalledOnce();
+  });
 });
