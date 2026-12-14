@@ -95,3 +95,10 @@ Raid page people: the host snapshot predates
 https://github.com/robpaolella/bureaucracy-forever/pull/827 (merged into the base after
 approval), so its roster rows show Discord names. How people are named is not part of
 this design; builds follow #827 (character name, Discord name underneath).
+
+Officer's own time: the specimens were captured in guild time, so Schedule and Edit raid
+show no local-time line. For an officer outside guild time, `RaidForm` already adds
+"· <range> yours" beside the guild-time preview (PRODUCT.md: officer forms show guild and
+local time side by side, each labelled). The follow-up night's Date/Start get the same
+line, and the order and same-week error times follow the same rule. This applies the
+existing site rule; it is not a design change.
