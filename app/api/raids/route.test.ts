@@ -7,14 +7,18 @@ const mocks = vi.hoisted(() => ({
   cards: vi.fn(),
   characters: vi.fn(),
   coreElsewhere: vi.fn(),
+  user: vi.fn(),
 }));
 
 vi.mock('@/lib/session', () => ({ getSession: async () => mocks.session }));
 vi.mock('@/lib/raid-cards', () => ({ loadRaidCards: mocks.cards }));
 vi.mock('@/lib/tick', () => ({ rosterUserIds: async () => ['u1', 'u3'], rosterSignups: async (ids: string[]) => ids.map((userId) => ({ userId })) }));
-vi.mock('@/lib/db', () => ({ db: { raidTemplate: { findFirst: mocks.findTemplate }, raid: { create: mocks.create }, character: { findMany: mocks.characters }, raidCore: { findMany: mocks.coreElsewhere } } }));
+vi.mock('@/lib/db', () => ({ db: { raidTemplate: { findFirst: mocks.findTemplate }, raid: { create: mocks.create, findUnique: vi.fn() }, character: { findMany: mocks.characters }, raidCore: { findMany: mocks.coreElsewhere }, user: { findUnique: mocks.user } } }));
 
 import { GET, POST } from './route';
+import { DELETE as cancelRaid, PATCH as editRaid } from './[id]/route';
+import { POST as addSeries } from '../raid-series/route';
+import { POST as addTemplate } from '../raid-templates/route';
 
 const body = { templateId: 't1', date: '2099-11-04', time: '19:00', durationMin: 180, requirements: { tank: 2, healer: 8, dps: 20 }, notes: '' };
 const post = (over: Record<string, unknown> = {}) => POST(new Request('https://example.test/api/raids', { method: 'POST', body: JSON.stringify({ ...body, ...over }) }));
@@ -157,6 +161,51 @@ describe('POST /api/raids', () => {
   it('is for officers only', async () => {
     mocks.session = { role: 'member', discordId: '2' };
     expect((await post()).status).toBe(403);
+  });
+
+  describe('Raid Leads (#802)', () => {
+    const asMember = (rank: string, inGuild = true) => {
+      mocks.session = { role: 'member', discordId: '2' };
+      mocks.user.mockReset().mockResolvedValue({ rank, inGuild });
+    };
+
+    it('lets an officer and a Raid Lead schedule, reading the Raid Lead\'s stored rank', async () => {
+      mocks.user.mockReset();
+      expect((await post()).status).toBe(201);
+      expect(mocks.user).not.toHaveBeenCalled();
+      asMember('RAID_LEAD');
+      expect((await post()).status).toBe(201);
+      expect(mocks.user).toHaveBeenCalledWith({ where: { discordId: '2' }, select: { rank: true, inGuild: true } });
+    });
+
+    it.each([['RAIDER', true], ['TRIAL', true], ['SOCIAL', true], ['RAID_LEAD', false]])('refuses rank %s (in guild: %s)', async (rank, inGuild) => {
+      asMember(rank as string, inGuild as boolean);
+      const res = await post();
+      expect(res.status).toBe(403);
+      expect(await res.json()).toEqual({ error: 'Officers and Raid Leads schedule raids.' });
+      expect(mocks.create).not.toHaveBeenCalled();
+    });
+
+    it('refuses a social access level and an unknown member without saving', async () => {
+      mocks.session = { role: 'social', discordId: '3' };
+      mocks.user.mockReset().mockResolvedValue({ rank: 'RAID_LEAD', inGuild: true });
+      expect((await post()).status).toBe(403);
+      expect(mocks.user).not.toHaveBeenCalled();
+      asMember('RAID_LEAD');
+      mocks.user.mockResolvedValue(null);
+      expect((await post()).status).toBe(403);
+      expect(mocks.create).not.toHaveBeenCalled();
+    });
+
+    it('gives a Raid Lead nothing else: editing, cancelling, series and templates stay with officers', async () => {
+      asMember('RAID_LEAD');
+      const at = { params: Promise.resolve({ id: 'r1' }) };
+      const json = (url: string, method: string) => new Request(url, { method, body: JSON.stringify(body) });
+      expect((await editRaid(json('https://example.test/api/raids/r1', 'PATCH'), at)).status).toBe(403);
+      expect((await cancelRaid(new Request('https://example.test/api/raids/r1', { method: 'DELETE' }), at)).status).toBe(403);
+      expect((await addSeries(json('https://example.test/api/raid-series', 'POST'))).status).toBe(403);
+      expect((await addTemplate(json('https://example.test/api/raid-templates', 'POST'))).status).toBe(403);
+    });
   });
 
   describe('core members and roster lock-in', () => {

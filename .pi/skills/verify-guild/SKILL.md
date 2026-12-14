@@ -73,7 +73,7 @@ state via JavaScript, direct database writes or internal action calls.
 The **only** test-only endpoint used is the existing login substitute:
 `/dev/session?as=STATE&back=/members/calendar`. States are `out` (logged out),
 `social` (signed in without Guild Member: no Members area), `member` (seeded Redtape), `member-unsubmitted` (no database row, availability
-prompt), and `officer` (seeded Ledgerline). Visit it with `open` to switch users;
+prompt), `raid-lead` (seeded Paperclip, rank Raid Lead: member access plus Schedule raid), and `officer` (seeded Ledgerline). Visit it with `open` to switch users;
 it returns 404 in production. This does not prove Discord login or role syncing.
 Follow [member calendar and sign-up](features/member-calendar.md) for the actual
 feature interactions, not merely a visit to a page.

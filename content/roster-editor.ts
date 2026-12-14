@@ -4,7 +4,7 @@ import { ROSTER_NO_MAIN } from './roster';
 export const ROSTER_EDITOR_HEAD = {
   eyebrow: 'Officers',
   title: 'Edit the roster',
-  lede: 'Each member’s main and alts, specs, raid roles and rank. Discord decides who is in the guild and who is an officer. Rank goes both ways: set it here and the Discord Raider, Trial or Social role follows; change the role in Discord and it shows here.',
+  lede: 'Each member’s main and alts, specs, raid roles and rank. Discord decides who is in the guild and who is an officer. Rank goes both ways: set it here and the Discord Raid Lead, Raider, Trial or Social role follows; change the role in Discord and it shows here.',
 };
 
 export const EDITOR = {
@@ -88,3 +88,4 @@ export const EDITOR_TOASTS = {
 };
 
 export const OFFICER_RANK_ERROR = 'Officer rank comes from the Discord Officer role and cannot be set here.';
+export const RAID_LEAD_RANK_ERROR = 'Raid Lead can be set once its Discord role is set up for the site.';

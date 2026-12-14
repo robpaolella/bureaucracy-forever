@@ -84,7 +84,7 @@ describe('CorePicker', () => {
     await render();
     await click(roleButton('Healers'));
     expect(dialog().querySelector('h2')?.textContent).toBe('Core Healers');
-    expect(dialog().textContent).toContain('Raiders, Trials and Officers. One character per member.');
+    expect(dialog().textContent).toContain('Raiders, Raid Leads, Trials and Officers. One character per member.');
     await click(box('Mira Sollen'));
     expect(latest).toEqual(['mira']);
     expect(dialog().textContent).toContain('1 of 2 picked');

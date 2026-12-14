@@ -19,11 +19,11 @@ export const HEATMAP_TAG = 'heatmap';
  */
 /**
  * Who is asked for availability: everyone currently in the Discord server whose roster rank
- * is raiding (Raider, Trial or Officer; SYNC-SPEC § Roster derivation). It filters on rank,
+ * is raiding (Raider, Raid Lead, Trial or Officer; SYNC-SPEC § Roster derivation). It filters on rank,
  * not the site access role: a rank-Social member has role MEMBER. Someone who left keeps their saved week but drops out until the bot's
  * member sync marks them back in (SYNC-SPEC § Roster derivation).
  */
-export const RAIDING_ROSTER = { inGuild: true, rank: { in: ['RAIDER', 'TRIAL', 'OFFICER'] } } satisfies Prisma.UserWhereInput;
+export const RAIDING_ROSTER = { inGuild: true, rank: { in: ['RAIDER', 'RAID_LEAD', 'TRIAL', 'OFFICER'] } } satisfies Prisma.UserWhereInput;
 
 /** Members who have not painted a week, for the Discord nudge. Same denominator as the heatmap. */
 export async function loadNotSubmitted(): Promise<{ discordId: string; discordName: string }[]> {

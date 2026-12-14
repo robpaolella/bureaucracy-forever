@@ -45,6 +45,7 @@ enum RaidRole {
 /// OFFICER, but a TRIAL is role MEMBER.
 enum Rank {
   OFFICER
+  RAID_LEAD
   RAIDER
   TRIAL
   SOCIAL
@@ -213,7 +214,7 @@ model User {
   discordName     String
   avatarUrl       String?
   role            Role          @default(SOCIAL)
-  /// Roster rank. Follows the Discord Raider / Trial / Officer roles and the web roster editor,
+  /// Roster rank. Follows the Discord Raider / Trial / Raid Lead / Officer roles and the web roster editor,
   /// whichever wrote last; the main character's rank mirrors it (docs/04 § Roster).
   rank            Rank          @default(SOCIAL)
   /// Holds Guild Member or Officer in Discord. Only these appear on the roster.

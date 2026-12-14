@@ -50,8 +50,13 @@ describe('the role a sign-up counts in (#716)', () => {
 });
 
 describe('isRaider', () => {
-  it('counts Raider, Trial and Officer ranks as raiders and everyone else as a social', () => {
-    expect((['RAIDER', 'TRIAL', 'OFFICER', 'SOCIAL', null] as const).map(isRaider)).toEqual([true, true, true, false, false]);
+  it('counts Raider, Raid Lead, Trial and Officer ranks as raiders and everyone else as a social', () => {
+    expect((['RAIDER', 'RAID_LEAD', 'TRIAL', 'OFFICER', 'SOCIAL', null] as const).map(isRaider)).toEqual([true, true, true, true, false, false]);
+  });
+
+  it('gives a Raid Lead\'s Accept a free slot, as a Raider\'s', () => {
+    expect(placeAnswer(answer({ rank: 'RAID_LEAD' }))).toBe(placeAnswer(answer({ rank: 'RAIDER' })));
+    expect(placeAnswer(answer({ rank: 'RAID_LEAD' }))).toBe('ROSTER');
   });
 });
 

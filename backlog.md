@@ -75,3 +75,4 @@
 - Raid form (#455 critique): show a live "· N of SIZE" total in the Needed legend, like the template form, so the size rule shows before saving; needs the template size passed to the form.
 - Role inputs (#455 critique): when Tank, Healer and DPS don't add up, neither form marks the boxes `aria-invalid` with a Stop border, as DESIGN.md asks for invalid fields (baseline behaviour).
 - Levels: Blizzard's guild roster endpoint could refresh many characters in one call, a later speed-up for the tick's level step (#566).
+- Raid Leads (#802 critique): the schedule form could tell a Raid Lead that only officers change or cancel a raid once it is scheduled; needs wording from Robert.

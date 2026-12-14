@@ -37,8 +37,8 @@ const member: EditorMember = {
   alts: [{ id: 'alt-1', name: 'Blue Ink', wowClass: 'mage', spec: 'Frost', role: 'ranged', rank: 'raider', level: 52 }],
 };
 
-function render(members: EditorMember[] = [member]) {
-  return renderToStaticMarkup(<RosterEditor members={members} />);
+function render(members: EditorMember[] = [member], raidLead = false) {
+  return renderToStaticMarkup(<RosterEditor members={members} raidLead={raidLead} />);
 }
 
 type Node = ReactElement<Record<string, unknown>>;
@@ -47,7 +47,7 @@ function nodes(value: ReactNode): Node[] {
   if (!isValidElement<Record<string, unknown>>(value)) return [];
   return [value, ...nodes(value.props.children as ReactNode), ...nodes(value.props.actions as ReactNode)];
 }
-function view(members: EditorMember[] = [member]) { hooks.index = 0; return nodes(RosterEditor({ members })); }
+function view(members: EditorMember[] = [member]) { hooks.index = 0; return nodes(RosterEditor({ members, raidLead: false })); }
 function button(label: string) {
   const node = view().find((n) => n.props['aria-label'] === label || n.props.children === label);
   expect(node).toBeDefined();
@@ -183,5 +183,19 @@ describe('RosterEditor', () => {
     expect(EDITOR.makeMainTitle('Blue Ink')).toBe('Make Blue Ink the main?');
     expect(EDITOR.makeMainBody).toBe('The current main becomes an alt. Past raids keep the character they recorded.');
     expect(EDITOR.makeMainConfirm).toBe(EDITOR.makeMain);
+  });
+});
+
+describe('RosterEditor Raid Lead', () => {
+  const noMain: EditorMember = { ...member, userId: 'member-2', discordName: 'Stapler', main: null, alts: [] };
+  const options = (html: string) => [...html.matchAll(/<option value="([a-z_]+)"/g)].map((m) => m[1]);
+
+  it('offers Raid Lead between Officer and Raider only once its Discord role is set up', () => {
+    expect(options(render([noMain], true))).toEqual(['raid_lead', 'raider', 'trial', 'social']);
+    expect(options(render([noMain], false))).toEqual(['raider', 'trial', 'social']);
+  });
+
+  it('keeps Raid Lead on offer for a member who already holds it', () => {
+    expect(options(render([{ ...noMain, rank: 'raid_lead' }], false))).toEqual(['raid_lead', 'raider', 'trial', 'social']);
   });
 });

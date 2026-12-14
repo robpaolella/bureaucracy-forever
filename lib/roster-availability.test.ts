@@ -30,16 +30,17 @@ beforeEach(() => {
     user('SocialSubmitted', { rank: 'SOCIAL', availability: { timezone: 'UTC', slots: {} } }),
     user('Trial', { rank: 'TRIAL' }),
     user('Officer', { rank: 'OFFICER', role: 'OFFICER' }),
+    user('Lead', { rank: 'RAID_LEAD' }),
     user('HereSubmitted', { availability: { timezone: 'UTC', slots: {} } }),
     user('LeftSubmitted', { inGuild: false, availability: { timezone: 'UTC', slots: {} } }),
   ];
 });
 
 it('names only in-guild raiding-rank members who have not submitted', async () => {
-  expect((await loadNotSubmitted()).map((u) => u.discordName)).toEqual(['Here', 'Trial', 'Officer']);
+  expect((await loadNotSubmitted()).map((u) => u.discordName)).toEqual(['Here', 'Trial', 'Officer', 'Lead']);
 });
 it('counts only in-guild raiding-rank members on the roster', async () => {
-  expect((await getRosterAvailability()).map((u) => u.name)).toEqual(['Here', 'Trial', 'Officer', 'HereSubmitted']);
+  expect((await getRosterAvailability()).map((u) => u.name)).toEqual(['Here', 'Trial', 'Officer', 'Lead', 'HereSubmitted']);
 });
 it('is empty when everyone left', async () => {
   m.users = [user('Left', { inGuild: false })];

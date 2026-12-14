@@ -300,13 +300,19 @@ Order is tank/healer/dps.
 Roster derivation (amended 2026-09-27, Robert's decision): Discord is the source for who is
 in the guild. `User.inGuild` is true for anyone holding Guild Member or Officer; only they
 appear on the web roster, with or without a main character. `User.rank` is the roster rank
-and goes **both ways**: the Discord roles Officer > Trial > Raider set it (anyone else is
-`SOCIAL`), and a rank set on the web roster editor pushes the matching roles back through
-`member.roles.sync` (Raider for raiders and officers, Raider + Trial for trials, Social for
-socials; Officer is never touched). Whichever side wrote last wins; a snapshot arriving while
+and goes **both ways**: the Discord roles Officer > Raid Lead > Trial > Raider set it (anyone
+else is `SOCIAL`), and a rank set on the web roster editor pushes the matching roles back through
+`member.roles.sync` (Raider for raiders and officers, Raider + Raid Lead for raid leads, Raider +
+Trial for trials, Social for socials; every rank but `RAID_LEAD` takes Raid Lead off; Officer is
+never touched). Whichever side wrote last wins; a snapshot arriving while
 a web-set rank still has an open `member.roles.sync` job leaves that rank alone. The main
 character's `rank` column mirrors `User.rank`. A user is on the roster of every generated raid
-if `inGuild` and `rank` is `RAIDER`, `TRIAL` or `OFFICER`; a main is not required.
+if `inGuild` and `rank` is `RAIDER`, `RAID_LEAD`, `TRIAL` or `OFFICER`; a main is not required.
+Rank values are `OFFICER`, `RAID_LEAD`, `RAIDER`, `TRIAL` and `SOCIAL` (lowercase in replies to the
+bot, so `raid_lead`). **Raid Lead (802):** a Raid Lead counts as a raider everywhere a Raider does
+and may schedule raids on the site; nothing else. While the site's `DISCORD_ROLE_RAID_LEAD` is
+unset, nobody reads as Raid Lead and a snapshot leaves a stored `RAID_LEAD` alone unless the member
+now holds Officer or has left the guild.
 
 Class roles (amended 2026-10-31, Robert's decision): Discord class tags (`<Class>`) and
 `<Class> Main` roles follow the website's characters through `member.classes.sync` (§5), which the
@@ -675,7 +681,7 @@ mentions: {
 | `raid.core.released` | **New (609).** "Core slot released" at lock-in (§8, Raid DMs). `{ raidId, discordId, characterName, role }`. Re-read as for `raid.slot.given`; when `viewer.response` is no longer `null` (they answered meanwhile), ack `{ skipped: "answered" }`. DM, with the same thread fallback. | as `raid.slot.given` | — |
 | `raid.core.remind` | **New (609).** Core members' sign-up reminder (§8, Raid DMs), scheduled (§6 step 3a) or from **Nudge in Discord**. `{ raidId, members: [{ discordId, characterName }], hours, lockInAt }`: `hours` is 48 or 24 for a scheduled reminder and `null` for Nudge (the wording is the same; `hours` is only for the bot's log); `lockInAt` is ISO. DM each member once, naming their character; refused DMs are pinged in the raid's thread, then one thread line that pings nobody counts both, skip members who left the server, post nothing when none are reachable, and never DM or ping twice, all as for `raid.remind`. | — | — |
 | `raid.officers.post` | **New (609).** A post in the officers' raid thread (§8, Officers' raid threads). `{ raidId, kind, … }`, `kind` one of `core_slot`, `lockin`, `slot_free`, `closed`, with the fields §8 lists for each, and `mentionOfficers` (boolean). The bot reads `officerThreadId` from `GET /raids/:id` when the job runs, never from the payload, so a thread made by an earlier job is reused. No thread yet (or it was deleted): post the message in `OFFICERS_CHANNEL_ID` and open a thread on it, named after the raid, set to auto-archive after a week; otherwise unarchive the thread if needed, rename it if the raid's name changed, and post there. Kind `closed` with no thread posts nothing and acks `{ skipped: "no thread" }`; otherwise it posts the closing line, then archives the thread. Missing permission to make or post in the thread: post in the channel itself, log a warning, and ack `threadId: null`. | `{ threadId, messageId, replacesThreadId? }` (`threadId` `null` for the channel fallback), or `{ skipped }`. **New (652):** `replacesThreadId` is the thread id the bot read from `GET /raids/:id` and found gone, sent only when it then opened a new thread. | store a non-null `threadId` as `Raid.officerThreadId` while it is empty, and never overwrite a stored one. **New (652):** with `replacesThreadId`, replace `Raid.officerThreadId` with `threadId` only when it still equals `replacesThreadId`; otherwise (a stale or repeated ack, a `threadId` of `null` or missing, or a `replacesThreadId` equal to `threadId`) change nothing. The next officers' post for that raid then reads the new thread. The field is additive: a bot from before this change never sends it, and a site from before it ignores it, so each keeps working with the other. |
-| `member.roles.sync` | `{ discordId, add: [roleId], remove: [roleId] }`. Only ever touches Guild Member, Guest, Raider, Trial and Social. **Never Officer** — that role grants site access and is managed by humans. | — | — |
+| `member.roles.sync` | `{ discordId, add: [roleId], remove: [roleId] }`. Only ever touches Guild Member, Guest, Raider, Raid Lead, Trial and Social. **Never Officer** — that role grants site access and is managed by humans. | — | — |
 | `member.classes.sync` | `{ discordId, classes, main }`. `classes`: lowercase class names (`druid`, `hunter`, `mage`, `paladin`, `priest`, `rogue`, `shaman`, `warlock`, `warrior`), without repeats, whose class tag the change may affect: every class a changed character had before the change or has after it, except that a change from "Set my main" (`PUT /members/:discordId/main`) lists only the main's new class, so the panel's choice to leave the old class tag in place is kept. Empty only when `main` is true. `main`: true when the change may affect the main's class or raid role (a main added, edited, swapped or removed), else false. Entity `member:<discordId>`, so it runs one at a time and in order with that member's `member.roles.sync` and `trial.checkin` jobs. The bot looks the member up in the server; not there: ack `{ ok: true, result: { skipped: "not in server" } }`. It re-reads `GET /members/:discordId` and acts on its `characters`, never on the payload's idea of them; 404: ack `{ ok: true, result: { skipped: "unknown member" } }`. For each class in `classes`, the `<Class>` tag (the role named e.g. `Warrior`) is held if any of the member's characters has that class, and removed otherwise. When `main` is true, the member holds exactly the `<Class> Main` role of their current main's class (e.g. `Warrior Main`), or no `<Class> Main` role when they have no main. When `main` is true, the main's group-finder role follows it too: a character's group role is Tank for `raidRole` `tank`, Healer for `healer`, DPS for `melee` or `ranged`. The member is given their main's group role if they lack it. The bot keeps, per member, the group roles it gave from the main and has not yet taken away (in its own store), and records the main's group role whenever the job leaves the member holding it, whether the bot added it or the member already had it. When a recorded role is no longer the main's (the main changed raid role, was swapped, or removed), the bot removes it unless one of the member's characters (main or alt) has that group role. A recorded role the bot could not remove (Discord refused, or a character still has it) stays recorded, so a later `main: true` job removes it once it can. A group role the member picked on the panel and the bot never recorded is never removed; a pick held while the main had that same role counts as recorded, since the bot cannot tell the two apart. A main with no or an unknown `raidRole` changes no group role and keeps the record. Before the bot's first record for a member nothing is removed. Only the nine class tags, the nine `<Class> Main` roles and the three group-finder roles (Tank, Healer, DPS) are ever touched: the tags only for the classes listed, the Main and group roles only when `main` is true. Roles are added and removed one at a time (one request per role), never by replacing the member's whole role list, so a role someone else changes at the same moment is never overwritten. A needed role missing from the server, or Discord refusing a change (the bot's role below the class or group roles, or no Manage Roles), acks `ok: false` with an error naming the role; like any failed ack, the site retries it and marks it FAILED once its attempts run out. Transient errors retry the same way. Success acks `{ ok: true, result: {} }`. The site enqueues it in the same database transaction as every character change that alters a class or the main: through the members' Manage characters routes, the officers' roster routes, and the bot's signed API (`PUT /members/:discordId/main`, `POST` and `DELETE /members/:discordId/characters…`). When the main's `raidRole` changes without a class change (a spec change from Protection to Arms, say), the site enqueues it with `classes: []` and `main: true`, in every route that edits characters, so the main's group role moves. Each job re-reads the website, so the last job after the last change always leaves Discord matching the website, even if the panel or another job changed roles in between. A change that alters no class, no main and not the main's raid role (a name or an alt's spec or raid-role edit, a main's spec edit keeping its raid role, a repeat that changed nothing) sends nothing. Once, after the bot first starts with this rule, it gives every server member with a main on the website their main's group role and records it, by the same rule as a `main: true` job (Main roles and tags untouched; members without a main untouched). The site applies nothing. | — | — |
 | `officers.notify` | Free-text message to `#officers`. Used for FAILED jobs and reconcile findings. | — | — |
 | `trial.checkin` | `{ discordId, name, startedAt, extended }` (§3). Message in `#officers` mentioning the Officer role: whose trial is up and since when, with **Promote to Raider** (button) and **Extend trial** (menu, 1–7 days). Both call `POST /members/:discordId/trial` and survive restarts; the answer edits the message to the outcome and removes them. Entity `member:<discordId>`. | — | — |
@@ -979,7 +985,7 @@ https://github.com/robpaolella/bureaucracy-forever/issues/713.
   counts in the role of the character the member brings now (melee and ranged both count as
   DPS). **Changed (713):** it counts in the role the sign-up counts in (§3): the chosen role,
   otherwise the brought character's own. What a row means, and how free slots are counted, is in §3.
-- "Raiders" are the Raider, Trial and Officer ranks; "socials" are everyone else who can
+- "Raiders" are the Raider, Raid Lead, Trial and Officer ranks; "socials" are everyone else who can
   answer.
 - Where each answer goes:
 
@@ -1840,8 +1846,8 @@ are in §13 Rendering, so the contract reads in one place.
    (https://github.com/robpaolella/bureaucracy-forever/issues/714, `design/714-signup-role/`,
    revision 1) decides the look and the page's wording.
 6. **Roster editor** — lists everyone in the guild on Discord; a rank change (on a main, or the
-   rank select on a member without one) enqueues `member.roles.sync` for the Raider, Trial and
-   Social roles. Officer rank is read-only, it comes from the Discord Officer role. Class changes made here
+   rank select on a member without one) enqueues `member.roles.sync` for the Raider, Raid Lead,
+   Trial and Social roles; Raid Lead is offered only while `DISCORD_ROLE_RAID_LEAD` is set. Officer rank is read-only, it comes from the Discord Officer role. Class changes made here
    (an officer editing a member's characters) enqueue `member.classes.sync` (§5).
 7. **Set my main (Discord)** — the panel's "Set my main" button asks class, then spec (from
    `/classes`), then the raid role only when the spec fills two (Feral: tank or melee), then a
@@ -1865,13 +1871,13 @@ are in §13 Rendering, so the contract reads in one place.
 ## 10. Environment
 
 Site (Vercel): `BOT_SHARED_SECRET`, `GUILD_TZ=America/Los_Angeles`, `DISCORD_ROLE_RAIDER`,
-`DISCORD_ROLE_TRIAL`, `DISCORD_ROLE_SOCIAL`, `DISCORD_ROLE_GUEST` (beside the existing
+`DISCORD_ROLE_RAID_LEAD`, `DISCORD_ROLE_TRIAL`, `DISCORD_ROLE_SOCIAL`, `DISCORD_ROLE_GUEST` (beside the existing
 `DISCORD_ROLE_OFFICER` and `DISCORD_ROLE_MEMBER`). Remove `BOT_WEBHOOK_URL`.
 
 Bot (server env file): `DISCORD_TOKEN`, `GUILD_ID` (required by the sync now), `SITE_API_URL=https://www.bureauguild.com`,
 `SITE_PUBLIC_URL=https://www.bureauguild.com`, `BOT_SHARED_SECRET`, `APPLICATIONS_FORUM_ID`,
 `RAID_SIGNUPS_CHANNEL_ID`, `OFFICERS_CHANNEL_ID`, `ROLE_GUILD_MEMBER_ID`, `ROLE_GUEST_ID`,
-`ROLE_RAIDER_ID`, `ROLE_TRIAL_ID`, `ROLE_SOCIAL_ID`, `ROLE_OFFICER_ID` (read only, for the snapshot),
+`ROLE_RAIDER_ID`, `ROLE_RAID_LEAD_ID`, `ROLE_TRIAL_ID`, `ROLE_SOCIAL_ID`, `ROLE_OFFICER_ID` (read only, for the snapshot),
 `RECRUITMENT_NEEDS_CHANNEL_ID` (where `/recruitment` runs; blank allows any channel),
 `PUBLIC_LOUNGE_CHANNEL_ID` (production 1549095645153988698), `INTERVIEW_VOICE_CHANNEL_ID` (Raider
 Interviews, production 1560469424115290162), `POLL_SECONDS=5`, `TICK_SECONDS=60`,
@@ -2319,6 +2325,18 @@ the rows that exist. **Changed (731):** the tick creates unanswered `ROSTER` row
 unchanged and the bot needs no change.
 
 ## Contract follow-ups
+
+- **Raid Lead rank** (site https://github.com/robpaolella/bureaucracy-forever/issues/802): a new rank
+  `RAID_LEAD` from the Discord Raid Lead role, between Officer and Trial in §3's derivation, and a
+  new role in `member.roles.sync` (§5). New settings (§10): site `DISCORD_ROLE_RAID_LEAD`, bot
+  `ROLE_RAID_LEAD_ID`. Additive for the API: `GET /members/:discordId` may now answer
+  `rank: "raid_lead"`, and the bot must not treat that as an error. Consumer:
+  `bureaucracy-forever-discord-bot` reads `ROLE_RAID_LEAD_ID`, treats it as a grantable rank role
+  (so `member.roles.sync` adds and removes it) and watches it for the one-member snapshot it sends on
+  a role change, and copies this change's §3, §5, §7, §9.6 and §10 wording word for word into its
+  copy of this file (issue filed after this merges). Until the bot grants it, keep the site's
+  `DISCORD_ROLE_RAID_LEAD` unset: a Raid Lead set on the web would get no Discord role, and the next
+  snapshot would read them back as a Raider. The add-on and helper (`ADDON-SPEC.md`) do not read ranks.
 
 - **Officers' thread replaced after it was deleted** (site https://github.com/robpaolella/bureaucracy-forever/issues/652):
   §5's `raid.officers.post` ack gains an optional `replacesThreadId`, and the site swaps
