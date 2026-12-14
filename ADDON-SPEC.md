@@ -12,7 +12,8 @@ add-on and helper that have not shipped, so no old reader exists and `formatVers
 stays 1. Once either ships, a change like this bumps it.
 
 **Format version: 1.** Sections 1–8 (part A) cover identity, the reserve snapshot,
-operations and the helper API. Sections 9–12 (part B) cover the raid chat line, hidden
+operations and the helper API. Sections 9–12 (part B) cover the raid chat line (a line
+people read from add-on 2.0.0; a line a helper reads from older add-ons), hidden
 messages (officers' sync and the loot session), boss attribution and copy-out text.
 
 Words: **site** is this app; **add-on** runs inside the game; **helper** runs on an
@@ -36,11 +37,17 @@ add-on ──SavedVariables file──▶ helper ──operations (HTTPS)──�
 add-on ──copy-out text──▶ officer pastes it on the site     (part B)
 ```
 
+Before add-on 2.0.0 a raid (or party) chat line also carried an award to a helper
+(section 9). From 2.0.0 the line is for people only: **awards reach the site only by the
+add-on's upload** (the saved file the helper reads after `/reload` or logout), and there
+is no live route (9.0).
+
 Everything crossing a boundary is **data**. Section 8 says how it is read.
 
 ## 2. Raid and site identity
 
-Every award, operation, saved record and chat line carries the **raid id** (chat lines
+Every award, operation, saved record and older add-on's machine-readable chat line (9.1;
+the add-on 2.0.0 line has no machine part, 9.0) carries the **raid id** (chat lines
 carry the short **raid code** instead) and the **environment**: `production` or
 `staging`. The site knows its own environment (`isStagingDeployment` in
 `lib/deploy-env.ts`).
@@ -548,8 +555,8 @@ announced ──▶ confirmed ──▶ voided
     └──▶ voided / replaced
 ```
 
-- **Announced:** the add-on saw the officer click the raid chat line (part B). An `award`
-  operation exists.
+- **Announced:** the add-on saw the officer's click (part B; before add-on 2.0.0 it also
+  posted the raid chat line a helper could read). An `award` operation exists.
 - **Confirmed** or **not confirmed:** the game confirmed the hand-out (`LOOT_SLOT_CLEARED`
   and "X receives loot: [item]") or did not. If both arrive, the one with the later `at`
   wins; on a tie, confirmed wins.
@@ -581,8 +588,10 @@ inside a `replace`, may instead be `rejected` by section 5's checks (such as
 | `replace` | nothing | Kept pending like a void (`pending`); the new award is recorded when the original arrives. |
 
 "The same payload" compares the operation's fields except `at`-style times that the
-site only stores, and an award's `user` and `note` when either copy lacks them (a chat
-line never carries them, 9.2, so the same award by chat line and by upload matches, 9.5).
+site only stores, and an award's `user` and `note` when either copy lacks them (an older
+add-on's chat line never carries them, 9.2, so the same award by that line and by upload
+matches, 9.5). From add-on 2.0.0 there is no such line (9.0): its award arrives by upload
+only, and a second upload of it is `replayed`.
 A replacement held pending keeps the winner's account checked on arrival, so a later
 rename can't move the award. Records held for one award apply in the order they arrived.
 Pending records are kept per raid; a pending record that never finds its award shows in
@@ -976,6 +985,21 @@ this section changing in the same PR.
 
 ## Contract follow-ups
 
+Raid chat without the award code (9.0, sections 1 and 4.2), site#779. Route (d): none live,
+provisional until the 2.0.0 raid test
+(https://github.com/robpaolella/bureaucracy-forever-addon/issues/237):
+- Add-on (`bureaucracy-forever-addon`): https://github.com/robpaolella/bureaucracy-forever-addon/issues/288:
+  from 2.0.0 posts the human part only (with `[Practice] ` on a practice raid) and sends
+  nothing live; awards reach the site by upload.
+- Helper (`bureaucracy-forever-helper`): https://github.com/robpaolella/bureaucracy-forever-helper/issues/140
+  was closed as not planned. No change needed beyond reading older add-ons' lines as today
+  (9.1 to 9.7), and treating a line without `<BF` and a digit as no award.
+
+The disenchant/bank recipient in a session result (10.8), site#797:
+- Add-on (`bureaucracy-forever-addon`): https://github.com/robpaolella/bureaucracy-forever-addon/issues/347
+  names the recipient in `R` and shows it to raiders (already filed).
+- Helper (`bureaucracy-forever-helper`): none; the helper ignores session messages (10.14).
+
 - Helper (`bureaucracy-forever-helper`): helper#131 builds the link from 7.7.
 - Add-on (`bureaucracy-forever-addon`): none; it doesn't link to the site.
 
@@ -1124,11 +1148,56 @@ nothing to send. Its entries stay within the limits above like the rest of the f
 
 The add-on can post to raid chat only from an officer's click (proved in the beta); in a
 party it posts the same line to party chat, and everything else about the line is
-unchanged. A line is limited to 255 characters. One line carries a **human part** for the raid and
-a **machine part** for a helper. The raid sees the human part; the machine part is how
-any officer's helper, with no earlier state, records the award from `WoWChatLog.txt`.
+unchanged. A line is limited to 255 characters. Two formats exist, by add-on version:
 
-### 9.1 Shape
+- **From add-on 2.0.0** the line carries only a **human part** (9.0).
+- **Before 2.0.0** one line carries a human part for the raid and a **machine part** for
+  a helper. The raid sees the human part; the machine part is how any officer's helper,
+  with no earlier state, records the award from `WoWChatLog.txt`. 9.1 to 9.7 describe
+  this **older format**, which helpers keep reading exactly as before.
+
+### 9.0 From add-on 2.0.0: the human part only
+
+- The raid (or party) line is the human part of 9.2 (`{link} -> {winner} ({how})` and its
+  Undo and Correction forms), with `[Practice] ` first on a practice raid. It has **no
+  machine part** (no `<BF…>`) and there is no second line carrying a code, so there is no
+  code-line practice marker (`BF1P`) for 2.0.0.
+- **Awards from 2.0.0 reach the site only by the add-on's upload** (the helper sends
+  `ops` after `/reload` or logout, section 8.3). Nothing in a 2.0.0 line is for a helper:
+  a helper must not treat a line without `<BF` followed by a digit as an award, and
+  records nothing from it, and shows the officer no problem for it (it is ordinary chat,
+  not a malformed older line of 9.4).
+- **Older add-ons** keep posting the older format; a helper reads those lines as today
+  (9.1 to 9.7), whatever add-on versions share the raid.
+- **Duplicates by key:** the same award by an older add-on's line and by the upload is one
+  award: the second is `replayed` (4.2, 9.5). A 2.0.0 award has only the upload.
+- **The site's officer check (9.6)** is unchanged, and applies to older lines.
+- **255 bytes (9.1a):** the limit is the same. A human-part-only line is the line of
+  9.1a without its machine part, so it is shorter and fits wherever the older line fit.
+  The human part keeps today's wording and the same order of what gives way when over
+  255; with no machine part to keep, a line that still cannot fit is not posted, and the
+  award is still saved and uploads (9.1a).
+- **Route (d), provisional.** The add-on's route probe found no live route for the code:
+  printed, whispered and channel lines reach `WoWChatLog.txt` only later (at logout at
+  the latest), so a helper cannot read them while the game runs
+  (https://github.com/robpaolella/bureaucracy-forever-addon/issues/276). That holds
+  until the 2.0.0 raid test
+  (https://github.com/robpaolella/bureaucracy-forever-addon/issues/237). If a raid's chat
+  reaches the file while the game runs, a whisper to yourself (`<date> <time>  <First
+  Last> whispers: <text>`, the sender the full name, no `|H` code) would be taken up
+  again by a fix task; this spec does not define it.
+- `BF1` stays the older line's format version. Section 6 does not change: no reader
+  breaks, because a 2.0.0 line has nothing a reader parses.
+
+Examples (the text after `: ` in the log, the item as its plain name; counts are UTF-8
+bytes):
+
+```
+Felheart Gloves -> Zoé Brûlé (hard reserve)
+[Practice] Felheart Gloves -> Zoé Brûlé (hard reserve)
+```
+
+### 9.1 Shape (older format, before add-on 2.0.0)
 
 ```
 [Practice] <human part> <machine part>
@@ -1173,7 +1242,7 @@ any officer's helper, with no earlier state, records the award from `WoWChatLog.
   such link. A practice line can exceed 255 when a long link meets a long machine part.
   A line that still cannot fit is **not posted** and the add-on
   says so; the award is still saved and uploads through the helper. Chat is the
-  convenience path, not the only one.
+  convenience path, not the only one (and from 2.0.0 it is not a path at all, 9.0).
 
 ### 9.2 The three lines
 
@@ -1274,7 +1343,7 @@ this (the snapshot's roster has no ranks or officer roles), so it passes the sen
 `unknown-sender`). Chat names are not authenticated by the helper; the site's audit trail
 and voids are the safeguard, as for any operation.
 
-### 9.7 Worked examples
+### 9.7 Worked examples (older format)
 
 Staging raid `SA0001`, boss `lb_lucifron` (code `ifron`), the winner has an accented
 name. Each line is the text after `: ` in `WoWChatLog.txt`, with the item as its plain name
@@ -1629,11 +1698,20 @@ Fields:
   (everyone in the group may answer Want it or Pass). `round` is 1 for the first call and
   one more for each tie's re-roll, whose `names` are the tied players; at most 99.
 - `outcome` (`R`): `A`, awarded, with `method`, `roll` and `winner` as 9.2 has them (a
-  `LootMethod`; `roll` 1–100 or empty, always empty for `LOOT_COUNCIL`; `winner` empty for
-  `DISENCHANT_BANK`) and `key` the award's key (at most 24 characters, 9.1a). A
+  `LootMethod`; `roll` 1–100 or empty, always empty for `LOOT_COUNCIL`; `winner` for
+  `DISENCHANT_BANK`: see below) and `key` the award's key (at most 24 characters, 9.1a). A
   reassignment is a new `A` (the replacement's new key). `N`, no result and no open call: an
   undo, or a call the loot master ended without an award; `method`, `roll`, `winner` and
   `key` are empty.
+- `winner` (`R`) for `DISENCHANT_BANK`: the loot master's copy knows who the copy is owed
+  to (the person it awarded the item to for disenchanting or banking) and names them in
+  `R` as "First Last", so raiders' add-ons can say who it went to. It is empty only when
+  the loot master's copy names no one, and a reader that gets an empty `winner` for
+  `DISENCHANT_BANK` names no one. Every other method is unchanged. **This is for `R`
+  only:** 9.2's and 9.4's rule (`winner` empty for `DISENCHANT_BANK`, otherwise
+  malformed) is for chat lines and the section 4 operation, and does not apply to `R`. The
+  award operation (section 4) and the chat lines (9.2) are unchanged: the recipient stays
+  in the session, and the site and helper see nothing new.
 - `call` (`X`, `W`, `A`, `V`, `T`): the call being answered or relayed.
 - `worn` (`W`, `A`): up to two items, separated by `,`: what the player wears in the item's
   slot, or both slots for a ring, a trinket or a weapon. Each is the item link's
@@ -1674,6 +1752,19 @@ a chunked body is at most 6,400 bytes. Worst cases: a council of 40 in `U` about
 bytes (16 chunks); `T` with 40 votes about 4,060 (26); `B` or `L` naming 40 holders about
 2,100 (14); `A` about 460 (3). `E` lists at most 100 live sessions (10.7): about 1,630
 bytes (11 chunks).
+
+`R`'s 127-byte worst case already counts a 49-byte `winner`, so naming a disenchant/bank
+recipient does not change it. The prefix stays `BFSESS1` and section 6's versions do not
+change: no published add-on sends or reads session messages yet (the last published
+add-on is v1.0.6, 2026-12-06; sessions arrive with 2.0.0), so no copy in the field reads
+`R` the old way.
+
+Example, a disenchant/bank result naming its recipient (69 bytes, the prefix and tab
+included, as 10.13 counts; `<tab>` stands for the tab):
+
+```
+BFSESS1<tab>R;s7k2m4;3;1765000000;A;DISENCHANT_BANK;;Rae Dunn;aw-4h8k2m6p
+```
 
 ### 10.9 Who may send each session message
 
@@ -1741,8 +1832,8 @@ goes off, every copy **ends** the sessions the previous one owns:
   listing and any result already received stay on show, and no later message for them is
   applied, even if their owner becomes loot master again;
 - the previous owner's copy ends them too and sends nothing more for them. Copies it still
-  holds unawarded are handed out by the award path, which needs no session (its chat line,
-  9, and its `O` messages, 10.4); if it becomes loot master again it opens a new session for
+  holds unawarded are handed out by the award path, which needs no session (its chat line before
+  add-on 2.0.0, 9, and its `O` messages, 10.4); if it becomes loot master again it opens a new session for
   them;
 - the new loot master's copy does not take the sessions over: the items are in the previous
   loot master's bags, and only the holder can trade them;
@@ -1985,7 +2076,8 @@ each also sends it on `GUILD`, and the guild's copies answer `P;0;2.0.0`.
 - **Not recorded on the site.** Calls, Pass, Want it, worn items, votes, tallies and
   presence never leave the game: they are not operations, not in the add-on's `ops` or
   `awards`, not in copy-out text (12) or chat lines (9), and the helper uploads nothing of
-  them. Only the award reaches the site, as today. No data format changes, so
+  them. Only the award reaches the site, as today; the disenchant/bank recipient in `R`
+  (10.8) stays in the session too. No data format changes, so
   `formatVersion` stays 1 (section 6).
 
 ## 11. Boss attribution
