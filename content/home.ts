@@ -4,12 +4,10 @@
 
 import { DISCORD_INVITE_URL } from '@/lib/config';
 
-export const ANNOUNCEMENT = {
-  eyebrow: 'Launch',
-  text: "Raids are launching on December 9. We're recruiting!",
-  linkLabel: 'See recruitment needs →',
-  href: '/recruitment',
-};
+export type Announcement = { eyebrow: string; text: string; linkLabel: string; href: string };
+
+/** The bar above the home header. `null` shows none; set it to announce something new. */
+export const ANNOUNCEMENT: Announcement | null = null;
 
 export const HERO = {
   eyebrow: 'US · Alliance · PvP',
