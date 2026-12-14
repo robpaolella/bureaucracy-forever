@@ -162,6 +162,9 @@ model Raid {
   template          RaidTemplate? @relation(fields: [templateId], references: [id])
   seriesId          String?
   series            RaidSeries?   @relation(fields: [seriesId], references: [id], onDelete: SetNull)
+  firstNightId      String?   @unique          // new (810): only the follow-up points to the first night
+  firstNight        Raid?     @relation("LinkedNights", fields: [firstNightId], references: [id], onDelete: SetNull)
+  followUpNight     Raid?     @relation("LinkedNights")
   detached          Boolean   @default(false)  // edited individually; series edits skip it
   status            RaidStatus @default(SCHEDULED)
   locksAt           DateTime
@@ -220,7 +223,8 @@ enum CoreRelease { DECLINED SWITCHED NO_ANSWER NOT_BROUGHT OFFICER LEFT_GUILD }
 /// New (808). Who a raid's first Discord post pings (§5 `raid.post`, §8): the Raider role, the
 /// raid's core members in its thread, or nobody. A new enum: no older code reads it. `postPing`
 /// is null on a raid not yet queued for posting, and on one queued before 808, which reads as
-/// RAIDER. NONE is for the follow-up night of a linked pair (#814); nothing sets it before then.
+/// RAIDER. NONE is for whichever linked night's post is queued second (§6 step 2), not
+/// necessarily the follow-up by date.
 enum PostPing { RAIDER CORE NONE }
 
 /// New (609). A series' core list, copied to each raid the series makes (§6 step 1).
@@ -391,6 +395,33 @@ row that is `null` or `ABSENT` becomes `ROSTER`. `queuedAt` is set from each ans
 `updatedAt`. The migration that adds the core and lock-in columns sets `lockedInAt` on every
 raid already past its lock-in time, with no messages.
 
+### Linked raid nights (new 810)
+
+- A pair contains exactly two raids. Only scheduling (`POST /api/raids`) creates a link,
+  making both nights in one transaction; existing raids cannot be linked. The follow-up's
+  nullable, unique `firstNightId` points to the first night. Neither night may belong to a
+  series, be its own other night, or belong to another pair (no chains or third night).
+  A database check rejects a self-link; the site enforces the remaining pair rules.
+- Deleting the first night sets the follow-up's link to null; deleting the follow-up removes
+  its link. Either way the survivor is an ordinary raid, with its answers untouched.
+  Cancelling either night keeps the link and does not cancel the other night.
+- The follow-up must start **strictly after** the first night's end (`startsAt + durationMin`),
+  and both starts must be in the same **raid week**: Tuesday 7:00 AM guild time, inclusive,
+  to the next Tuesday 7:00 AM, exclusive (`GUILD_TZ`). Each night is judged by its start;
+  exactly 7:00 AM Tuesday belongs to the new week. Reset follows daylight saving: 7:00 AM on
+  the guild's clock all year, not a fixed UTC offset or a fixed 168-hour interval.
+- Scheduling or editing a pair refuses a result outside that shape, before writing either
+  night. Date and start-time edits affect only the selected night but validate the resulting
+  pair; duration edits also recheck its order. Order failure takes precedence over week
+  failure. The site uses the same check for scheduling and editing; the bot checks nothing.
+  Example (2026, guild time, evening starts): Tue Dec 15 and Thu Dec 17 are valid; Mon Dec 21
+  and Wed Dec 23 are refused because reset is Tue Dec 22 at 7:00 AM.
+- Compatibility: the link is additive and nullable, every existing raid is unlinked, and
+  older site code ignores it. The API additions below are optional for older bots; missing
+  `linked` means no both-nights control. This contract precedes the site's implementation
+  (https://github.com/robpaolella/bureaucracy-forever/issues/811 through
+  https://github.com/robpaolella/bureaucracy-forever/issues/814).
+
 ### Chosen role data and compatibility (new 713)
 
 Plan: https://github.com/robpaolella/bureaucracy-forever/issues/713 (decisions and critique
@@ -480,6 +511,74 @@ Every write here that changes something Discord shows **also enqueues the matchi
 posts the response, the site stores it and enqueues `raid.update`, the bot picks that up on
 its next poll and re-renders from `GET /raids/:id`. The bot must not update the embed
 directly from the click; it may reply ephemerally ("You're set to Accept") immediately.
+
+### Linked nights API (new 810)
+
+**`GET /raids/:id`** adds `linked`, null for an unlinked raid, otherwise:
+
+```json
+{
+  "linked": {
+    "id": "other-night-id",
+    "name": "Onyxia's Lair — Thu Dec 17",
+    "startsAt": "2026-12-18T04:00:00.000Z",
+    "night": "first",
+    "bothOpen": true
+  }
+}
+```
+
+`id`, `name` and ISO `startsAt` describe the **other** night. `night` describes the
+**requested** night: `"first"` or `"follow_up"`. `bothOpen` is true only while both raids
+accept a member's answer under the site's actual single-night write rule: neither cancelled
+nor done, and neither past its effective sign-up closing time, including the site's
+`OPEN_UNTIL_START` setting. It is not an officer override or a prediction from the bot's clock.
+The site computes it even without `?discordId=`. A bot from before 810 ignores `linked`;
+a new bot treats a missing or null block as unlinked and never guesses a pair.
+
+**`POST /raids/:id/respond`** adds optional `bothNights` (boolean; other types are 400).
+Omitted or false leaves today's request, reply and rules unchanged. True is allowed only with
+`response: ACCEPT`, from the member themselves (`discordId` is the clicking member), without
+`characterId`; invalid combinations are 400 `{ reason: "invalid", error }`. This is not an
+officer action for another member, and carries no character or role choice.
+
+- The link is resolved and both nights are locked by id in ascending order and re-read in one
+  database transaction (§7, Both nights). If the requested raid is gone, 404 `{ error }`;
+  if it exists but is no longer linked, 409 `{ reason: "not_linked", error: "These raids are no longer linked. Answer for this night on its raid post." }`, with nothing changed.
+- Each night independently gets Accept by today's member rules. An existing answer keeps that
+  night's saved character and chosen role; an already accepted night is unchanged. A night
+  with no answer yet uses the ordinary first-Accept character rule (active core character,
+  then default, then saved choice/main as applicable), and its ordinary role rule. No choice
+  is copied between nights. All ordinary reserve checks and effects still apply per night.
+- Before writing **either** night, gather every go-ahead required by either single-night
+  action (in practice, the core-overlap warning). Return one 409
+  `{ reason, needsConfirm: true, overlap: true }` for overlap, with `reason` combining the
+  site's warning for each affected night, prefixed by that night's name, in start order.
+  Nothing changes, including on a night needing no warning. A confirm click sends the same
+  pair request with `confirm: true` under that click's own idempotency key. Go back writes
+  nothing. Confirmation rechecks both nights' current rules; it does not force a closed night.
+- Otherwise return 200 `{ results: [...] }`, exactly one result per night in start order
+  (id breaks ties). Each has `raidId`, `name`, ISO `startsAt`, `outcome`
+  (`"saved"`, `"unchanged"` or `"skipped"`), `reason` (null, `"closed"` or `"refused"`),
+  `message` (the site's plain refusal sentence for a skipped night, otherwise null), `place`
+  and `placement` (as in `viewer`), and `removedReserves` (as for a single answer).
+  `closed` includes locked, cancelled and done; `refused` is any other refusal under the
+  single-night rules. A skipped result describes the unchanged place, or null if none,
+  and has `removedReserves: []`. A repeated Accept is `unchanged`, never a new place in line.
+  Even when both nights are skipped the reply is 200 with two results; request/authentication,
+  missing-raid and missing-link failures above are not per-night results.
+- Save each permitted answer, its normal side effects and outbox jobs, and the complete
+  idempotency status/body in **the same database transaction**. A refused night is skipped,
+  not a rollback of the other night's permitted action. Unexpected database errors roll back
+  everything and store no success. A retry of the interaction id replays the original two
+  results, never applies either night twice, including after the bot or site restarts (§1.6).
+  Go-ahead replies are replayed too; a confirmed request always has its own key.
+
+**Pair ping data.** `postPing` remains the immutable enqueue-time decision (§6 step 2).
+For a pair's `"core"` post, `postPingDiscordIds` is the union of both nights' active core
+members when read, each Discord id once (oldest core entry first, entry id breaks ties).
+With the other night cancelled or deleted it uses this night's active members only. The bot
+still filters members who left the server (§5). No new outbox job type is needed.
 
 ### Chosen role (new 713)
 
@@ -711,6 +810,16 @@ colour instead of tags. The site-facing contract is identical: payloads, the ack
 `{ threadId, messageId }`, and what the site stores (`Raid.discordMessageId` is the channel
 message, `Raid.discordThreadId` the thread).
 
+**Keeping linked posts current (new, 810).** Whenever a night's open state or date changes,
+queue exactly one `raid.update` for the other night in the **same transaction** as that change:
+when tick locks it (or closes it), an edit moves or reopens it, it is cancelled, restored or
+deleted. Unlinked raids queue none. On deletion, capture the other id before removing the
+link, then queue its update so its post becomes an ordinary raid post. The changed night
+still gets its normal job (`raid.lock`, `raid.cancel`, `raid.delete`, or `raid.update`). Every
+re-render reads `linked.bothOpen` afresh and adds or removes the fifth button (§8), without
+pinging. Between closure and delivery the old button may still show: a click runs the same
+per-night rules and replies that the closed night was skipped (§4), rather than trusting it.
+
 The bot processes jobs **in order per entity** (same `applicationId`/`raidId` never in
 parallel) and up to 4 entities concurrently. The 609 jobs are raid jobs (entity the
 `raidId`), so an officers' post always sees the thread an earlier one made.
@@ -778,6 +887,17 @@ Runs every 60 s, called by the bot. Each step is idempotent and bounded.
    `RAIDER`. An empty core list, or a raid with no slots, is `RAIDER`. Series raids alike, from
    the core list copied onto them. Decided once and never recomputed: a later core list change
    leaves it as it is.
+   **Changed (810), linked pairs:** take both raid slot locks in ascending id order and
+   re-read both raids in this transaction, so overlapping ticks cannot each decide to ping.
+   If the other night's `postedAt` is already set and it is not cancelled, set this night's
+   `postPing = NONE`. Otherwise this post decides: with an uncancelled other night, `CORE`
+   only when **both** nights individually meet the full-active-core test above (neither
+   has zero slots); otherwise `RAIDER`. For `CORE`, the API supplies both lists, deduplicated
+   (§4). With the other night cancelled (or no longer linked), decide for this night alone
+   by 808's rule above. Thus whichever post is **queued first** decides, not necessarily the
+   first night by date; the other's post has `NONE`. Each night still posts on its own
+   schedule. Set `postedAt`, `postPing` and enqueue the job atomically, once; later core,
+   date, cancellation or link changes never recompute that stored decision.
 3. **Remind (removed, 609).** Before 609: raids posted, not locked, `startsAt − now ≤ 72h`
    and `remind72At null` → enqueue `raid.remind` with the ROSTER users whose response is null;
    set `remind72At`; same at 24h. From 609 this step is gone and nothing sets `remind72At` or
@@ -994,6 +1114,22 @@ https://github.com/robpaolella/bureaucracy-forever/issues/713.
   §14). An officer's move off lasts while the member's answer stands. It never needs the
   go-ahead. A slot it gives up fills; for a core member, see Core characters.
 - Every response records `source` (WEB or DISCORD). Shown on every row on the web.
+
+**Both nights (new, 810; plan 804, critique finding 7)**
+- Every Both nights action, on the site or from Discord, applies its existing single-night
+  action separately to each raid, under that action's existing permissions, closing rules,
+  core, character, chosen-role, reserve, placement and fill rules. It grants no extra officer
+  override. Discord offers only the member's own Accept both nights; the site's edit and
+  officer-answer flows keep their own permitted actions.
+- Lock both raids in fixed ascending id order in one transaction, using the same locks as
+  the single-night operations. Gather all required go-aheads before any write. After any
+  required confirmation, a night the ordinary rules refuse is skipped, the other still
+  changes, and the reply names each skipped night and why. Both permitted changes and their
+  side effects commit together; unexpected failures roll back the transaction. Never call
+  two independent single-night requests from the bot or the browser.
+- Accept both nights changes only the answer. Each night keeps its own character and role;
+  a night with no answer yet gets what its first Accept normally brings (§4). Neither a
+  shared character picker nor copying one night's choices to the other is part of this action.
 
 **Slots and stand-by** (decisions 2–5, finding 3)
 - A raid's roster has slots for each role, from its Tank, Healer and DPS numbers. A slot
@@ -1418,6 +1554,14 @@ accepted, roster or stand-by).
   mentions is "You're on the core roster for this raid. Answer on the post above." When the
   mentions are split over several messages, the sentence goes at the end of the first and the
   rest carry mentions only. With `"none"` there is no line and no thread message.
+  **Changed (810), pair core ping:** while the other night exists and is not cancelled,
+  mention the deduplicated union the site sends, then "You're on the core roster for
+  <first night's name> and <follow-up night's name>. Answer for each night on its raid post."
+  Names include their dates, so both nights are named even if this is the follow-up's thread.
+  This replaces the single-night sentence (and its single deadline); each post still shows
+  its own lock-in time. With the other night cancelled or deleted, use the single-night
+  wording. Splitting, allowed mentions and retry records stay as in §5; a pair is not a
+  reason to ping again on the second post.
 - State lives in the embed, not tags: title prefix 🟢 Open / 🔒 Locked / ✅ Done /
   ❌ Cancelled, and embed colour teal / sand / green / red. Store nothing about state
   in the message itself; always re-render from `GET /raids/:id`.
@@ -1436,6 +1580,31 @@ accepted, roster or stand-by).
   gets an ephemeral reply stating the user's new state. **Changed (609)**, with the new
   fields: no **Join bench** button (re-rendering an old post removes it; a click on one still
   works, §4), and the ephemeral reply adds the site's `placement` sentence on its own line.
+- **Accept both nights (new, 810).** While `linked.bothOpen` is true, the row is **Accept** /
+  **Tentative** / **Decline** / **Accept both nights** / **View roster** (link): five controls.
+  The new button's custom id is `sync:raid:accept_both:<raidId>`, following
+  `sync:raid:<action>:<raidId>`. It carries the id of the post clicked, not a cached other id,
+  survives a restart, and sends `{ discordId, response: "ACCEPT", bothNights: true }` to that
+  raid's `/respond`, keyed by the interaction id. Every re-render uses the latest API block;
+  false, null or missing means no button. A stale click still goes to the site, which may
+  return a partial save or the missing-link refusal (§4).
+  - Reply ephemerally, one line per `results` item in the site's order. Saved:
+    "<name>: You're set to Accept. <placement>"; unchanged:
+    "<name>: You're already set to Accept. <placement>". Omit a null placement, otherwise
+    show it verbatim. Skipped: "<name>: Nothing changed. <message>". The site supplies the
+    refusal text, e.g. "Sign-ups are locked." Explain any removed reserves for that night
+    as for Accept. Do not imply both saved when one did not.
+  - Worked partial-save reply (sample raids):
+    > Onyxia's Lair — Tue Dec 15: Nothing changed. Sign-ups are locked.
+    >
+    > Onyxia's Lair — Thu Dec 17: You're set to Accept. You're on the roster as a Healer.
+  - A combined overlap go-ahead shows the site's full `reason`, then **Answer anyway** /
+    **Go back**, as for Accept. Answer anyway retains `bothNights: true` and sends
+    `confirm: true` under its own interaction id; the confirmation control carries the
+    pair-request flag and requested raid id so it also survives a restart. Go back replies
+    "Nothing changed." No night changes before confirmation.
+  - No character menu or role buttons in this reply or its confirmation. Changing character
+    or role remains per night through that night's ordinary Accept/Tentative reply.
 - **Confirm / Keep my slot (new, 609).** When `/respond` or `PUT /raids/:id/character`
   answers `needsConfirm: true`, the bot replies ephemerally with the warning text the site sent
   (`reason` for `/respond`, `error` for the character route) and two buttons: **Confirm**
@@ -2348,6 +2517,25 @@ the rows that exist. **Changed (731):** the tick creates unanswered `ROSTER` row
 unchanged and the bot needs no change.
 
 ## Contract follow-ups
+
+- **Linked raid nights** (site https://github.com/robpaolella/bureaucracy-forever/issues/810,
+  plan https://github.com/robpaolella/bureaucracy-forever/issues/804): §3 adds the two-night
+  link and same-raid-week shape; §4 adds `linked`, the `bothNights` request, atomic per-night
+  results and combined go-ahead, and the pair's deduplicated ping recipients; §5 and §6 keep
+  both posts current and decide the pair's ping once; §7 applies each existing action per
+  night in one transaction; §8 adds the fifth button, its replies and pair core-ping wording.
+  Consumer: `bureaucracy-forever-discord-bot` copies this contract word for word and builds
+  the restart-safe control, per-night replies, combined confirmation and pair ping in
+  https://github.com/robpaolella/bureaucracy-forever-discord-bot/issues/540 (after
+  https://github.com/robpaolella/bureaucracy-forever-discord-bot/issues/539). That issue is
+  the explicit cross-repo copy follow-up; this contract-only PR changes the site's file only.
+  The new bot can go first: no `linked` on an older site means no fifth button. An older bot
+  ignores `linked` and never sends `bothNights`; its single-night answers still work, but
+  it does not offer both nights or the pair-specific ping wording. The site builds this in
+  https://github.com/robpaolella/bureaucracy-forever/issues/811 through
+  https://github.com/robpaolella/bureaucracy-forever/issues/814. The add-on and helper
+  (`bureaucracy-forever-addon`, `bureaucracy-forever-helper`; `ADDON-SPEC.md`) do not consume
+  these link, bot-control or post-ping fields; no change there.
 
 - **Raid Lead rank** (site https://github.com/robpaolella/bureaucracy-forever/issues/802): a new rank
   `RAID_LEAD` from the Discord Raid Lead role, between Officer and Trial in §3's derivation, and a
