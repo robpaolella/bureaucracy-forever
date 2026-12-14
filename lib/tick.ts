@@ -17,6 +17,7 @@ import { refreshCharacterLevels } from '@/lib/character-level-refresh';
 import { lockInRaid, unansweredCore } from '@/lib/core-lockin';
 import { reserveReminderDue, reserveReminderRecipients } from '@/lib/reserve-reminder';
 import { queueClosingPost } from '@/lib/officer-thread';
+import { postPingFor } from '@/lib/post-ping';
 
 const RECONCILE_MARKER = 'tick:reconcile';
 /** DONE and FAILED jobs and idempotency keys older than this are trimmed by the hourly reconcile. */
@@ -164,13 +165,22 @@ export async function runTick(now = new Date()): Promise<TickCounts> {
   for (const raid of live) {
     const postAheadDays = raid.series?.postAheadDays ?? 14;
     if (dueForPost(raid, now, postAheadDays)) {
-      // A raid created inside the window is posted at the bottom and marked late (§8).
-      const late = raid.startsAt.getTime() - now.getTime() < (postAheadDays - 1) * 24 * HOUR_MS;
-      await db.$transaction(async (tx) => {
-        await tx.raid.update({ where: { id: raid.id }, data: { postedAt: now } });
+      // Who the post pings is decided here, once, with postedAt (#808). Under the slot lock an officer's
+      // edit and core list change take, read again, so the decision sees the slots and core list as
+      // they are; an overlapping tick finds postedAt set and neither posts nor decides again.
+      const posted = await db.$transaction(async (tx) => {
+        await lockRaidSlots(tx, raid.id);
+        const fresh = await tx.raid.findUnique({ where: { id: raid.id }, select: { status: true, startsAt: true, postedAt: true, requirements: true } });
+        if (!fresh || !dueForPost({ ...raid, ...fresh }, now, postAheadDays)) return false;
+        const postPing = await postPingFor(tx, raid.id, fresh.requirements);
+        const { count } = await tx.raid.updateMany({ where: { id: raid.id, postedAt: null }, data: { postedAt: now, postPing } });
+        if (count === 0) return false;
+        // A raid created inside the window is posted at the bottom and marked late (§8).
+        const late = fresh.startsAt.getTime() - now.getTime() < (postAheadDays - 1) * 24 * HOUR_MS;
         await enqueue('raid.post', { raidId: raid.id, late }, tx);
-      });
-      counts.posted += 1;
+        return true;
+      }, { isolationLevel: 'ReadCommitted' });
+      if (posted) counts.posted += 1;
     }
     // 3a. Core reminders, 48 and 24 hours before lock-in, conditional on the raid as read.
     const reminder = coreReminderDue(raid, now);

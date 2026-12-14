@@ -12,7 +12,7 @@ vi.mock('@/lib/db', () => ({ get db() { return state.db; } }));
 vi.mock('@/lib/flags', () => ({ lootEnabled: () => false, openUntilStart: () => false }));
 import { notifyVoiceJoin, runTick } from './tick';
 import { GET as BOT_SIGNUPS } from '@/app/api/bot/raids/[id]/signups/route';
-import { removeSignup, withdrawSignup } from './character-switch';
+import { lockRaidSlots, removeSignup, withdrawSignup } from './character-switch';
 import { settleSignups } from './signup-fill';
 import { refreshCharacterLevels } from './character-level-refresh';
 import type { ArmoryClient, ArmoryResult } from './armory';
@@ -316,6 +316,79 @@ describe.skipIf(process.env.TICK_INTEGRATION !== '1')('interview tick steps on P
       expect(await refreshCharacterLevels(now)).toBe(0);
       expect(await db.character.findUniqueOrThrow({ where: { id: 'Expired One' } })).toMatchObject({ level: null, levelCheckedAt: null });
       expect(await db.character.findUniqueOrThrow({ where: { id: 'Kept One' } })).toMatchObject({ level: 55 });
+    });
+  });
+
+  describe('who the first post pings (#808)', () => {
+    const now = new Date('2099-05-30T12:00:00.000Z');
+    const slots = { tank: 1, healer: 1, dps: 1 };
+    const decided = async (id: string) => (await db.raid.findUniqueOrThrow({ where: { id }, select: { postPing: true } })).postPing;
+    const posts = async (raidId: string) => (await jobs('raid.post')).filter((j) => (j.payload as { raidId: string }).raidId === raidId);
+    async function members(n: number) {
+      for (let i = 1; i <= n; i += 1) {
+        await db.user.create({ data: { id: `p-${i}`, discordId: `30000000000000000${i}`, discordName: `ping ${i}`, role: 'MEMBER', rank: 'RAIDER', inGuild: true, characters: { create: { id: `pc-${i}`, name: `Sample Ping${'abcdef'[i]}`, class: 'PRIEST', spec: 'Holy', raidRole: 'HEALER', isMain: true } } } });
+      }
+    }
+    const raid = (id: string, core: number[], released: number[] = []) => db.raid.create({ data: { id, name: id, startsAt: new Date('2099-06-03T20:00:00.000Z'), locksAt: new Date('2099-06-03T18:00:00.000Z'), requirements: slots,
+      core: { create: [...core.map((i) => ({ userId: `p-${i}`, characterId: `pc-${i}` })), ...released.map((i) => ({ userId: `p-${i}`, characterId: `pc-${i}`, releasedAt: now, releaseReason: 'OFFICER' as const }))] } } });
+    beforeEach(async () => { await db.raid.deleteMany(); await db.raidSeries.deleteMany(); });
+
+    it('two overlapping ticks queue one post and record core once; a later core list edit changes nothing', async () => {
+      await members(3);
+      await raid('full', [1, 2, 3]);
+      const counts = await Promise.all([runTick(now), runTick(now)]);
+      expect(counts.reduce((n, c) => n + c.posted, 0)).toBe(1);
+      expect(await posts('full')).toHaveLength(1);
+      expect(await decided('full')).toBe('CORE');
+      await db.raidCore.updateMany({ where: { raidId: 'full', userId: 'p-3' }, data: { releasedAt: now, releaseReason: 'OFFICER' } });
+      await runTick(new Date(now.getTime() + 60_000));
+      expect(await decided('full')).toBe('CORE');
+      expect(await posts('full')).toHaveLength(1);
+    });
+
+    it("an officer's edit committed while tick waits for the slot lock decides the ping, not the slots tick first read", async () => {
+      await members(3);
+      await raid('raced', [1, 2, 3]);
+      // Answered rows, so step 1b has no core member to top up and takes no lock before posting.
+      await db.signup.createMany({ data: [1, 2, 3].map((i) => ({ raidId: 'raced', userId: `p-${i}`, response: 'ACCEPT' as const, standing: 'ROSTER' as const, source: 'WEB' as const })) });
+      let release!: () => void;
+      let locked!: () => void;
+      const held = new Promise<void>((resolve) => { release = resolve; });
+      const lockTaken = new Promise<void>((resolve) => { locked = resolve; });
+      // The officer raises the raid from 3 slots to 6 under the slot lock, and has not committed yet.
+      const edit = db.$transaction(async (tx) => {
+        await lockRaidSlots(tx, 'raced');
+        await tx.raid.update({ where: { id: 'raced' }, data: { requirements: { tank: 2, healer: 2, dps: 2 } } });
+        locked();
+        await held;
+      }, { timeout: 30_000 });
+      await lockTaken;
+      const tick = runTick(now);
+      const waiting = async () => Number((await pool.query("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted")).rows[0].count);
+      while ((await waiting()) === 0) await new Promise((resolve) => setTimeout(resolve, 50));
+      release();
+      await edit;
+      expect((await tick).posted).toBe(1);
+      expect(await decided('raced')).toBe('RAIDER');
+    });
+
+    it('a released core entry does not count, so one short keeps the Raider ping', async () => {
+      await members(3);
+      await raid('short', [1, 2], [3]);
+      await runTick(now);
+      expect(await decided('short')).toBe('RAIDER');
+      expect(await posts('short')).toHaveLength(1);
+    });
+
+    it('a weekly series raid is decided from the core list copied from its series', async () => {
+      await members(3);
+      await db.raidTemplate.upsert({ where: { id: 'ping-tpl' }, create: { id: 'ping-tpl', name: 'Ping template', short: 'PT', size: 3, requirements: slots }, update: {} });
+      await db.raidSeries.create({ data: { id: 'ping-series', templateId: 'ping-tpl', weekday: 3, startTime: '20:00', durationMin: 180, horizonWeeks: 1, createdById: 'p-1',
+        core: { create: [1, 2, 3].map((i) => ({ userId: `p-${i}`, characterId: `pc-${i}` })) } } });
+      expect((await runTick(now)).generated).toBe(1);
+      const made = await db.raid.findFirstOrThrow({ where: { seriesId: 'ping-series' }, select: { id: true, postPing: true, _count: { select: { core: true } } } });
+      expect(made).toMatchObject({ postPing: 'CORE', _count: { core: 3 } });
+      expect(await posts(made.id)).toHaveLength(1);
     });
   });
 });

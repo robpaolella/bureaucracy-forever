@@ -118,6 +118,21 @@ describe.skipIf(process.env.RAID_VIEW_INTEGRATION !== '1')('GET /api/bot/raids/:
     expect(body.bars).toEqual({ tank: 0, healer: 0, dps: 0 });
   });
 
+  it('sends who the first post pings: null until queued, then the recorded decision, core with the active core members now (#808)', async () => {
+    const read = async () => (await GET(new Request('http://localhost/api/bot/raids/r-ping', { headers: { authorization: `Bearer ${SECRET}` } }), { params: Promise.resolve({ id: 'r-ping' }) })).json();
+    for (const n of [3, 4, 5]) await client.user.create({ data: { id: `p${n}`, discordId: `20000000000000000${n}`, discordName: `Sample ${n}`, rank: 'RAIDER', characters: { create: { id: `pc${n}`, name: `Sample${n}`, class: 'MAGE', spec: 'Frost', raidRole: 'RANGED', isMain: true } } } });
+    await client.raid.create({ data: { id: 'r-ping', name: 'r-ping', templateId: 't-table', startsAt: new Date('2099-07-01'), locksAt: new Date('2099-07-01'), requirements: { tank: 1, healer: 1, dps: 1 },
+      core: { create: [3, 4, 5].map((n) => ({ characterId: `pc${n}`, userId: `p${n}`, createdAt: new Date(Date.UTC(2099, 0, n)) })) } } });
+    expect(await read()).toMatchObject({ postPing: null, postPingDiscordIds: [] });
+    await client.raid.update({ where: { id: 'r-ping' }, data: { postedAt: new Date(), postPing: 'CORE' } });
+    expect(await read()).toMatchObject({ postPing: 'core', postPingDiscordIds: ['200000000000000003', '200000000000000004', '200000000000000005'] });
+    // Taken off before the bot runs the job: not pinged, and the recorded decision stands.
+    await client.raidCore.update({ where: { raidId_characterId: { raidId: 'r-ping', characterId: 'pc4' } }, data: { releasedAt: new Date(), releaseReason: 'OFFICER' } });
+    expect(await read()).toMatchObject({ postPing: 'core', postPingDiscordIds: ['200000000000000003', '200000000000000005'] });
+    await client.raid.update({ where: { id: 'r-ping' }, data: { postPing: 'RAIDER' } });
+    expect(await read()).toMatchObject({ postPing: 'raider', postPingDiscordIds: [] });
+  });
+
   it('gives no viewer to a member without a sign-up', async () => {
     expect(await viewer('r-unsigned')).toBeNull();
   });
