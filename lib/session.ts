@@ -6,6 +6,7 @@ import type { Rank } from '@/components/ui/Badges';
 import type { WowClass } from '@/lib/design/class-colors';
 import { DEV_SESSION_COOKIE, devSessionFromCookie } from '@/lib/dev-session';
 import { lootEnabled } from '@/lib/flags';
+import { canAccessOfficerArea } from '@/lib/raid-lead';
 
 /** Access level, derived from Discord guild roles at sign-in (docs/03 § Roles). */
 export type Role = 'social' | 'member' | 'officer';
@@ -24,7 +25,9 @@ export type Session = {
   rank: Rank;
   /** Drives the "Not submitted" note in the Members menu. Read from the database. */
   availabilitySubmitted: boolean;
-  /** Officers only: pending applications, shown as a count badge. Real value with step 9. */
+  /** Server-computed navigation hint, never an authorization guard. */
+  officerAccess?: boolean;
+  /** Pending applications for officers and Raid Leads, shown as a count badge. */
   pendingApplications: number;
   /** LOOT_ENABLED (lib/flags.ts), so the client-side nav can show the loot links. */
   loot: boolean;
@@ -56,12 +59,14 @@ export const getSession = cache(async function getSession(): Promise<Session | n
     const stub = await getDevStubSession();
     if (stub !== undefined) {
       if (!stub) return null;
-      const [availabilitySubmitted, pendingApplications] = await counts(stub.discordId, stub.role);
-      return { ...stub, availabilitySubmitted, pendingApplications, loot: lootEnabled() };
+      const officerAccess = await navigationAccess(stub);
+      const [availabilitySubmitted, pendingApplications] = await counts(stub.discordId, officerAccess);
+      return { ...stub, officerAccess, availabilitySubmitted, pendingApplications, loot: lootEnabled() };
     }
     return null;
   }
-  const [availabilitySubmitted, pendingApplications] = await counts(session.user.id, session.user.role);
+  const officerAccess = await navigationAccess({ discordId: session.user.id, role: session.user.role });
+  const [availabilitySubmitted, pendingApplications] = await counts(session.user.id, officerAccess);
   return {
     discordId: session.user.id,
     role: session.user.role,
@@ -69,18 +74,27 @@ export const getSession = cache(async function getSession(): Promise<Session | n
     name: session.user.name ?? 'Member',
     avatarUrl: session.user.image ?? undefined,
     rank: RANK_FOR_ROLE[session.user.role],
+    officerAccess,
     availabilitySubmitted,
     pendingApplications,
     loot: lootEnabled(),
   };
 });
 
-/** The two per-request reads, in parallel: has this member painted, and (officers) how many applications wait. */
-function counts(discordId: string, role: Role): Promise<[boolean, number]> {
-  return Promise.all([hasAvailability(discordId), role === 'officer' ? pendingApplications() : Promise.resolve(0)]);
+async function navigationAccess(session: Pick<Session, 'role' | 'discordId'>): Promise<boolean> {
+  try {
+    return await canAccessOfficerArea(session);
+  } catch {
+    // A roster outage must not break the public shell or grant extra navigation.
+    return false;
+  }
 }
 
-/** Officers only: the count badge in the nav (docs/02 § SiteHeader). A database failure reads as none. */
+function counts(discordId: string, officerAccess: boolean): Promise<[boolean, number]> {
+  return Promise.all([hasAvailability(discordId), officerAccess ? pendingApplications() : Promise.resolve(0)]);
+}
+
+/** A database failure reads as no pending applications. */
 async function pendingApplications(): Promise<number> {
   try {
     return await db.application.count({ where: { status: 'PENDING' } });

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   session: null as { role: string; discordId: string } | null,
@@ -164,6 +164,9 @@ describe('POST /api/raids', () => {
   });
 
   describe('Raid Leads (#802)', () => {
+    beforeEach(() => { vi.stubEnv('DISCORD_ROLE_RAID_LEAD', '200000000000000006'); });
+    afterEach(() => { vi.unstubAllEnvs(); });
+
     const asMember = (rank: string, inGuild = true) => {
       mocks.session = { role: 'member', discordId: '2' };
       mocks.user.mockReset().mockResolvedValue({ rank, inGuild });
@@ -195,6 +198,15 @@ describe('POST /api/raids', () => {
       mocks.user.mockResolvedValue(null);
       expect((await post()).status).toBe(403);
       expect(mocks.create).not.toHaveBeenCalled();
+    });
+
+    it('refuses a Raid Lead without a lookup while the Raid Lead role is not configured, officers still schedule', async () => {
+      vi.stubEnv('DISCORD_ROLE_RAID_LEAD', '');
+      asMember('RAID_LEAD');
+      expect((await post()).status).toBe(403);
+      expect(mocks.user).not.toHaveBeenCalled();
+      mocks.session = { role: 'officer', discordId: '9' };
+      expect((await post()).status).toBe(201);
     });
 
     it('gives a Raid Lead nothing else: editing, cancelling, series and templates stay with officers', async () => {
