@@ -35,6 +35,7 @@ import { freeSlots, signupCountRole, signupRole } from '@/lib/signup-slots';
 import { lockInAt } from '@/lib/tick-rules';
 import { ROSTER_RANKS } from '@/lib/series';
 import { getSession } from '@/lib/session';
+import { canAccessOfficerArea } from '@/lib/raid-lead';
 import { BACK_TO_CALENDAR, RAID_EYEBROW, SUMMARY } from '@/content/raid';
 import { RESERVES } from '@/content/reserves';
 
@@ -66,6 +67,7 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
   if (!session || session.role === 'social') notFound();
   const [{ raidId }, query] = await Promise.all([params, searchParams]);
   const officer = session.role === 'officer';
+  const plannerAccess = await canAccessOfficerArea(session);
 
   const [raid, me, members, templates] = await Promise.all([
     db.raid.findUnique({
@@ -114,17 +116,17 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
       where: { discordId: session.discordId },
       select: { defaultCharacterId: true, characters: { select: { id: true, name: true, class: true, spec: true, raidRole: true, isMain: true, level: true, levelCheckedAt: true }, orderBy: [{ isMain: 'desc' }, { name: 'asc' }] } },
     }),
-    officer
+    plannerAccess
       ? db.user.findMany({ where: { inGuild: true, role: { in: ['MEMBER', 'OFFICER'] }, rank: { in: [...ROSTER_RANKS] } }, select: { id: true, discordName: true, rank: true, characters: MAIN_CHARACTER }, orderBy: { discordName: 'asc' } })
       : Promise.resolve([]),
-    officer ? loadActiveTemplates() : Promise.resolve([]),
+    plannerAccess ? loadActiveTemplates() : Promise.resolve([]),
   ]);
   if (!raid) notFound();
 
   const now = new Date();
   // Officers' "Change" needs each row member's characters; a member's page never loads them. It closes at the start time
   // (the server refuses a change then, SYNC-SPEC §7) and on a raid marked done, so neither is loaded after that.
-  const changeOpen = officer && raid.status !== 'DONE' && now.getTime() < raid.startsAt.getTime();
+  const changeOpen = plannerAccess && raid.status !== 'DONE' && now.getTime() < raid.startsAt.getTime();
   const rowCharacterList = changeOpen
     ? await db.character.findMany({
         where: { userId: { in: raid.signups.map((s) => s.userId) } },
@@ -144,7 +146,7 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
   const tentative = tentativeSlots(rows);
   const classes = classCounts(rows);
   // "Over by N" is for officers only (SYNC-SPEC §9.5).
-  const over = officer ? overByRole(requirements, held, rows) : null;
+  const over = plannerAccess ? overByRole(requirements, held, rows) : null;
   const coreUnanswered = rows.filter((r) => r.held).length;
   const activeHold = raid.core.find((c) => c.user.discordId === session.discordId && c.releasedAt === null);
   const card: RaidCard = {
@@ -182,9 +184,9 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
         open,
         Object.values(freeSlots(requirements, held, rows)).some((n) => n > 0),
       );
-  const addable: Addable[] | null = officer && !past && !card.cancelled ? addableMembers(members, rows) : null;
+  const addable: Addable[] | null = plannerAccess && !past && !card.cancelled ? addableMembers(members, rows) : null;
   // "Remove" lasts until the raid is marked done, past its end (SYNC-SPEC §9.5); its window names each member's reserves.
-  const remove: RemoveInfo | null = officer && !card.cancelled && raid.status !== 'DONE'
+  const remove: RemoveInfo | null = plannerAccess && !card.cancelled && raid.status !== 'DONE'
     ? { started: now.getTime() >= raid.startsAt.getTime(), reserves: Object.fromEntries((await db.reserve.groupBy({ by: ['userId'], where: { raidId: raid.id }, _count: { _all: true } })).map((g) => [g.userId, g._count._all])) }
     : null;
   const answered = rows.filter((r) => r.response !== null);
@@ -196,7 +198,7 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
         // Officers get the empty view too, so the loot log can add a tier's first item.
         loadLootTable(raid.templateId!, { allowEmpty: officer }),
         loadActiveReserves(raid.id),
-        loadReserveTargets(raid.id, session.discordId, officer),
+        loadReserveTargets(raid.id, session.discordId, plannerAccess),
         officer ? loadAwards(raid.id) : Promise.resolve([]),
         officer ? loadLootLogContext(raid.id) : Promise.resolve(null),
       ])
@@ -259,13 +261,13 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
         <ManageSignupsProvider>
         <div className="grid gap-6 md:grid-cols-[minmax(0,1fr)_380px] md:items-start">
           <div className="order-2 flex flex-col gap-6 md:order-1">
-            {officer && <OfficerActions raid={card} past={past} manageable={remove !== null} threadUrl={discordThreadUrl(raid.discordThreadId)} fromSeries={raid.seriesId !== null} template={raid.template ? { id: raid.template.id, name: raid.template.name } : null} templates={templates} lootOn={lootEnabled()} openUntilStart={openUntilStart()} />}
-            {officer && past && !card.cancelled && <AttendanceForm raidId={raid.id} rows={rows} />}
-            <RosterByRole raidId={raid.id} rows={roster} now={now.toISOString()} canAnswerFor={officer && !past && !card.cancelled} showAttendance={past} officer={officer} posted={raid.discordThreadId !== null} open={open} requirements={requirements} coreUnanswered={coreUnanswered} lockedIn={lockedIn} live={!past && !card.cancelled} me={mine?.userId ?? myHold?.userId} standby={standby} canMove={officer && !past && !card.cancelled} addable={addable} over={over} remove={remove} />
+            {plannerAccess && <OfficerActions raid={card} past={past} manageable={remove !== null} threadUrl={discordThreadUrl(raid.discordThreadId)} fromSeries={raid.seriesId !== null} template={raid.template ? { id: raid.template.id, name: raid.template.name } : null} templates={templates} lootOn={lootEnabled()} openUntilStart={openUntilStart()} />}
+            {plannerAccess && past && !card.cancelled && <AttendanceForm raidId={raid.id} rows={rows} />}
+            <RosterByRole raidId={raid.id} rows={roster} now={now.toISOString()} canAnswerFor={plannerAccess && !past && !card.cancelled} showAttendance={past} officer={plannerAccess} posted={raid.discordThreadId !== null} open={open} requirements={requirements} coreUnanswered={coreUnanswered} lockedIn={lockedIn} live={!past && !card.cancelled} me={mine?.userId ?? myHold?.userId} standby={standby} canMove={plannerAccess && !past && !card.cancelled} addable={addable} over={over} remove={remove} />
           </div>
           <div className="order-1 flex flex-col gap-6 md:order-2">
             <RaidSummary accepted={accepted} tentative={tentative} coreUnanswered={lockedIn ? 0 : coreUnanswered} classes={classes} requirements={requirements} standby={standby.length} split={sourceSplit(answered)} notes={raid.notes} cancelled={card.cancelled} status={raid.status} locksAt={raid.locksAt.toISOString()} core={raid.core.length > 0} lockedIn={raid.lockedInAt !== null} lockInAt={lockInAt(raid).toISOString()} over={over} />
-            <StandbyCard raidId={raid.id} rows={standby} showOrder={officer} officer={officer && !past && !card.cancelled} me={mine?.userId} remove={remove} />
+            <StandbyCard raidId={raid.id} rows={standby} showOrder={plannerAccess} officer={plannerAccess && !past && !card.cancelled} me={mine?.userId} remove={remove} />
           </div>
         </div>
         </ManageSignupsProvider>
@@ -284,7 +286,7 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
             lockAt={reservesLockAt(raid.startsAt).toISOString()}
             locked={locked}
             cancelled={card.cancelled}
-            officer={officer}
+            officer={plannerAccess}
             targets={reserveTargets.targets}
             reason={reserveTargets.reason ? RESERVES[reserveTargets.reason] : null}
             trialClear={reserveTargets.trialClear}
