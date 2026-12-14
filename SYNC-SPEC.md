@@ -1596,10 +1596,11 @@ accepted, roster or stand-by).
     "<name>: You're set to Accept. <placement>"; unchanged:
     "<name>: You're already set to Accept. <placement>". Omit a null placement, otherwise
     show it verbatim. Skipped: "<name>: Nothing changed. <message>". The site supplies the
-    refusal text, e.g. "Sign-ups are locked." Explain any removed reserves for that night
-    as for Accept. Do not imply both saved when one did not.
+    refusal text, e.g. "Sign-ups are locked. Officers can still change answers on the web."
+    Explain any removed reserves for that night as for Accept. Do not imply both saved
+    when one did not.
   - Worked partial-save reply (sample raids):
-    > Onyxia's Lair — Tue Dec 15: Nothing changed. Sign-ups are locked.
+    > Onyxia's Lair — Tue Dec 15: Nothing changed. Sign-ups are locked. Officers can still change answers on the web.
     >
     > Onyxia's Lair — Thu Dec 17: You're set to Accept. You're on the roster as a Healer.
   - A combined overlap go-ahead shows the site's full `reason`, then **Answer anyway** /
