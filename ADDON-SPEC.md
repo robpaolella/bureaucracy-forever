@@ -46,7 +46,8 @@ Everything crossing a boundary is **data**. Section 8 says how it is read.
 
 ## 2. Raid and site identity
 
-Every award, operation, saved record and chat line carries the **raid id** (chat lines
+Every award, operation, saved record and older add-on's machine-readable chat line (9.1;
+the add-on 2.0.0 line has no machine part, 9.0) carries the **raid id** (chat lines
 carry the short **raid code** instead) and the **environment**: `production` or
 `staging`. The site knows its own environment (`isStagingDeployment` in
 `lib/deploy-env.ts`).
@@ -1758,11 +1759,11 @@ change: no published add-on sends or reads session messages yet (the last publis
 add-on is v1.0.6, 2026-12-06; sessions arrive with 2.0.0), so no copy in the field reads
 `R` the old way.
 
-Example, a disenchant/bank result naming its recipient (61 bytes, the prefix and tab
+Example, a disenchant/bank result naming its recipient (69 bytes, the prefix and tab
 included, as 10.13 counts; `<tab>` stands for the tab):
 
 ```
-BFSESS1<tab>R;s7k2m4;3;12;A;DISENCHANT_BANK;;Rae Dunn;aw-4h8k2m6p
+BFSESS1<tab>R;s7k2m4;3;1765000000;A;DISENCHANT_BANK;;Rae Dunn;aw-4h8k2m6p
 ```
 
 ### 10.9 Who may send each session message
