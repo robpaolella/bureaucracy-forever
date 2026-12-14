@@ -17,6 +17,7 @@ import { refreshCharacterLevels } from '@/lib/character-level-refresh';
 import { lockInRaid, unansweredCore } from '@/lib/core-lockin';
 import { reserveReminderDue, reserveReminderRecipients } from '@/lib/reserve-reminder';
 import { queueClosingPost } from '@/lib/officer-thread';
+import { postPingFor } from '@/lib/post-ping';
 
 const RECONCILE_MARKER = 'tick:reconcile';
 /** DONE and FAILED jobs and idempotency keys older than this are trimmed by the hourly reconcile. */
@@ -159,18 +160,23 @@ export async function runTick(now = new Date()): Promise<TickCounts> {
   const live = await db.raid.findMany({
     where: { status: { in: ['SCHEDULED', 'LOCKED'] } },
     orderBy: { startsAt: 'asc' },
-    select: { id: true, status: true, startsAt: true, durationMin: true, locksAt: true, postedAt: true, lockInHours: true, lockedInAt: true, coreRemind48At: true, coreRemind24At: true, discordThreadId: true, officerThreadId: true, series: { select: { postAheadDays: true } } },
+    select: { id: true, status: true, startsAt: true, durationMin: true, locksAt: true, postedAt: true, lockInHours: true, lockedInAt: true, coreRemind48At: true, coreRemind24At: true, discordThreadId: true, officerThreadId: true, requirements: true, series: { select: { postAheadDays: true } } },
   });
   for (const raid of live) {
     const postAheadDays = raid.series?.postAheadDays ?? 14;
     if (dueForPost(raid, now, postAheadDays)) {
       // A raid created inside the window is posted at the bottom and marked late (§8).
       const late = raid.startsAt.getTime() - now.getTime() < (postAheadDays - 1) * 24 * HOUR_MS;
-      await db.$transaction(async (tx) => {
-        await tx.raid.update({ where: { id: raid.id }, data: { postedAt: now } });
+      // Who the post pings is decided here, once, with postedAt (#808); conditional on postedAt, so an
+      // overlapping tick neither queues a second post nor records a second decision.
+      const posted = await db.$transaction(async (tx) => {
+        const postPing = await postPingFor(tx, raid.id, raid.requirements);
+        const { count } = await tx.raid.updateMany({ where: { id: raid.id, postedAt: null }, data: { postedAt: now, postPing } });
+        if (count === 0) return false;
         await enqueue('raid.post', { raidId: raid.id, late }, tx);
+        return true;
       });
-      counts.posted += 1;
+      if (posted) counts.posted += 1;
     }
     // 3a. Core reminders, 48 and 24 hours before lock-in, conditional on the raid as read.
     const reminder = coreReminderDue(raid, now);

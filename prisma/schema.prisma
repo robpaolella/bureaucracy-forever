@@ -99,6 +99,14 @@ enum Standing {
   BENCH
 }
 
+/// Who a raid's first Discord post pings (SYNC-SPEC §3, 808): the Raider role, the raid's core
+/// members in its thread, or nobody (a linked follow-up night, #814).
+enum PostPing {
+  RAIDER
+  CORE
+  NONE
+}
+
 /// The three roles a raid's slots count (SYNC-SPEC §3, 713). Never MELEE or RANGED, and never
 /// read as a character's RaidRole.
 enum SlotRole {
@@ -371,6 +379,8 @@ model Raid {
   discordThreadId  String?       @unique
   discordMessageId String?
   postedAt         DateTime?
+  /// Who the first Discord post pings, decided once when tick queues it (SYNC-SPEC §6 step 2); null = queued before 808, read as RAIDER.
+  postPing         PostPing?
   /// Set when each reminder was enqueued.
   remind72At       DateTime?
   remind24At       DateTime?
