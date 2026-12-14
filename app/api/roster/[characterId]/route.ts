@@ -2,7 +2,8 @@ import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { editCharacter, removeCharacter } from '@/lib/characters';
 import { setRankFromWeb } from '@/lib/roles-sync';
-import { OFFICER_RANK_ERROR } from '@/content/roster-editor';
+import { OFFICER_RANK_ERROR, RAID_LEAD_RANK_ERROR } from '@/content/roster-editor';
+import { raidLeadConfigured } from '@/lib/rank-rules';
 import { parseCharacterInput } from '@/lib/roster-edit';
 import { getSession } from '@/lib/session';
 
@@ -25,13 +26,16 @@ export async function PATCH(request: Request, { params }: Params) {
   const existing = await db.character.findUnique({ where: { id: characterId }, select: { userId: true, isMain: true, user: { select: { rank: true } } } });
   if (!existing) return NextResponse.json({ error: 'No such character.' }, { status: 404, headers: NO_STORE });
   const body: unknown = await request.json().catch(() => null);
-  let rank: 'RAIDER' | 'TRIAL' | 'SOCIAL' | 'OFFICER' | undefined;
+  let rank: 'RAID_LEAD' | 'RAIDER' | 'TRIAL' | 'SOCIAL' | 'OFFICER' | undefined;
   if (existing.isMain) {
     const parsed = parseCharacterInput(body);
     if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: 400, headers: NO_STORE });
     // Check before editing: the form can neither grant nor remove Discord's officer rank.
     if ((parsed.value.rank === 'officer') !== (existing.user.rank === 'OFFICER')) {
       return NextResponse.json({ error: OFFICER_RANK_ERROR }, { status: 400, headers: NO_STORE });
+    }
+    if (parsed.value.rank === 'raid_lead' && existing.user.rank !== 'RAID_LEAD' && !raidLeadConfigured()) {
+      return NextResponse.json({ error: RAID_LEAD_RANK_ERROR }, { status: 400, headers: NO_STORE });
     }
     rank = parsed.value.rank.toUpperCase() as Uppercase<typeof parsed.value.rank>;
   }

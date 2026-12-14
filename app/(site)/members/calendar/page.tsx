@@ -9,6 +9,7 @@ import type { Role, WowClass } from '@/lib/design/class-colors';
 import { loadActiveTemplates, loadRaidCards } from '@/lib/raid-cards';
 import { emptyRaidInput, pastWindowStart } from '@/lib/raids';
 import type { Weekday } from '@/lib/time';
+import { canScheduleRaids } from '@/lib/raid-lead';
 import { getSession } from '@/lib/session';
 import { CALENDAR_HEAD } from '@/content/calendar';
 
@@ -48,12 +49,15 @@ export default async function CalendarPage({ searchParams }: { searchParams: Sea
   const session = await getSession();
   if (!session || session.role === 'social') notFound();
   const params = await searchParams;
+  const schedules = await canScheduleRaids(session);
 
   const [cards, me, templates] = await Promise.all([
     loadRaidCards(pastWindowStart(), session.discordId),
     db.user.findUnique({ where: { discordId: session.discordId }, select: { defaultCharacterId: true, characters: { select: { id: true, name: true, class: true, spec: true, raidRole: true, isMain: true, level: true, levelCheckedAt: true }, orderBy: [{ isMain: 'desc' }, { name: 'asc' }] } } }),
-    session.role === 'officer' ? loadActiveTemplates() : Promise.resolve([]),
+    schedules ? loadActiveTemplates() : Promise.resolve([]),
   ]);
+  // With no template the form only points to raid management, an officer page, so a Raid Lead isn't offered it.
+  const offerSchedule = schedules && (session.role === 'officer' || templates.length > 0);
 
   return (
     <div className="flex flex-col gap-6 px-4 pb-12 pt-8 md:px-12 md:pt-11">
@@ -67,7 +71,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Sea
         viewer={{ role: session.role, raidRole: (characterBrought({ user: me ?? { characters: [] } })?.raidRole.toLowerCase() as Role | undefined) ?? null, availabilitySubmitted: session.availabilitySubmitted }}
         characters={(me?.characters ?? []).map((c) => ({ id: c.id, name: c.name, wowClass: c.class.toLowerCase() as WowClass, spec: c.spec, role: c.raidRole.toLowerCase() as Role, isMain: c.isMain, level: freshLevel(c) }))}
         defaultCharacterId={me?.defaultCharacterId ?? null}
-        schedule={session.role === 'officer' ? { ...scheduleFrom(params), templates, lootOn: lootEnabled(), openUntilStart: openUntilStart() } : undefined}
+        schedule={offerSchedule ? { ...scheduleFrom(params), templates, lootOn: lootEnabled(), openUntilStart: openUntilStart() } : undefined}
       />
     </div>
   );

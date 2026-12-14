@@ -51,7 +51,7 @@ export type SortDir = 'asc' | 'desc';
 export type GroupBy = 'flat' | 'role' | 'class';
 
 /** Display order, highest first. */
-export const RANK_ORDER: Rank[] = ['officer', 'raider', 'trial', 'social'];
+export const RANK_ORDER: Rank[] = ['officer', 'raid_lead', 'raider', 'trial', 'social'];
 const ROLE_ORDER: Role[] = ['tank', 'healer', 'melee', 'ranged'];
 
 export function countActiveFilters(f: RosterFilters): number {

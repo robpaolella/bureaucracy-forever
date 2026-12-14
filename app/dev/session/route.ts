@@ -3,7 +3,7 @@ import { DEV_SESSION_COOKIE, DEV_SESSION_STATES, isDevSessionState } from '@/lib
 import { safeRedirect } from '@/lib/safe-redirect';
 
 /**
- * Dev-only session switcher: /dev/session?as=out|social|member|member-unsubmitted|officer&back=/
+ * Dev-only session switcher: /dev/session?as=out|social|member|member-unsubmitted|raid-lead|officer&back=/
  * Sets the stub cookie and bounces back. Returns 404 in production.
  */
 export function GET(request: NextRequest) {

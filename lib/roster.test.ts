@@ -93,6 +93,11 @@ describe('sortRoster', () => {
     expect(sortRoster(ROWS, 'rank', 'desc').map((r) => r.name)).toEqual(['Quorum', 'Addendum', 'Binder', 'Ledgerline', 'Redtape']);
   });
 
+  it('puts Raid Lead between Officer and Raider, and Trial below Raider', () => {
+    const rows = [row('Social', { rank: 'social' }), row('Trial', { rank: 'trial' }), row('Raider'), row('Lead', { rank: 'raid_lead' }), row('Officer', { rank: 'officer' })];
+    expect(sortRoster(rows, 'rank', 'asc').map((r) => r.name)).toEqual(['Officer', 'Lead', 'Raider', 'Trial', 'Social']);
+  });
+
   it('sorts by name, attendance and joined date with unknown attendance last', () => {
     expect(sortRoster(ROWS, 'name', 'asc').map((r) => r.name)).toEqual(['Addendum', 'Binder', 'Ledgerline', 'Quorum', 'Redtape']);
     expect(sortRoster(ROWS, 'attendance', 'desc').map((r) => r.name)).toEqual(['Ledgerline', 'Redtape', 'Binder', 'Quorum', 'Addendum']);

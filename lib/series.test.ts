@@ -73,7 +73,7 @@ describe('series occurrences', () => {
 
   it('names instances and knows the roster ranks', () => {
     expect(instanceName('Molten Core', new Date('2026-10-16T03:00:00.000Z'))).toBe('Molten Core — Thu Oct 15');
-    expect(isRosterRank('RAIDER') && isRosterRank('TRIAL') && isRosterRank('OFFICER')).toBe(true);
+    expect(isRosterRank('RAIDER') && isRosterRank('RAID_LEAD') && isRosterRank('TRIAL') && isRosterRank('OFFICER')).toBe(true);
     expect(isRosterRank('SOCIAL')).toBe(false);
   });
 

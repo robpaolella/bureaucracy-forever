@@ -2,7 +2,7 @@ import 'server-only';
 
 /**
  * The characters an officer can pick as a raid's core members (decision 12; design 613): every
- * Raider, Trial and Officer character, plus any already core, each with the notes the picker
+ * Raider, Raid Lead, Trial and Officer character, plus any already core, each with the notes the picker
  * shows. The notes mirror the warnings a save replies with (lib/core-list.ts), shown before saving.
  */
 import { coreCandidates, overlapWarnings, removalEffect, type CoreCandidate } from '@/lib/core-list';
@@ -22,7 +22,7 @@ export type CoreOption = {
   /** The owner's Discord name; one character per owner can be core. */
   member: string;
   userId: string;
-  rank: 'officer' | 'raider' | 'trial' | 'social';
+  rank: 'officer' | 'raid_lead' | 'raider' | 'trial' | 'social';
   /** Already on this raid's core list. */
   core: boolean;
   /** Its owner can still sign up for raids (a member or officer in the guild); a saved core that is not stays listed only so it can be unticked. */
@@ -66,7 +66,7 @@ export async function loadCoreOptions(raidId: string | null, when: { startsAt: D
   if (seriesId && !series) return null;
   const coreIds = [...(raid?.core.map((c) => c.characterId) ?? []), ...(series?.core.map((c) => c.characterId) ?? [])];
   const found = await db.character.findMany({
-    where: { OR: [{ user: { rank: { in: ['RAIDER', 'TRIAL', 'OFFICER'] }, role: { not: 'SOCIAL' }, inGuild: true } }, { id: { in: coreIds } }] },
+    where: { OR: [{ user: { rank: { in: ['RAIDER', 'RAID_LEAD', 'TRIAL', 'OFFICER'] }, role: { not: 'SOCIAL' }, inGuild: true } }, { id: { in: coreIds } }] },
     select: { id: true, name: true, userId: true, class: true, spec: true, raidRole: true, user: { select: { discordName: true, rank: true, role: true, inGuild: true } } },
     orderBy: { name: 'asc' },
   });
@@ -89,7 +89,7 @@ export async function loadCoreOptions(raidId: string | null, when: { startsAt: D
       role: hold.role as Role,
       member: c.user.discordName,
       userId: c.userId,
-      rank: isRaider(c.user.rank) ? (c.user.rank.toLowerCase() as 'officer' | 'raider' | 'trial') : 'social',
+      rank: isRaider(c.user.rank) ? (c.user.rank.toLowerCase() as 'officer' | 'raid_lead' | 'raider' | 'trial') : 'social',
       core: isCore,
       eligible,
       removalMovesToStandby: isCore && row !== null && holdState(hold, row) === 'answered' && removalEffect(hold, row) === 'standby',

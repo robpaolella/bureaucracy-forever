@@ -5,8 +5,10 @@ import { db } from '@/lib/db';
 import { addAlt, queueClassSync } from '@/lib/characters';
 import { Prisma } from '@/lib/generated/prisma/client';
 import { setRankFromWeb } from '@/lib/roles-sync';
-import { OFFICER_RANK_ERROR } from '@/content/roster-editor';
+import { OFFICER_RANK_ERROR, RAID_LEAD_RANK_ERROR } from '@/content/roster-editor';
+import { raidLeadConfigured } from '@/lib/rank-rules';
 import { parseCharacterInput } from '@/lib/roster-edit';
+import { canScheduleRaids } from '@/lib/raid-lead';
 import { getSession } from '@/lib/session';
 import { toPrismaCharacter } from './fields';
 
@@ -16,14 +18,16 @@ const NO_STORE = { 'Cache-Control': 'private, no-store' };
  * GET /api/roster — the characters an officer can pick as a raid's core members, with their notes
  * (lib/core-options.ts). `?raidId=` reads that raid's core list, lock-in and sign-ups; `?startsAt=`
  * (ISO) and `?durationMin=` set the time the overlap check uses, for a raid not saved yet. `?seriesId=` adds that series' saved
- * core characters, even ones that can no longer sign up, so the form can untick them.
+ * core characters, even ones that can no longer sign up, so the form can untick them. A Raid Lead
+ * may read it only for a raid not saved yet, the one they are scheduling.
  */
 export async function GET(request: Request) {
   const session = await getSession();
   if (!session) return NextResponse.json({ error: 'Log in first.' }, { status: 401, headers: NO_STORE });
-  if (session.role !== 'officer') return NextResponse.json({ error: 'Officers pick core members.' }, { status: 403, headers: NO_STORE });
-
   const params = new URL(request.url).searchParams;
+  const scheduling = !params.get('raidId') && !params.get('seriesId');
+  if (session.role !== 'officer' && !(scheduling && await canScheduleRaids(session))) return NextResponse.json({ error: 'Officers pick core members.' }, { status: 403, headers: NO_STORE });
+
   const startsAt = new Date(params.get('startsAt') ?? '');
   const durationMin = Number(params.get('durationMin'));
   const when = !Number.isNaN(startsAt.getTime()) && Number.isInteger(durationMin) && durationMin > 0 ? { startsAt, durationMin } : null;
@@ -54,6 +58,9 @@ export async function POST(request: Request) {
   const parsed = parseCharacterInput(b);
   if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: 400, headers: NO_STORE });
   if (parsed.value.rank === 'officer') return NextResponse.json({ error: OFFICER_RANK_ERROR }, { status: 400, headers: NO_STORE });
+  if (parsed.value.rank === 'raid_lead' && !raidLeadConfigured() && (await db.user.findUnique({ where: { id: userId }, select: { rank: true } }))?.rank !== 'RAID_LEAD') {
+    return NextResponse.json({ error: RAID_LEAD_RANK_ERROR }, { status: 400, headers: NO_STORE });
+  }
 
   try {
     // Check and create in one serializable transaction so two officers cannot both give

@@ -8,11 +8,11 @@ import { compositionRole, COMPOSITION_ROLES, type CompositionRole, type Role, ty
 import type { Composition, RaidResponse } from '@/lib/raids';
 import type { Standing } from '@/lib/signup-rules';
 
-export type Rank = 'OFFICER' | 'RAIDER' | 'TRIAL' | 'SOCIAL';
+export type Rank = 'OFFICER' | 'RAID_LEAD' | 'RAIDER' | 'TRIAL' | 'SOCIAL';
 
-/** Raider, Trial and Officer ranks are raiders; every other member who can answer is a social. */
+/** Raider, Raid Lead, Trial and Officer ranks are raiders; every other member who can answer is a social. */
 export function isRaider(rank: Rank | null): boolean {
-  return rank === 'RAIDER' || rank === 'TRIAL' || rank === 'OFFICER';
+  return rank === 'RAIDER' || rank === 'RAID_LEAD' || rank === 'TRIAL' || rank === 'OFFICER';
 }
 
 /**

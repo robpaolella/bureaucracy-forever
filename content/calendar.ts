@@ -64,7 +64,7 @@ export const CORE_PICKER = {
   loading: 'Loading the roster…',
   loadFailed: "Couldn't load the roster — close this and try again.",
   windowTitle: (plural: string) => `Core ${plural}`,
-  windowHint: 'Raiders, Trials and Officers. One character per member.',
+  windowHint: 'Raiders, Raid Leads, Trials and Officers. One character per member.',
   filterLabel: (plural: string) => `Filter ${plural}`,
   filterPlaceholder: 'Filter by character or member',
   noMatch: (role: string, query: string) => `No ${role} matches “${query}”.`,
@@ -76,7 +76,7 @@ export const CORE_PICKER = {
   keep: 'Keep',
   remove: 'Remove',
   roles: { tank: { plural: 'Tanks', singular: 'Tank' }, healer: { plural: 'Healers', singular: 'Healer' }, dps: { plural: 'DPS', singular: 'DPS' } },
-  ranks: { officer: 'Officer', raider: 'Raider', trial: 'Trial', social: 'Social' },
+  ranks: { officer: 'Officer', raid_lead: 'Raid Lead', raider: 'Raider', trial: 'Trial', social: 'Social' },
 };
 
 export function scheduledToast(name: string, weekday: string): string {

@@ -12,7 +12,7 @@ export type Addable = { id: string; name: string; rank: string };
 
 type Props = {
   raidId: string;
-  /** Raiders, Trials and Officers with no answer on the raid, by name; shown once Manage sign-ups is on. */
+  /** Raiders, Raid Leads, Trials and Officers with no answer on the raid, by name; shown once Manage sign-ups is on. */
   members: Addable[];
 };
 
