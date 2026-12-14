@@ -544,7 +544,9 @@ officer action for another member, and carries no character or role choice.
 
 - The link is resolved and both nights are locked by id in ascending order and re-read in one
   database transaction (§7, Both nights). If the requested raid is gone, 404 `{ error }`;
-  if it exists but is no longer linked, 409 `{ reason: "not_linked", error: "These raids are no longer linked. Answer for this night on its raid post." }`, with nothing changed.
+  if it exists but is no longer linked, 409
+  `{ reason: "These raids are no longer linked. Answer for this night on its raid post." }`,
+  with nothing changed. As for the other `/respond` 409s, the bot shows `reason` verbatim.
 - Each night independently gets Accept by today's member rules. An existing answer keeps that
   night's saved character and chosen role; an already accepted night is unchanged. A night
   with no answer yet uses the ordinary first-Accept character rule (active core character,
@@ -811,7 +813,8 @@ colour instead of tags. The site-facing contract is identical: payloads, the ack
 message, `Raid.discordThreadId` the thread).
 
 **Keeping linked posts current (new, 810).** Whenever a night's open state or date changes,
-queue exactly one `raid.update` for the other night in the **same transaction** as that change:
+queue exactly one `raid.update` for the other night in the **same transaction** as that change
+(reuse its update if a both-nights edit already queues it, rather than adding a duplicate):
 when tick locks it (or closes it), an edit moves or reopens it, it is cancelled, restored or
 deleted. Unlinked raids queue none. On deletion, capture the other id before removing the
 link, then queue its update so its post becomes an ordinary raid post. The changed night
@@ -1587,7 +1590,8 @@ accepted, roster or stand-by).
   survives a restart, and sends `{ discordId, response: "ACCEPT", bothNights: true }` to that
   raid's `/respond`, keyed by the interaction id. Every re-render uses the latest API block;
   false, null or missing means no button. A stale click still goes to the site, which may
-  return a partial save or the missing-link refusal (§4).
+  return a partial save or the missing-link refusal (§4). For the latter, show `reason`
+  verbatim: "These raids are no longer linked. Answer for this night on its raid post."
   - Reply ephemerally, one line per `results` item in the site's order. Saved:
     "<name>: You're set to Accept. <placement>"; unchanged:
     "<name>: You're already set to Accept. <placement>". Omit a null placement, otherwise
