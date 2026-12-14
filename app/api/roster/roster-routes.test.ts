@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   session: vi.fn(), findUnique: vi.fn(), findFirst: vi.fn(), create: vi.fn(), update: vi.fn(),
@@ -238,7 +238,8 @@ it('GET answers 404 for a raid that does not exist', async () => {
 });
 
 describe('Raid Lead (#802)', () => {
-  beforeEach(() => { vi.unstubAllEnvs(); });
+  beforeEach(() => { vi.stubEnv('DISCORD_ROLE_RAID_LEAD', '123'); });
+  afterEach(() => vi.unstubAllEnvs());
 
   it('GET gives a Raid Lead the core options for a raid being scheduled, and nothing for a saved raid or series', async () => {
     mocks.session.mockResolvedValue({ role: 'member', discordId: 'lead' });
@@ -250,6 +251,18 @@ describe('Raid Lead (#802)', () => {
     expect((await get('?raidId=r1')).status).toBe(403);
     expect((await get('?seriesId=s1')).status).toBe(403);
     expect(mocks.coreOptions).not.toHaveBeenCalled();
+  });
+
+  it('without the setting denies a Raid Lead scheduling options but preserves officer access', async () => {
+    vi.stubEnv('DISCORD_ROLE_RAID_LEAD', '');
+    mocks.session.mockResolvedValue({ role: 'member', discordId: 'lead' });
+    mocks.dbUser.mockResolvedValue({ rank: 'RAID_LEAD', inGuild: true });
+    expect((await get()).status).toBe(403);
+    expect(mocks.coreOptions).not.toHaveBeenCalled();
+    expect(mocks.dbUser).not.toHaveBeenCalled();
+    mocks.session.mockResolvedValue({ role: 'officer', discordId: 'officer' });
+    mocks.coreOptions.mockResolvedValue({ characters: [], lockInHours: null });
+    expect((await get()).status).toBe(200);
   });
 
   it('GET refuses a Raider the core options for a raid being scheduled', async () => {
