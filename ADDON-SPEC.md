@@ -1178,8 +1178,9 @@ unchanged. A line is limited to 255 characters. Two formats exist, by add-on ver
   255; with no machine part to keep, a line that still cannot fit is not posted, and the
   award is still saved and uploads (9.1a).
 - **Route (d), provisional.** The add-on's route probe found no live route for the code:
-  printed, whispered and channel lines reach `WoWChatLog.txt` only later (at logout at
-  the latest), so a helper cannot read them while the game runs
+  printed text is never written to `WoWChatLog.txt`, even after logout, and whispered and
+  channel lines reach it only later (at logout at the latest), so a helper cannot read
+  any of them while the game runs
   (https://github.com/robpaolella/bureaucracy-forever-addon/issues/276). That holds
   until the 2.0.0 raid test
   (https://github.com/robpaolella/bureaucracy-forever-addon/issues/237). If a raid's chat
