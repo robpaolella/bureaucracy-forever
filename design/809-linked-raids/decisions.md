@@ -90,3 +90,8 @@ None affecting the approved scope.
 Merged folder/revision is the feature authority; DESIGN.md/live site govern site-wide
 look. Reconcile issues and paused branches in prep before marking ready. Without a
 conductor, the design session owns that follow-up. Later revisions use new issues/PRs.
+
+Raid page people: the host snapshot predates
+https://github.com/robpaolella/bureaucracy-forever/pull/827 (merged into the base after
+approval), so its roster rows show Discord names. How people are named is not part of
+this design; builds follow #827 (character name, Discord name underneath).
