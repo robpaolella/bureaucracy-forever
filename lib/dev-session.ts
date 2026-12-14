@@ -7,7 +7,7 @@
 import type { Session } from '@/lib/session';
 
 export const DEV_SESSION_COOKIE = 'dev-session';
-export const DEV_SESSION_STATES = ['out', 'social', 'member', 'member-unsubmitted', 'officer'] as const;
+export const DEV_SESSION_STATES = ['out', 'social', 'member', 'member-unsubmitted', 'raid-lead', 'officer'] as const;
 export type DevSessionState = (typeof DEV_SESSION_STATES)[number];
 
 const STUBS: Record<Exclude<DevSessionState, 'out'>, Session> = {
@@ -43,6 +43,19 @@ const STUBS: Record<Exclude<DevSessionState, 'out'>, Session> = {
     wowClass: 'priest',
     rank: 'raider',
     availabilitySubmitted: false,
+    pendingApplications: 0,
+    loot: false,
+  },
+  // A Guild Member whose seeded rank is Raid Lead: Paperclip (i=3). Access stays `member`; the
+  // calendar's Schedule raid reads the stored rank, so the matching seeded row is what counts.
+  'raid-lead': {
+    discordId: '100000000010023757',
+    role: 'member',
+    templateAdmin: false,
+    name: 'Paperclip',
+    wowClass: 'priest',
+    rank: 'raid_lead',
+    availabilitySubmitted: true,
     pendingApplications: 0,
     loot: false,
   },

@@ -3,7 +3,7 @@
 import { useState, type FormEvent } from 'react';
 import { Button, Field, Input, Select } from '@/components/ui';
 import { CLASS_COLORS, CLASSES, ROLE_LABELS, type WowClass } from '@/lib/design/class-colors';
-import { parseCharacterInput, RANK_LABEL, RANKS, reconcileCharacter, rolesFor, specsFor, splitName, type CharacterInput } from '@/lib/roster-edit';
+import { editableRanks, parseCharacterInput, RANK_LABEL, reconcileCharacter, rolesFor, specsFor, splitName, type CharacterInput } from '@/lib/roster-edit';
 import { EDITOR } from '@/content/roster-editor';
 
 type Props = {
@@ -14,6 +14,8 @@ type Props = {
   onCancel: () => void;
   /** Alts take their member's rank, so their form does not show a rank picker. */
   showRank?: boolean;
+  /** Whether Raid Lead may be picked (its Discord role is set up). */
+  raidLead?: boolean;
   /** Editing an existing character offers removal; adding one does not. */
   onRemove?: () => void;
   /** Editing an alt offers promotion to the member's main character. */
@@ -27,7 +29,7 @@ type Props = {
  * (narrowed by class), raid role (narrowed by spec) and rank. Changing the class or spec keeps the other fields valid rather than letting
  * the form submit a combination the route would refuse.
  */
-export function CharacterForm({ initial, submitLabel, onSubmit, onCancel, showRank = true, onRemove, onMakeMain, classHint }: Props) {
+export function CharacterForm({ initial, submitLabel, onSubmit, onCancel, showRank = true, raidLead = false, onRemove, onMakeMain, classHint }: Props) {
   const [input, setInput] = useState(initial);
   const [names, setNames] = useState(() => splitName(initial.name));
   const [error, setError] = useState<string | null>(null);
@@ -89,7 +91,7 @@ export function CharacterForm({ initial, submitLabel, onSubmit, onCancel, showRa
           (initial.rank === 'officer' ? (
             <Select label={EDITOR.rank} options={[{ value: 'officer', label: RANK_LABEL.officer }]} value="officer" disabled hint={EDITOR.officerRank} onChange={() => undefined} />
           ) : (
-            <Select label={EDITOR.rank} options={RANKS.filter((r) => r !== 'officer').map((r) => ({ value: r, label: RANK_LABEL[r] }))} value={input.rank} onChange={(e) => update({ rank: e.target.value as CharacterInput['rank'] })} />
+            <Select label={EDITOR.rank} options={editableRanks(raidLead, initial.rank).map((r) => ({ value: r, label: RANK_LABEL[r] }))} value={input.rank} onChange={(e) => update({ rank: e.target.value as CharacterInput['rank'] })} />
           ))}
       </div>
       {error && (

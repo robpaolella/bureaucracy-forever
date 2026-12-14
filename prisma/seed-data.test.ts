@@ -26,7 +26,7 @@ describe('roster', () => {
     for (const m of roster) {
       if (m.rank === 'OFFICER') expect(m.role).toBe('OFFICER');
       if (m.rank === 'SOCIAL') expect(m.role).toBe('SOCIAL');
-      if (m.rank === 'RAIDER' || m.rank === 'TRIAL') expect(m.role).toBe('MEMBER');
+      if (m.rank === 'RAIDER' || m.rank === 'RAID_LEAD' || m.rank === 'TRIAL') expect(m.role).toBe('MEMBER');
     }
   });
 

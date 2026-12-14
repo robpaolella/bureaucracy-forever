@@ -44,7 +44,7 @@ export type TickCounts = {
   levelsRefreshed: number;
 };
 
-/** Users on the roster (SYNC-SPEC §3): in the guild with rank RAIDER, TRIAL or OFFICER. Rank alone decides; a main is not required. */
+/** Users on the roster (SYNC-SPEC §3): in the guild with rank RAIDER, RAID_LEAD, TRIAL or OFFICER. Rank alone decides; a main is not required. */
 export async function rosterUserIds(): Promise<string[]> {
   const users = await db.user.findMany({ where: { inGuild: true }, select: { id: true, rank: true } });
   return users.filter((u) => isRosterRank(u.rank)).map((u) => u.id);

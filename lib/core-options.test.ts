@@ -51,6 +51,14 @@ describe('loadCoreOptions for a series', () => {
     expect(mira).toMatchObject({ id: 'mira', eligible: true, notes: [] });
   });
 
+  it('offers a Raid Lead\'s character as a raider\'s, labelled Raid Lead', async () => {
+    mocks.series.mockResolvedValue({ core: [] });
+    mocks.characters.mockResolvedValue([found('lead', 'Lead Member', { rank: 'RAID_LEAD' })]);
+    const options = await loadCoreOptions(null, null, 's1');
+    expect(mocks.characters.mock.calls[0][0].where.OR[0].user.rank.in).toContain('RAID_LEAD');
+    expect(options!.characters[0]).toMatchObject({ id: 'lead', rank: 'raid_lead', eligible: true });
+  });
+
   it('answers null for a series that does not exist', async () => {
     mocks.series.mockResolvedValue(null);
     expect(await loadCoreOptions(null, null, 'nope')).toBeNull();

@@ -141,10 +141,10 @@ export function splitStanding(rows: DetailRow[]): Split {
   };
 }
 
-const RANK_LABEL: Record<string, string> = { RAIDER: 'Raider', TRIAL: 'Trial', OFFICER: 'Officer' };
+const RANK_LABEL: Record<string, string> = { RAID_LEAD: 'Raid Lead', RAIDER: 'Raider', TRIAL: 'Trial', OFFICER: 'Officer' };
 
 /**
- * Who "Add someone" offers (SYNC-SPEC §9.5): in-guild Raiders, Trials and Officers who are on none
+ * Who "Add someone" offers (SYNC-SPEC §9.5): in-guild Raiders, Raid Leads, Trials and Officers who are on none
  * of the raid's lists, meaning no answer and no core slot (a stale unanswered row counts as none),
  * by name. `members` is already limited to the guild's roster ranks and Guild Members.
  */

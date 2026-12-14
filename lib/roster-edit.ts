@@ -6,8 +6,16 @@
 import type { Rank } from '@/components/ui/Badges';
 import { CLASSES, SPECS, type Role, type WowClass } from '@/lib/design/class-colors';
 
-export const RANKS: readonly Rank[] = ['officer', 'raider', 'trial', 'social'];
-export const RANK_LABEL: Record<Rank, string> = { officer: 'Officer', raider: 'Raider', trial: 'Trial', social: 'Social' };
+export const RANKS: readonly Rank[] = ['officer', 'raid_lead', 'raider', 'trial', 'social'];
+export const RANK_LABEL: Record<Rank, string> = { officer: 'Officer', raid_lead: 'Raid Lead', raider: 'Raider', trial: 'Trial', social: 'Social' };
+
+/**
+ * The ranks an officer can pick for a member now at `current`. Officer comes from Discord alone.
+ * Raid Lead needs its Discord role set up (`raidLead`), unless the member already holds it.
+ */
+export function editableRanks(raidLead: boolean, current: Rank): Rank[] {
+  return RANKS.filter((r) => r !== 'officer' && (r !== 'raid_lead' || raidLead || current === 'raid_lead'));
+}
 
 export type CharacterInput = {
   name: string;

@@ -17,7 +17,7 @@ type Props = {
   onScheduled: (raid: Created) => void;
 };
 
-/** The schedule form in a modal, posting to /api/raids. Officers only reach it. */
+/** The schedule form in a modal, posting to /api/raids. Officers and Raid Leads reach it. */
 export function ScheduleRaidModal({ open, initial, templates, lootOn, openUntilStart, onClose, onScheduled }: Props) {
   async function submit(input: RaidInput): Promise<string | null> {
     try {
