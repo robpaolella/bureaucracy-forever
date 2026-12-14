@@ -1,7 +1,7 @@
 # Design decisions: linked raid nights
 
 - Design issue: https://github.com/robpaolella/bureaucracy-forever/issues/809; covered build issues: 815, 816, 817, 818
-- Revision: 1; replaces: none (or merged folder/revision)
+- Revision: 1; replaces: none
 - Maker: anthropic/claude-opus-5-5
 
 ## Interview answers (Robert, this tab, 2026-12-14)
@@ -11,9 +11,9 @@
 4. Raid week: lockouts reset Tuesday 7:00 AM guild time; a follow-up night must be in the same raid week. The reset follows daylight saving: "It's always going to be 7:00 AM but of course 7:00 AM technically moves based on DST, but it will still always be 7."
 
 ## Choice and approval
-Chosen version and why. When versions differed on more than one independent decision,
-Robert's pick for each, asked as its own numbered question; the chosen version combines
-them, even if no single version had all of them:
+Chosen: **version b, "pair as one"**, unchanged except the Edit raid wording Robert asked for
+(Comments below) and one layout fix (below). Robert picked b on every decision that split
+the versions:
 
 | # | Decision | Options (version) | Robert's pick and why |
 | --- | --- | --- | --- |
@@ -22,22 +22,34 @@ them, even if no single version had all of them:
 | 7 | Raid page: Accept both nights placement | a: own line under Accept / Tentative / Absent; b: beside them | **b** (same message). I had recommended a. |
 | 8 | Edit raid: Both nights / This night only | a: appears after a shared field changes, after the core picker; b: always at the top | **b** (same message), as recommended. |
 
-Robert's exact confirmation and date/reference authorizing the
-PR. Design PR: use the linked PR on the design issue once created; the session adds
-that link there after opening it. Only Robert merging that PR approves it for building;
-chat approval, a critique PASS and a closed/unmerged PR do not.
+Robert's confirmation, this tab, 2026-12-14: "9. Drop A. 10. Approved." In his own repo,
+"approved" is also the go-ahead to merge the design PR once ship's checks and review pass.
+The Design PR link goes on the design issue (`## Design PR`).
+
+Layout fix after approval, no design change: at 390 the follow-up night's Date and Start
+fields in Schedule a raid were too narrow and cut off the date ("12/15/202"). They now stack
+on phones and sit side by side from 640px (`grid-cols-1 sm:grid-cols-2`). Checked
+schedule-pair, schedule-early and schedule-week at 390 and 1440 before the final captures.
 
 ## Alternatives
 | Version | What differs / why rejected or chosen | Only this version had (lost) | Robert's OK to drop | Evidence |
 | --- | --- | --- | --- | --- |
-| a | <reason> | <features no kept version has, or none> | <his words, date/reference> | [All-version manifest](screenshots/all/manifest.json) and named images |
+| a "linked rows" | Left out: Robert chose b on decisions 5–8 | Each night as its own calendar row with "Night 1 of 2 · Next night: …"; the same link line on the raid page instead of the date buttons; Accept both nights on its own line under the answer buttons; Edit raid's choice appearing only after a shared field changes | "9. Drop A.", this tab, 2026-12-14 | [All-version manifest](screenshots/all/manifest.json), `a-*.png` |
+| b "pair as one" | Chosen; became `index.html` | — | — | `b-*.png` in screenshots/all; [approved manifest](screenshots/approved/manifest.json) |
 
 A version is removed, replaced or left out at freeze only after Robert confirms what it
 alone had can go.
 
-All-version captures were completed and inspected before pruning versions/. Approved
-state × theme × width evidence: [manifest](screenshots/approved/manifest.json).
-Record actual counts, inspected image paths, offline proof and any capture limitations.
+All-version captures (152: 2 versions × 38 states × default × 390/1440) were taken after
+the layout fix, every one inspected, the manifest checked complete, then copied to
+`screenshots/all/` before `versions/` was removed. Approved captures (76: 38 states ×
+default × 390/1440) are in `screenshots/approved/`; all 76 are byte-identical to the
+inspected `b-*` images. Offline proof of `index.html`: fresh named browser session, file
+opened from disk, network Offline, reopened, State changed through edit-open (question
+shown) to cal-one, Accept both nights clicked (cal-result; URL, `data-state` and
+`data-theme` agreed), screenshots at 390 and 1440; requests by type: 1 `file:` document,
+3 `data:` images, 3 `data:` fonts, nothing else (`/tmp/d809-offline-61xljM`). The CLI's
+known screenshot warning under network emulation appeared; the files exist and open.
 
 ## Independent critique
 - Maker: anthropic/claude-opus-5-5. Reviewer: openai/gpt-5.6-terra, thinking medium
@@ -69,12 +81,10 @@ Record actual counts, inspected image paths, offline proof and any capture limit
 | herdr, Robert, 2026-12-14 | Edit raid scope box (both versions) | Change "This raid has two nights: Tuesday, Dec 15 and Thursday, Dec 17. Date and start time change on this night only." to more explicitly ask whether to change both events or just this one. | Visible question as the fieldset legend: "Make these changes to both nights, or just this one?"; line under it "This raid runs on two nights: Tuesday, Dec 15 and Thursday, Dec 17."; the date/start rule moved to the Both nights hint, "Date and start time still change on this night only." "Nights" kept as the site's word for a raid's dates. Checked edit-open, edit-changed, edit-order-error at 390 and 1440 (`/tmp/d809-word-JbiXSB`); synced. | Done, 2026-12-14 |
 
 ## Experiment
-None, or Robert's permission, question, branch/preview, chosen behaviour, rejected
-attempts, static-version updates and unmerged/closed experiment PR. Code reuse: forbidden
-unless specific parts are explicitly authorized here. Keep the branch as a primary source.
+None.
 
 ## Open items
-None affecting the approved scope. Preserve any deferred, out-of-scope questions explicitly.
+None affecting the approved scope.
 
 ## Build handoff
 Merged folder/revision is the feature authority; DESIGN.md/live site govern site-wide

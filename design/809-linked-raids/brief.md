@@ -89,7 +89,8 @@ reuse the existing button pending state and error toasts.
 - Evidence: `/tmp/verify-guild-8br9sL` — `launch.txt` Doctor PASS, `cleanup.txt` Cleanup
   PASS, live and offline PNGs at 390 and 1440 for each host, `offline-network.txt` shows
   only file and data: requests. Site stopped and network disabled for the offline check.
-- Host parts used:
+- The six host snapshots (`hosts/`) were removed at freeze; the approved `index.html` carries
+  every part it needs, and its own offline proof is in `decisions.md`. Host parts used:
   - `hosts/raid-officer.html`, `hosts/raid-member.html`: raid head
     `main section.flex.flex-col.gap-4.md:flex-row` (title, time `span.tabular`, answer
     radiogroup), roster lists; captured dialogs stripped.
@@ -116,5 +117,4 @@ window; a cancelled or finished partner stays linked and marked; "Absent" on the
 None.
 
 ## Open decisions
-Asked once Robert has seen the versions: calendar pair (rows vs one card), partner on the
-raid page (line vs switcher), Accept both nights placement, Edit raid choice placement.
+None. Robert picked version b on all four (5–8) and approved it; see `decisions.md`.
