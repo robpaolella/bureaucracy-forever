@@ -49,7 +49,7 @@ export function SiteHeader() {
                 )}
               </NavGroup>
             )}
-            {officer && (
+            {(officer || session?.officerAccess) && (
               <NavGroup
                 label="Officers"
                 tone="officer"
@@ -77,9 +77,9 @@ export function SiteHeader() {
                     <NavLink href={OFFICER_LINKS.lootTables.href} variant="menu">
                       {OFFICER_LINKS.lootTables.label}
                     </NavLink>
-                    <NavLink href={OFFICER_LINKS.addon.href} variant="menu">
+                    {officer && <NavLink href={OFFICER_LINKS.addon.href} variant="menu">
                       {OFFICER_LINKS.addon.label}
-                    </NavLink>
+                    </NavLink>}
                   </>
                 )}
               </NavGroup>

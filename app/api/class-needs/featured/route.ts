@@ -4,6 +4,7 @@ import { parseFeatureInput } from '@/lib/class-needs';
 import { CLASS_NEEDS_TAG } from '@/lib/class-needs-data';
 import { db } from '@/lib/db';
 import { getSession } from '@/lib/session';
+import { canAccessOfficerArea } from '@/lib/raid-lead';
 
 const NO_STORE = { 'Cache-Control': 'private, no-store' };
 
@@ -15,7 +16,7 @@ const NO_STORE = { 'Cache-Control': 'private, no-store' };
 export async function PUT(request: Request) {
   const session = await getSession();
   if (!session) return NextResponse.json({ error: 'Log in first.' }, { status: 401, headers: NO_STORE });
-  if (session.role !== 'officer') return NextResponse.json({ error: 'Officers edit class needs.' }, { status: 403, headers: NO_STORE });
+  if (!(await canAccessOfficerArea(session))) return NextResponse.json({ error: 'Officers edit class needs.' }, { status: 403, headers: NO_STORE });
 
   const parsed = parseFeatureInput(await request.json().catch(() => null));
   if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: 400, headers: NO_STORE });

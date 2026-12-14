@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import { MEMBER_LINKS } from '@/lib/nav';
-const m = vi.hoisted(() => ({ session: null as null | { role: string; loot: boolean; name: string; pendingApplications: number; availabilitySubmitted: boolean } }));
+const m = vi.hoisted(() => ({ session: null as null | { role: string; loot: boolean; name: string; pendingApplications: number; availabilitySubmitted: boolean; officerAccess?: boolean } }));
 vi.mock('./SiteSessionProvider', () => ({ useSiteSession: () => ({ session: m.session }) }));
 vi.mock('next/navigation', () => ({ usePathname: () => '/' }));
 vi.mock('@/app/actions/auth', () => ({ signOutAction: vi.fn() }));
@@ -21,6 +21,19 @@ it('shows a signed-in social no Members menu or link in either menu', () => {
   // Still signed in: the header keeps their name, the drawer its Log out.
   expect(renderToStaticMarkup(<SiteHeader />)).toContain('Sample');
   expect(renderToStaticMarkup(<MobileNav />)).toContain('Log out');
+});
+
+it.each([
+  ['officer', true, true], ['member', true, true], ['member', false, false], ['social', false, false],
+])('officer links for %s with stored access %s', (role, officerAccess, shown) => {
+  m.session = { ...session(role), officerAccess };
+  for (const Component of [SiteHeader, MobileNav]) {
+    const html = renderToStaticMarkup(<Component />);
+    for (const path of ['applications', 'availability', 'needs', 'raids', 'roster', 'loot']) {
+      expect(html.includes(`href="/officers/${path}"`)).toBe(shown);
+    }
+    expect(html.includes('href="/officers/addon"')).toBe(role === 'officer');
+  }
 });
 
 it.each(['member', 'officer'])('keeps every Members link for a %s', (role) => {

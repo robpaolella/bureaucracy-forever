@@ -6,7 +6,7 @@ import type { Role } from '@/lib/session';
  *
  *   a loot route while LOOT_ENABLED is off  → 404, logged in or not
  *   logged out                              → redirect to /login?back=<path>
- *   /officers without officer role          → 404 (not 403: do not confirm the route exists)
+ *   /officers without member/officer role   → 404; pages check the stored Raid Lead rank
  *   /members as social                      → 404 (the Members area is for Guild Members only)
  *   otherwise                               → pass through
  *
@@ -54,7 +54,7 @@ export function gateDecision(pathname: string, search: string, role: Role | null
     const params = new URLSearchParams({ back: pathname + search });
     return { kind: 'redirect', to: `/login?${params.toString()}` };
   }
-  if (/^\/officers(\/|$)/.test(pathname) && role !== 'officer') return { kind: 'notFound' };
+  if (/^\/officers(\/|$)/.test(pathname) && role !== 'officer' && role !== 'member') return { kind: 'notFound' };
   if (role === 'social' && MEMBER_ONLY.test(pathname)) return { kind: 'notFound' };
   return { kind: 'next' };
 }

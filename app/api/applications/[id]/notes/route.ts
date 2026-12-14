@@ -3,6 +3,7 @@ import { parseNote } from '@/lib/applications-decide';
 import { db } from '@/lib/db';
 import { enqueue } from '@/lib/outbox';
 import { getSession } from '@/lib/session';
+import { canAccessOfficerArea } from '@/lib/raid-lead';
 import { ensureUser } from '@/lib/users';
 
 const NO_STORE = { 'Cache-Control': 'private, no-store' };
@@ -11,7 +12,7 @@ const NO_STORE = { 'Cache-Control': 'private, no-store' };
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const session = await getSession();
   if (!session) return NextResponse.json({ error: 'Log in first.' }, { status: 401, headers: NO_STORE });
-  if (session.role !== 'officer') return NextResponse.json({ error: 'Officers write notes.' }, { status: 403, headers: NO_STORE });
+  if (!(await canAccessOfficerArea(session))) return NextResponse.json({ error: 'Officers write notes.' }, { status: 403, headers: NO_STORE });
 
   const parsed = parseNote(await request.json().catch(() => null));
   if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: 400, headers: NO_STORE });

@@ -7,6 +7,7 @@ import { db } from '@/lib/db';
 import type { Role, WowClass } from '@/lib/design/class-colors';
 import { raidLeadConfigured } from '@/lib/rank-rules';
 import { getSession } from '@/lib/session';
+import { canAccessOfficerArea } from '@/lib/raid-lead';
 import { ROSTER_EDITOR_HEAD } from '@/content/roster-editor';
 
 export const metadata: Metadata = {
@@ -16,11 +17,11 @@ export const metadata: Metadata = {
 
 /**
  * The officer roster editor: everyone in the guild on Discord with their main and rank. The
- * proxy already 404s non-officers on /officers; the check here guards direct renders.
+ * page checks the stored Raid Lead rank; the proxy only knows the Discord access role.
  */
 export default async function RosterEditorPage() {
   const session = await getSession();
-  if (!session || session.role !== 'officer') notFound();
+  if (!session || !(await canAccessOfficerArea(session))) notFound();
 
   const users = await db.user.findMany({
     where: { inGuild: true, role: { in: ['MEMBER', 'OFFICER'] } },

@@ -6,9 +6,9 @@ import type { ApplicationDetail, NoteEntry } from '@/lib/applications-data';
 import { ApplicationView } from './ApplicationView';
 
 vi.mock('server-only', () => ({}));
-vi.mock('./InterviewCard', () => ({ InterviewCard: () => null }));
-vi.mock('./DecisionBar', () => ({ DecisionBar: () => null }));
-vi.mock('./NoteComposer', () => ({ NoteComposer: () => null }));
+vi.mock('./InterviewCard', () => ({ InterviewCard: () => <div>Interview summary</div> }));
+vi.mock('./DecisionBar', () => ({ DecisionBar: () => <div><button>Accept</button><button>Decline</button></div> }));
+vi.mock('./NoteComposer', () => ({ NoteComposer: () => <textarea aria-label="Add a note" /> }));
 
 type Msg = Extract<NoteEntry, { kind: 'message' }>;
 const msg = (o: Partial<Msg>): Msg => ({ kind: 'message', id: 'm', author: 'Thrall', authorClass: 'shaman', body: 'hello', mentions: null, createdAt: '2026-10-12T01:00:00.000Z', direction: 'from', marker: null, attachmentCount: 0, attachmentUrl: null, ...o });
@@ -21,6 +21,14 @@ let root: Root, host: HTMLDivElement;
 beforeEach(() => { vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
 const render = async (notes: NoteEntry[]) => { await act(async () => root.render(<ApplicationView app={{ ...base, notes }} now="2026-10-13T00:00:00.000Z" />)); return host.textContent ?? ''; };
+
+it.each([false, true])('only renders decisions with explicit officer permission (%s)', async (canDecide) => {
+  await act(async () => root.render(<ApplicationView app={{ ...base, interview: { status: 'BOOKED' } as ApplicationDetail['interview'] }} now="2026-12-14" canDecide={canDecide} />));
+  expect(host.textContent?.includes('Accept')).toBe(canDecide);
+  expect(host.textContent?.includes('Decline')).toBe(canDecide);
+  expect(host.textContent).toContain('Interview summary');
+  expect(host.querySelector('textarea[aria-label="Add a note"]')).not.toBeNull();
+});
 
 describe('ApplicationView notes and messages', () => {
   it('shows tags as pills with no raw codes left', async () => {
