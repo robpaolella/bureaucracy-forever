@@ -4,6 +4,7 @@ import { unstable_cache } from 'next/cache';
 import { normalizeWeek } from '@/lib/availability';
 import { GUILD_TIMEZONE } from '@/lib/config';
 import { db } from '@/lib/db';
+import type { Prisma } from '@/lib/generated/prisma/client';
 import type { WowClass } from '@/lib/design/class-colors';
 import type { HeatMember, HeatRole } from '@/lib/heatmap';
 
@@ -17,11 +18,12 @@ export const HEATMAP_TAG = 'heatmap';
  * the officer's zone happens per request, this read is the part worth caching.
  */
 /**
- * Who is asked for availability: everyone currently in the Discord server but socials
- * (docs/03 § Roles). Someone who left keeps their saved week but drops out until the bot's
+ * Who is asked for availability: everyone currently in the Discord server whose roster rank
+ * is raiding (Raider, Trial or Officer; SYNC-SPEC § Roster derivation). It filters on rank,
+ * not the site access role: a rank-Social member has role MEMBER. Someone who left keeps their saved week but drops out until the bot's
  * member sync marks them back in (SYNC-SPEC § Roster derivation).
  */
-export const RAIDING_ROSTER = { inGuild: true, role: { not: 'SOCIAL' } } as const;
+export const RAIDING_ROSTER = { inGuild: true, rank: { in: ['RAIDER', 'TRIAL', 'OFFICER'] } } satisfies Prisma.UserWhereInput;
 
 /** Members who have not painted a week, for the Discord nudge. Same denominator as the heatmap. */
 export async function loadNotSubmitted(): Promise<{ discordId: string; discordName: string }[]> {

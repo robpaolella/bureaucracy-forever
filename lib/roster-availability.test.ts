@@ -7,11 +7,11 @@ vi.mock('next/cache', () => ({ unstable_cache: (fn: unknown) => fn }));
 vi.mock('@/lib/db', () => ({
   db: {
     user: {
-      findMany: async ({ where }: { where: { inGuild?: boolean; role?: { not: string }; availability?: null } }) =>
+      findMany: async ({ where }: { where: { inGuild?: boolean; rank?: { in: string[] }; availability?: null } }) =>
         m.users.filter(
           (u) =>
             (where.inGuild === undefined || u.inGuild === where.inGuild) &&
-            (!where.role || u.role !== where.role.not) &&
+            (!where.rank || where.rank.in.includes(u.rank as string)) &&
             (where.availability !== null || u.availability === null),
         ),
     },
@@ -20,23 +20,26 @@ vi.mock('@/lib/db', () => ({
 import { getRosterAvailability, loadNotSubmitted } from './roster-availability';
 
 const user = (discordName: string, over: Record<string, unknown> = {}) => ({
-  discordId: `id-${discordName}`, discordName, role: 'MEMBER', inGuild: true, timezone: null, availability: null, characters: [], ...over,
+  discordId: `id-${discordName}`, discordName, role: 'MEMBER', rank: 'RAIDER', inGuild: true, timezone: null, availability: null, characters: [], ...over,
 });
 beforeEach(() => {
   m.users = [
     user('Here'),
     user('Left', { inGuild: false }),
-    user('Social', { role: 'SOCIAL' }),
+    user('Social', { rank: 'SOCIAL' }),
+    user('SocialSubmitted', { rank: 'SOCIAL', availability: { timezone: 'UTC', slots: {} } }),
+    user('Trial', { rank: 'TRIAL' }),
+    user('Officer', { rank: 'OFFICER', role: 'OFFICER' }),
     user('HereSubmitted', { availability: { timezone: 'UTC', slots: {} } }),
     user('LeftSubmitted', { inGuild: false, availability: { timezone: 'UTC', slots: {} } }),
   ];
 });
 
-it('names only in-guild, non-social members who have not submitted', async () => {
-  expect((await loadNotSubmitted()).map((u) => u.discordName)).toEqual(['Here']);
+it('names only in-guild raiding-rank members who have not submitted', async () => {
+  expect((await loadNotSubmitted()).map((u) => u.discordName)).toEqual(['Here', 'Trial', 'Officer']);
 });
-it('counts only in-guild, non-social members on the roster', async () => {
-  expect((await getRosterAvailability()).map((u) => u.name)).toEqual(['Here', 'HereSubmitted']);
+it('counts only in-guild raiding-rank members on the roster', async () => {
+  expect((await getRosterAvailability()).map((u) => u.name)).toEqual(['Here', 'Trial', 'Officer', 'HereSubmitted']);
 });
 it('is empty when everyone left', async () => {
   m.users = [user('Left', { inGuild: false })];
