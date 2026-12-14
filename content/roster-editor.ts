@@ -4,6 +4,7 @@ import { ROSTER_NO_MAIN } from './roster';
 export const ROSTER_EDITOR_HEAD = {
   eyebrow: 'Officers',
   title: 'Edit the roster',
+  raidLeadLede: 'Edit each member’s main and alts, specs and raid roles. Raid Leads can promote a Trial to Raider here. Other rank changes are made by officers.',
   lede: 'Each member’s main and alts, specs, raid roles and rank. Discord decides who is in the guild and who is an officer. Rank goes both ways: set it here and the Discord Raid Lead, Raider, Trial or Social role follows; change the role in Discord and it shows here.',
 };
 
@@ -27,6 +28,7 @@ export const EDITOR = {
   spec: 'Spec',
   role: 'Raid role',
   rank: 'Rank',
+  raidLeadRank: 'Raid Leads can only promote a Trial to Raider.',
   save: 'Save',
   create: 'Add to roster',
   createAlt: 'Add alt to roster',

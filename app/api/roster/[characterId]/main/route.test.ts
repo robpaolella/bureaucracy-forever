@@ -1,6 +1,7 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ session: vi.fn(), changeMain: vi.fn() }));
+const mocks = vi.hoisted(() => ({ session: vi.fn(), changeMain: vi.fn(), dbUser: vi.fn() }));
+vi.mock('@/lib/db', () => ({ db: { user: { findUnique: mocks.dbUser } } }));
 vi.mock('@/lib/session', () => ({ getSession: mocks.session }));
 vi.mock('@/lib/characters', () => ({ changeMain: mocks.changeMain }));
 import { POST } from './route';
@@ -37,4 +38,19 @@ it.each([
   expect(response.status).toBe(result.status);
   expect(await response.json()).toEqual({ error: result.error });
   expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+});
+
+it('lets a Raid Lead choose a main (it never changes rank), but not without the role setting', async () => {
+  vi.stubEnv('DISCORD_ROLE_RAID_LEAD', '123');
+  mocks.session.mockResolvedValue({ role: 'member', discordId: 'lead' });
+  mocks.dbUser.mockResolvedValue({ rank: 'RAID_LEAD', inGuild: true });
+  mocks.changeMain.mockResolvedValue({ status: 200, character: { id: 'chosen', name: 'Sample' } });
+  expect((await call()).status).toBe(200);
+  expect(mocks.changeMain).toHaveBeenCalledExactlyOnceWith('chosen');
+  mocks.changeMain.mockClear();
+  vi.stubEnv('DISCORD_ROLE_RAID_LEAD', '');
+  expect((await call()).status).toBe(403);
+  mocks.session.mockResolvedValue({ role: 'officer' });
+  expect((await call()).status).toBe(200);
+  vi.unstubAllEnvs();
 });

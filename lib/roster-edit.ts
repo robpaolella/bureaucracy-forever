@@ -13,8 +13,14 @@ export const RANK_LABEL: Record<Rank, string> = { officer: 'Officer', raid_lead:
  * The ranks an officer can pick for a member now at `current`. Officer comes from Discord alone.
  * Raid Lead needs its Discord role set up (`raidLead`), unless the member already holds it.
  */
-export function editableRanks(raidLead: boolean, current: Rank): Rank[] {
-  return RANKS.filter((r) => r !== 'officer' && (r !== 'raid_lead' || raidLead || current === 'raid_lead'));
+export type RankEditor = 'officer' | 'raid_lead';
+
+export function rankChangeAllowed(actor: RankEditor, current: Rank, next: Rank): boolean {
+  return current === next || actor === 'officer' || (current === 'trial' && next === 'raider');
+}
+
+export function editableRanks(raidLead: boolean, current: Rank, actor: RankEditor = 'officer'): Rank[] {
+  return RANKS.filter((r) => r !== 'officer' && (r !== 'raid_lead' || raidLead || current === 'raid_lead') && rankChangeAllowed(actor, current, r));
 }
 
 export type CharacterInput = {

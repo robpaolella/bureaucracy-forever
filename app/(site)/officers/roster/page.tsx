@@ -46,9 +46,9 @@ export default async function RosterEditorPage() {
       <section className="flex flex-col gap-3">
         <span className="font-eyebrow text-label font-semibold uppercase tracking-[0.28em] text-sand">{ROSTER_EDITOR_HEAD.eyebrow}</span>
         <h1 className="font-display text-[34px] font-medium leading-[1.05] tracking-[-0.02em] md:text-[44px]">{ROSTER_EDITOR_HEAD.title}</h1>
-        <p className="max-w-[640px] text-[15px] leading-[1.65] text-fg-2">{ROSTER_EDITOR_HEAD.lede}</p>
+        <p className="max-w-[640px] text-[15px] leading-[1.65] text-fg-2">{session.role === 'officer' ? ROSTER_EDITOR_HEAD.lede : ROSTER_EDITOR_HEAD.raidLeadLede}</p>
       </section>
-      <RosterEditor members={members} raidLead={raidLeadConfigured()} />
+      <RosterEditor members={members} raidLead={raidLeadConfigured()} rankEditor={session.role === 'officer' ? 'officer' : 'raid_lead'} />
     </div>
   );
 }
