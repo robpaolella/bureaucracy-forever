@@ -105,7 +105,7 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
             updatedAt: true,
             character: { select: SIGNUP_CHARACTER },
             user: { select: { discordId: true, discordName: true, rank: true, characters: { ...MAIN_CHARACTER, select: SIGNUP_CHARACTER } } },
-            setBy: { select: { discordName: true } },
+            setBy: { select: { discordName: true, characters: MAIN_CHARACTER } },
           },
         },
       },
@@ -115,7 +115,7 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
       select: { defaultCharacterId: true, characters: { select: { id: true, name: true, class: true, spec: true, raidRole: true, isMain: true, level: true, levelCheckedAt: true }, orderBy: [{ isMain: 'desc' }, { name: 'asc' }] } },
     }),
     officer
-      ? db.user.findMany({ where: { inGuild: true, role: { in: ['MEMBER', 'OFFICER'] }, rank: { in: [...ROSTER_RANKS] } }, select: { id: true, discordName: true, rank: true }, orderBy: { discordName: 'asc' } })
+      ? db.user.findMany({ where: { inGuild: true, role: { in: ['MEMBER', 'OFFICER'] }, rank: { in: [...ROSTER_RANKS] } }, select: { id: true, discordName: true, rank: true, characters: MAIN_CHARACTER }, orderBy: { discordName: 'asc' } })
       : Promise.resolve([]),
     officer ? loadActiveTemplates() : Promise.resolve([]),
   ]);

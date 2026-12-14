@@ -10,7 +10,7 @@ const refresh = vi.fn();
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh }) }));
 
 const row = (name: string, over: Partial<DetailRow> = {}): DetailRow => ({
-  userId: `u-${name}`, name, character: `${name} Quill`, wowClass: 'priest', spec: 'Holy', role: 'healer', level: null, standing: 'ROSTER',
+  userId: `u-${name}`, name, discordName: `${name}_dc`, character: `${name} Quill`, wowClass: 'priest', spec: 'Holy', role: 'healer', level: null, standing: 'ROSTER',
   response: 'accept', attended: null, source: 'web', reason: null, setBy: null, updatedAt: '2030-01-01T00:00:00Z', rank: 'RAIDER', ...over,
 });
 const notary = row('notary');
@@ -44,7 +44,7 @@ describe('MoveToStandbyButton', () => {
     expect(dialog().textContent).toContain('Who gets the Healer slot');
     expect(radios().map((r) => r.checked)).toEqual([true, false, false]);
     expect(dialog().textContent).toContain('Next in line');
-    expect(dialog().textContent).toContain('selab Quill · Accepted · Social');
+    expect(dialog().textContent).toContain('Discord name selab_dc · Accepted · Social');
     expect(dialog().textContent).toContain('notary gets a Discord message and stays on stand-by until an officer moves them back.');
     await act(async () => button('Move to stand-by').click());
     expect(fetchMock.mock.calls[0][0]).toBe('/api/raids/r/signups/u-notary');
@@ -57,7 +57,7 @@ describe('MoveToStandbyButton', () => {
   it('for an unanswered core holder: says the core slot ends, that they stay unanswered, and sends the move', async () => {
     await render({ row: row('lumen', { response: null, core: true, held: true }) });
     await open();
-    expect(dialog().textContent).toContain("lumen's core slot with lumen Quill ends.");
+    expect(dialog().textContent).toContain("lumen's core slot ends.");
     expect(dialog().textContent).toContain("lumen hasn't answered, so they get no message and stay unanswered.");
     expect(dialog().textContent).not.toContain('gets a Discord message');
     expect(radios().map((r) => r.checked)).toEqual([true, false, false]);
@@ -106,7 +106,7 @@ describe('MoveToStandbyButton', () => {
   it('says a core member\'s core slot ends', async () => {
     await render({ row: row('notary', { core: true }) });
     await open();
-    expect(dialog().textContent).toContain("notary's core slot with notary Quill ends.");
+    expect(dialog().textContent).toContain("notary's core slot ends.");
   });
 
   it('leaves out the core line for a member who is not core', async () => {

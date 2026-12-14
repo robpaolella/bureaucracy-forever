@@ -8,7 +8,8 @@ import { SAVE_FAILED } from '@/content/calendar';
 import { ADD_SOMEONE, ANSWER_LABEL, onBehalfToast } from '@/content/raid';
 import { ManageGate } from './ManageSignups';
 
-export type Addable = { id: string; name: string; rank: string };
+/** `discordName` is set only when `name` is the main's, so the option can show both. */
+export type Addable = { id: string; name: string; discordName?: string | null; rank: string };
 
 type Props = {
   raidId: string;
@@ -100,7 +101,7 @@ function Picker({ raidId, members }: Props) {
             <p className="text-fg-2">{ADD_SOMEONE.lede}</p>
             <Select
               label={ADD_SOMEONE.member}
-              options={[{ value: '', label: ADD_SOMEONE.choose }, ...members.map((m) => ({ value: m.id, label: `${m.name} · ${m.rank}` }))]}
+              options={[{ value: '', label: ADD_SOMEONE.choose }, ...members.map((m) => ({ value: m.id, label: m.discordName ? `${m.name} (${m.discordName}) · ${m.rank}` : `${m.name} · ${m.rank}` }))]}
               value={userId}
               onChange={(e) => { setUserId(e.target.value); setError(null); }}
             />
