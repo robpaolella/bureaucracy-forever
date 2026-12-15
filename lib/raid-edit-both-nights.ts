@@ -117,7 +117,10 @@ export async function editLinkedNights(raidId: string, body: Record<string, unkn
       }
       // Without a shared-field change the old single-night reply/refusal contract stays intact.
       const scoped = !!other && shared;
-      if (!scoped && proposals[0].refusal) throw new EditRefusal(proposals[0].closed ? (current.cancelledAt ? 'Restore the raid before editing it.' : 'This raid has already happened.') : proposals[0].refusal, proposals[0].closed || touched.core ? 409 : 400);
+      if (!scoped && proposals[0].refusal) {
+        const ended = current.startsAt.getTime() + current.durationMin * 60_000 < Date.now();
+        throw new EditRefusal(proposals[0].closed ? (!ended && current.cancelledAt ? 'Restore the raid before editing it.' : 'This raid has already happened.') : proposals[0].refusal, proposals[0].closed ? 409 : 400);
+      }
       const results: EditNightResult[] = [];
       for (const { night, fields, refusal, closed, changed } of proposals) {
         let warnings: CoreWarning[] = [];

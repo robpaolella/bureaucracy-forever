@@ -140,6 +140,15 @@ describe.skipIf(process.env.RAID_EDIT_BOTH_NIGHTS_INTEGRATION !== '1')('linked r
     const before = await snapshot(); const res = await patch({ notes: 'Changed', scope: 'both' }); expect(res.status).toBe(400); expect(await res.json()).toEqual({ error: NO_LONGER_LINKED }); expect(await snapshot()).toEqual(before);
     const single = await patch({ notes: 'Changed' }); expect(single.status).toBe(200); expect(Object.keys(await single.json()).sort()).toEqual(['id', 'name', 'startsAt', 'warnings']);
   });
+  it('keeps single-night validation status if the link disappeared before a this-only edit', async () => {
+    await db.raid.update({ where: { id: 'a-follow' }, data: { firstNightId: null } });
+    const before = await snapshot();
+    const res = await editLinkedNights('z-first', { ...form, scope: 'this', core: ['member'], lockInHours: 1 });
+    expect(res).toEqual({ status: 400, body: { error: "Lock-in can't be later than sign-ups close, 2 hours before the start. Use 2 hours or more." } });
+    expect(await snapshot()).toEqual(before);
+    await db.raid.update({ where: { id: 'z-first' }, data: { startsAt: new Date('2000-01-01'), cancelledAt: new Date() } });
+    expect(await editLinkedNights('z-first', { ...form, scope: 'this' })).toEqual({ status: 409, body: { error: 'This raid has already happened.' } });
+  });
   it('rechecks the link after waiting for both slot locks', async () => {
     let pending: ReturnType<typeof editLinkedNights> | undefined;
     await db.$transaction(async (tx) => {
