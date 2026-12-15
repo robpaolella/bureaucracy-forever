@@ -647,8 +647,11 @@ export async function prepareAnswerSignup(tx: Tx, input: AnswerInput): Promise<A
     const refused = await needsOverlapGoAhead(tx, await tx.raid.findUniqueOrThrow({ where: { id: raid.id }, select: { id: true, startsAt: true, durationMin: true } }), userId, before, hold, outcome.response);
     if (refused) return refused;
   }
+  let executed = false;
   return { ok: true, outcome, [executeAnswer]: async (executionTx) => {
     if (executionTx !== tx) throw new Error('Execute the answer in the transaction that prepared it.');
+    if (executed) throw new Error('A prepared answer can only be executed once.');
+    executed = true;
     const fields = input.fields(outcome);
     const saved = await tx.signup.upsert({
       where, create: { raidId: raid.id, userId, characterId: user.characters[0]?.id ?? null, ...fields }, update: fields,
@@ -685,10 +688,17 @@ export async function answerSignupInTransaction(tx: Tx, prepared: PreparedAnswer
     await tx.$executeRaw`RELEASE SAVEPOINT signup_answer`;
     return result;
   } catch (error) {
-    await tx.$executeRaw`ROLLBACK TO SAVEPOINT signup_answer`;
-    await tx.$executeRaw`RELEASE SAVEPOINT signup_answer`;
-    if (before) slotsBefore.set(tx, before);
-    else slotsBefore.delete(tx);
+    try {
+      await tx.$executeRaw`ROLLBACK TO SAVEPOINT signup_answer`;
+      await tx.$executeRaw`RELEASE SAVEPOINT signup_answer`;
+    } catch (cleanupError) {
+      // Preserve unexpected errors (e.g. a timeout closing the transaction). A rule refusal
+      // cannot be returned as success when cleanup failed: the outer transaction must abort.
+      throw error instanceof AnswerRefusal ? cleanupError : error;
+    } finally {
+      if (before) slotsBefore.set(tx, before);
+      else slotsBefore.delete(tx);
+    }
     if (error instanceof AnswerRefusal) return error.refusal;
     throw error;
   }

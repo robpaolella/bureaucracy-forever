@@ -145,6 +145,48 @@ describe.skipIf(process.env.SIGNUP_ANSWER_INTEGRATION !== '1')('prepared sign-up
     expect(await snapshot()).toEqual(before);
   });
 
+  it('executes a prepared answer only once', async () => {
+    await db.$transaction(async (tx) => {
+      const prepared = await prepareAnswerSignup(tx, input());
+      if (!prepared.ok) throw new Error('Expected a prepared answer');
+      expect(await answerSignupInTransaction(tx, prepared)).toMatchObject({ ok: true });
+      const jobs = await tx.outboxJob.count();
+      await expect(answerSignupInTransaction(tx, prepared)).rejects.toThrow('only be executed once');
+      expect(await tx.outboxJob.count()).toBe(jobs);
+    });
+  });
+
+  it('restores a locked-in slot snapshot when a write after fillSlots fails', async () => {
+    await db.raid.update({ where: { id: 'raid' }, data: { lockedInAt: new Date() } });
+    await db.user.create({ data: { id: 'waiting', discordId: 'waiting', discordName: 'Waiting', role: 'MEMBER', rank: 'RAIDER' } });
+    await db.character.create({ data: { id: 'waiting-main', userId: 'waiting', name: 'Waiting', isMain: true, raidRole: 'TANK', class: 'WARRIOR', spec: 'Sample' } });
+    await db.signup.create({ data: { raidId: 'raid', userId: 'waiting', characterId: 'waiting-main', response: 'TENTATIVE', standing: 'BENCH', source: 'WEB' } });
+    // A sequence deliberately survives rollback: only the first final raid.update enqueue fails.
+    await pool.query(`CREATE SEQUENCE fail_once;
+      CREATE FUNCTION fail_after_fill() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+        IF NEW.type = 'raid.update' AND nextval('fail_once') = 1 THEN RAISE EXCEPTION 'After fill failure'; END IF; RETURN NEW; END $$;
+      CREATE TRIGGER fail_after_fill BEFORE INSERT ON "OutboxJob" FOR EACH ROW EXECUTE FUNCTION fail_after_fill()`);
+    try {
+      await db.$transaction(async (tx) => {
+        const decline = input({ characterId: null, actor: { role: 'officer' }, officerOverride: true,
+          decide: () => ({ ok: true, response: 'absent' }),
+          fields: () => ({ response: 'ABSENT', source: 'WEB', reason: 'Away', setByUserId: null }),
+        });
+        const first = await prepareAnswerSignup(tx, decline);
+        if (!first.ok) throw new Error('Expected a prepared answer');
+        await expect(answerSignupInTransaction(tx, first)).rejects.toThrow();
+        expect((await signup(tx)).response).toBe('ACCEPT');
+        expect(await tx.outboxJob.count()).toBe(0);
+        const retry = await prepareAnswerSignup(tx, decline);
+        if (!retry.ok) throw new Error('Expected a prepared retry');
+        expect(await answerSignupInTransaction(tx, retry)).toMatchObject({ ok: true });
+      });
+      // Without restoration, the retry compares an already-empty snapshot and misses this post.
+      const posts = await db.outboxJob.findMany({ where: { type: 'raid.officers.post' } });
+      expect(posts.map((p) => p.payload)).toEqual([expect.objectContaining({ kind: 'slot_free', role: 'tank' })]);
+    } finally { await pool.query('DROP TRIGGER fail_after_fill ON "OutboxJob"; DROP FUNCTION fail_after_fill(); DROP SEQUENCE fail_once'); }
+  });
+
   it('the single-answer wrapper keeps its late-refusal result and rollback', async () => {
     await db.raid.update({ where: { id: 'raid' }, data: { status: 'LOCKED' } });
     const before = await snapshot();
