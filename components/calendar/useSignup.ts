@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { compositionRole, type CompositionRole, type Role } from '@/lib/design/class-colors';
 import type { RemovedReserve } from '@/lib/character-switch';
 import type { Character } from '@/lib/generated/prisma/client';
@@ -18,6 +18,27 @@ export type BothNightResult = {
   response: RaidResponse | null; previousResponse: RaidResponse | null; characterId: string | null; role: Role | CompositionRole | null;
 };
 type BothResultCallback = (ok: boolean, raid: RaidCard, results: BothNightResult[], undo: () => void, error?: string, undone?: boolean) => void;
+type PartnerAnswer = { response: RaidResponse | null; serverResponse: RaidResponse | null };
+type PartnerAnswersAction = { type: 'set'; id: string; answer: PartnerAnswer } | { type: 'refresh'; cards: RaidCard[] };
+
+function serverPartnerAnswer(cards: RaidCard[], id: string): RaidResponse | null | undefined {
+  const partner = cards.find((raid) => raid.id === id);
+  if (partner) return partner.mine;
+  return cards.find((raid) => raid.linked?.id === id)?.linked?.mine;
+}
+
+function partnerAnswersReducer(answers: Map<string, PartnerAnswer>, action: PartnerAnswersAction): Map<string, PartnerAnswer> {
+  if (action.type === 'set') return new Map(answers).set(action.id, action.answer);
+  let next: Map<string, PartnerAnswer> | null = null;
+  for (const [id, answer] of answers) {
+    const server = serverPartnerAnswer(action.cards, id);
+    if (server !== undefined && (server === answer.response || server !== answer.serverResponse)) {
+      if (!next) next = new Map(answers);
+      next.delete(id);
+    }
+  }
+  return next ?? answers;
+}
 
 /** Copy shared by the calendar and detail, including the single aggregated Undo result. */
 export function bothNightToast(raid: RaidCard, results: BothNightResult[], undone = false) {
@@ -75,13 +96,24 @@ export function useSignup(initial: RaidCard[], viewerRole: Role | null, onResult
   // refreshed page (a raid scheduled, another member's answer) shows up without losing
   // the optimistic state.
   const [local, setLocal] = useState(new Map<string, LocalAnswer>());
-  const [partnerAnswers, setPartnerAnswers] = useState(new Map<string, RaidResponse | null>());
+  const [partnerAnswers, dispatchPartnerAnswers] = useReducer(partnerAnswersReducer, new Map<string, PartnerAnswer>());
+  // Apply refreshed server answers before paint. A pre-write refresh leaves its local
+  // answer alone; an acknowledgement or any changed server answer removes the overlay.
+  useLayoutEffect(() => { dispatchPartnerAnswers({ type: 'refresh', cards: initial }); }, [initial]);
   const raids = useMemo(() => {
     const merged = mergeLocal(initial, local);
     return merged.map((raid) => {
       if (!raid.linked) return raid;
       const other = merged.find((night) => night.id === raid.linked!.id);
-      const mine = other ? other.mine : partnerAnswers.get(raid.linked.id);
+      if (other) return { ...raid, linked: { ...raid.linked, mine: other.mine } };
+
+      const answer = partnerAnswers.get(raid.linked.id);
+      const server = serverPartnerAnswer(initial, raid.linked.id);
+      // Keep the pair answer only while an early refresh has exactly the server value
+      // it had before the write. An acknowledgement or any other change is fresh.
+      const mine = answer && server === answer.serverResponse && server !== answer.response
+        ? answer.response
+        : server;
       return mine === undefined ? raid : { ...raid, linked: { ...raid.linked, mine } };
     });
   }, [initial, local, partnerAnswers]);
@@ -190,14 +222,19 @@ export function useSignup(initial: RaidCard[], viewerRole: Role | null, onResult
 
   /** No guessed counts: apply confirmed answers immediately, then refresh the page's counts. */
   const applyPairAnswer = useCallback((result: BothNightResult, single?: Result) => {
-    setPartnerAnswers((answers) => new Map(answers).set(result.raidId, result.response));
+    const serverResponse = serverPartnerAnswer(initial, result.raidId);
+    dispatchPartnerAnswers({ type: 'set', id: result.raidId, answer: {
+      response: result.response,
+      // A missing partner is not displayed from this map, so no snapshot is needed.
+      serverResponse: serverResponse === undefined ? result.response : serverResponse,
+    }});
     const current = raids.find((raid) => raid.id === result.raidId);
     if (current) {
       const answer = { mine: result.response, signupRole: result.role ?? current.signupRole, counts: single?.counts ?? current.counts };
       settled.current.set(result.raidId, answer);
       setRaid(result.raidId, answer);
     }
-  }, [raids, setRaid]);
+  }, [raids, setRaid, initial]);
 
   const respondBoth = useCallback((id: string, confirmed = false) => {
     const before = raids.find((raid) => raid.id === id);
