@@ -145,6 +145,19 @@ describe('CalendarList linked nights', () => {
     expect(String(fetcher.mock.calls[0][0])).toContain('/first/signup');
   });
 
+  it('keeps Past cards newest-first after grouping', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2100-01-01T00:00:00Z'));
+      const older = { ...first, startsAt: '2099-01-01T20:00:00Z', linked: { ...first.linked!, id: 'older-follow', startsAt: '2099-01-03T20:00:00Z' } };
+      const olderFollow = { ...follow, id: 'older-follow', startsAt: '2099-01-03T20:00:00Z', linked: { ...follow.linked!, id: older.id, startsAt: older.startsAt } };
+      const newer = { ...raid, id: 'newer', name: 'Blackwing Lair', startsAt: '2099-02-01T20:00:00Z' };
+      await render({ raids: [older, olderFollow, newer] });
+      await click(button('Past'));
+      expect([...host.querySelectorAll('a[href^="/members/calendar/"]')].map((link) => link.textContent)).toEqual(['Blackwing Lair', 'Thursday', 'Saturday']);
+    } finally { vi.useRealTimers(); }
+  });
+
   it('keeps an unlisted partner as an ordinary card, and marks a cancelled loaded partner', async () => {
     await render({ raids: [first] });
     expect(host.textContent).not.toContain('2 nights');

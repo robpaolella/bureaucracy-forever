@@ -110,8 +110,9 @@ export function CalendarList({ raids: initial, viewer, characters, defaultCharac
       group.forEach((night) => used.add(night.id));
       groups.push(group);
     }
-    const needs = (group: RaidCard[]) => group.some((raid) => raid.onRoster && raid.mine === null && raid.status === 'SCHEDULED') ? 0 : 1;
-    return groups.sort((a, b) => needs(a) - needs(b) || a[0].startsAt.localeCompare(b[0].startsAt));
+    // `ordered` has already applied the tab's rules (including Past newest-first and
+    // tonight-first). Grouping must keep the first night's established position.
+    return groups;
   }, [ordered]);
 
   return (

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { zonedParts } from './time';
+import { scheduledToast } from '@/content/calendar';
 import { guildDateKey, instanceName, instanceTitle, isRosterRank, missingOccurrences, occurrenceInWeekOf, occurrences, parseTitleAddition, raidNameError, skippedDatesFor, titleBase, fitTitleAddition } from './series';
 
 describe('series occurrences', () => {
@@ -85,6 +86,7 @@ describe('series occurrences', () => {
     expect(titleBase('Upper Blackrock Spire', 'Key Run')).toBe('Upper Blackrock Spire: Key Run');
     expect(instanceTitle('Upper Blackrock Spire: Key Run — Tue Nov 24')).toBe('Upper Blackrock Spire: Key Run');
     expect(instanceTitle('A name — not a generated date')).toBe('A name — not a generated date');
+    expect(scheduledToast(instanceTitle("Onyxia's Lair — Tue Dec 15"), 'Tuesday', 'Thursday')).toBe("Scheduled Tuesday and Thursday — Onyxia's Lair");
     // Late on the night of the fall-back (Sun Nov 1, 11:30 PM PST) is still Sunday in guild time.
     expect(instanceName('Molten Core', new Date('2026-11-02T07:30:00.000Z'), 'Alt Run')).toBe('Molten Core: Alt Run — Sun Nov 1');
     // …and the night before the spring-forward (Sat Mar 7 2026, 11 PM PST).
