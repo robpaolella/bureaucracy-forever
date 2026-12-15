@@ -6,9 +6,38 @@ import type { RemovedReserve } from '@/lib/character-switch';
 import type { Character } from '@/lib/generated/prisma/client';
 import { SAVE_FAILED } from '@/content/calendar';
 import { isFirstAnswer } from '@/lib/signup-rules';
-import { applyResponse, mergeLocal, signupRoleFor, type CountRole, type LocalAnswer, type RaidCard, type RaidResponse, type RoleCounts } from '@/lib/raids';
+import { applyResponse, mergeLocal, raidWeekday, signupRoleFor, type CountRole, type LocalAnswer, type RaidCard, type RaidResponse, type RoleCounts } from '@/lib/raids';
+import { instanceTitle } from '@/lib/series';
+import type { Place } from '@/lib/signup-placement';
 
 type Result = { raidId: string; userId: string; response: RaidResponse | null; characterId?: string | null; role?: Role | null; counts: RoleCounts };
+export type BothNightResult = {
+  raidId: string; name: string; startsAt: string;
+  outcome: 'saved' | 'unchanged' | 'skipped'; reason: 'closed' | 'refused' | null; message: string | null;
+  place: Place | null; placement: string | null;
+  response: RaidResponse | null; previousResponse: RaidResponse | null; characterId: string | null; role: Role | CompositionRole | null;
+};
+type BothResultCallback = (ok: boolean, raid: RaidCard, results: BothNightResult[], undo: () => void, error?: string, undone?: boolean) => void;
+
+/** Copy shared by the calendar and detail, including the single aggregated Undo result. */
+export function bothNightToast(raid: RaidCard, results: BothNightResult[], undone = false) {
+  const included = results.filter((result) => result.outcome !== 'skipped');
+  const days = included.map((result) => raidWeekday(result.startsAt)).join(' and ');
+  const title = included.length
+    ? `${undone ? (included.length === 2 ? 'Answers put back for' : 'Answer put back for') : "You're in for"} ${days} — ${instanceTitle(raid.name)}`
+    : undone ? "Your answers couldn't be put back" : "Your answers weren't changed";
+  const detail = undone && results.length === 2 && results.every((r) => r.outcome !== 'skipped' && r.response === null)
+    ? 'Neither night has an answer now.'
+    : results.map((result) => {
+      const day = raidWeekday(result.startsAt);
+      if (result.outcome === 'skipped') return `${day} ${undone ? "couldn't be put back" : "wasn't changed"}: ${result.message ?? SAVE_FAILED}`;
+      if (undone) return `${day}: ${result.response === null ? 'no answer now' : result.response === 'absent' ? 'Absent' : result.response === 'tentative' ? 'Tentative' : 'Accept'}.`;
+      if (result.place === 'roster') return `${day}: on the roster.`;
+      if (result.place === 'standby') return `${day}: on stand-by for ${result.role === 'tank' ? 'Tanks' : result.role === 'healer' ? 'Healers' : 'DPS'}.`;
+      return `${day}: accepted.`;
+    }).join(' ');
+  return { title, detail, tone: included.length && !results.some((r) => r.outcome === 'skipped') ? 'ok' as const : 'stop' as const };
+}
 /** The viewer's characters and default, so a first answer with no choice counts under the default's role (or the held core character's), as the server will sign it up. */
 export type DefaultCharacters = { characters: readonly { id: string; role: Role }[]; defaultId: string | null };
 /** The character the member picked in the question: sent with a first Accept or Tentative; `role` feeds the optimistic counts only. */
@@ -19,7 +48,7 @@ export type CharacterSwitchResult =
   | { ok: false; status: number | null; error: string; /** The server wants the member's go-ahead first (`error` is the warning). */ needsConfirm?: true };
 
 /** A change waiting on the member's go-ahead: the server's warning, and the same change sent again with it. */
-export type GiveUpWarning = { raidId: string; text: string; /** The warning is about an overlapping raid, not a slot given up. */ overlap?: true; again: () => void };
+export type GiveUpWarning = { raidId: string; text: string; /** The warning is about an overlapping raid, not a slot given up. */ overlap?: true; bothNights?: true; again: () => void };
 
 /** A refusal from the route; `reason` is its message when it sent one. */
 class Refused extends Error {
@@ -41,18 +70,28 @@ function withRole(raid: RaidCard, role: CountRole | null, mainRole: Role | null)
  * as `warning` (the server's text) with `confirmWarning` to send it again and `dismissWarning` to write nothing; `onResult` hears whether an answer was that undo. One request per raid at a time: a newer answer supersedes an in-flight one
  * by ignoring its reply.
  */
-export function useSignup(initial: RaidCard[], viewerRole: Role | null, onResult: (ok: boolean, raid: RaidCard, response: RaidResponse | null, undo: () => void, undone: boolean, error?: string) => void, defaults?: DefaultCharacters) {
+export function useSignup(initial: RaidCard[], viewerRole: Role | null, onResult: (ok: boolean, raid: RaidCard, response: RaidResponse | null, undo: () => void, undone: boolean, error?: string) => void, defaults?: DefaultCharacters, onBothResult?: BothResultCallback) {
   // The server's cards stay the base and only the viewer's answers ride on top, so a
   // refreshed page (a raid scheduled, another member's answer) shows up without losing
   // the optimistic state.
   const [local, setLocal] = useState(new Map<string, LocalAnswer>());
-  const raids = useMemo(() => mergeLocal(initial, local), [initial, local]);
+  const [partnerAnswers, setPartnerAnswers] = useState(new Map<string, RaidResponse | null>());
+  const raids = useMemo(() => {
+    const merged = mergeLocal(initial, local);
+    return merged.map((raid) => {
+      if (!raid.linked) return raid;
+      const other = merged.find((night) => night.id === raid.linked!.id);
+      const mine = other ? other.mine : partnerAnswers.get(raid.linked.id);
+      return mine === undefined ? raid : { ...raid, linked: { ...raid.linked, mine } };
+    });
+  }, [initial, local, partnerAnswers]);
   const setRaid = useCallback((id: string, value: LocalAnswer) => setLocal((m) => new Map(m).set(id, value)), []);
   // A character write is exclusive with answer writes on the same raid. Callers can
   // disable controls with pending; refs also guard clicks before React renders again.
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
   const busy = useRef(new Set<string>());
   const switching = useRef(new Set<string>());
+  const paired = useRef(new Set<string>());
   const markPending = useCallback((id: string, value: boolean) => {
     if (value) busy.current.add(id); else busy.current.delete(id);
     setPending(new Set(busy.current));
@@ -68,6 +107,7 @@ export function useSignup(initial: RaidCard[], viewerRole: Role | null, onResult
   // undo() runs from a toast created by respond(), and respond() hands undo to the toast:
   // the ref breaks that cycle without either closing over a stale version of the other.
   const respondRef = useRef<(id: string, response: RaidResponse | null, remember?: boolean, choice?: CharacterChoice, confirmed?: boolean) => void>(() => {});
+  const respondBothRef = useRef<(id: string, confirmed?: boolean) => void>(() => {});
   const [warning, setWarning] = useState<GiveUpWarning | null>(null);
 
   const undo = useCallback((id: string) => {
@@ -80,7 +120,7 @@ export function useSignup(initial: RaidCard[], viewerRole: Role | null, onResult
   const respond = useCallback(
     (id: string, response: RaidResponse | null, remember = true, choice?: CharacterChoice, confirmed = false) => {
       const before = raids.find((r) => r.id === id);
-      if (!before || before.mine === response || switching.current.has(id)) return;
+      if (!before || before.mine === response || switching.current.has(id) || paired.current.has(id)) return;
       const hadPrevious = previous.current.has(id);
       const earlier = previous.current.get(id);
       if (remember) previous.current.set(id, before.mine);
@@ -148,6 +188,79 @@ export function useSignup(initial: RaidCard[], viewerRole: Role | null, onResult
     respondRef.current = respond;
   }, [respond]);
 
+  /** No guessed counts: apply confirmed answers immediately, then refresh the page's counts. */
+  const applyPairAnswer = useCallback((result: BothNightResult, single?: Result) => {
+    setPartnerAnswers((answers) => new Map(answers).set(result.raidId, result.response));
+    const current = raids.find((raid) => raid.id === result.raidId);
+    if (current) {
+      const answer = { mine: result.response, signupRole: result.role ?? current.signupRole, counts: single?.counts ?? current.counts };
+      settled.current.set(result.raidId, answer);
+      setRaid(result.raidId, answer);
+    }
+  }, [raids, setRaid]);
+
+  const respondBoth = useCallback((id: string, confirmed = false) => {
+    const before = raids.find((raid) => raid.id === id);
+    if (!before?.linked) return;
+    const ids = [id, before.linked.id];
+    if (ids.some((night) => busy.current.has(night))) return;
+    const lock = (value: boolean) => ids.forEach((night) => {
+      if (value) paired.current.add(night); else paired.current.delete(night);
+      markPending(night, value);
+    });
+    lock(true);
+    fetch(`/api/raids/${id}/signup`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
+      body: JSON.stringify({ response: 'accept', bothNights: true, ...(confirmed && { confirm: true }) }),
+    })
+      .then(async (res) => {
+        const body = await res.json().catch(() => null) as { results?: BothNightResult[]; error?: unknown; needsConfirm?: unknown; overlap?: unknown } | null;
+        if (!res.ok) throw new Refused(typeof body?.error === 'string' ? body.error : undefined, res.status === 409 && body?.needsConfirm === true, body?.overlap === true);
+        if (!body?.results || !Array.isArray(body.results) || body.results.length !== 2) throw new Error('Missing both-night result');
+        return body.results;
+      })
+      .then((results) => {
+        for (const result of results) if (result.outcome !== 'skipped') applyPairAnswer(result);
+        let used = false;
+        const undoPair = async () => {
+          if (used || ids.some((night) => busy.current.has(night))) return;
+          used = true;
+          lock(true);
+          const restored: BothNightResult[] = [];
+          // Use the ordinary single-night Undo protocol even when the partner is not on this page.
+          for (const result of results) {
+            if (result.outcome !== 'saved') continue;
+            try {
+              const res = await fetch(`/api/raids/${result.raidId}/signup`, {
+                method: 'PUT', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
+                body: JSON.stringify({ response: result.previousResponse, keepCharacter: true, confirm: true }),
+              });
+              const body = await res.json().catch(() => null);
+              if (!res.ok || !body) throw new Refused(typeof body?.error === 'string' ? body.error : undefined);
+              const back = { ...result, response: body.response as RaidResponse | null };
+              applyPairAnswer(back, body as Result);
+              restored.push(back);
+            } catch (error) {
+              restored.push({ ...result, outcome: 'skipped', message: error instanceof Refused ? error.reason ?? SAVE_FAILED : SAVE_FAILED });
+            }
+          }
+          lock(false);
+          onBothResult?.(true, before, restored, () => {}, undefined, true);
+        };
+        onBothResult?.(true, before, results, () => { void undoPair(); });
+      })
+      .catch((error: unknown) => {
+        if (error instanceof Refused && error.needsConfirm && error.reason) {
+          setWarning({ raidId: id, text: error.reason, bothNights: true, ...(error.overlap && { overlap: true as const }), again: () => respondBothRef.current(id, true) });
+          return;
+        }
+        onBothResult?.(false, before, [], () => {}, error instanceof Refused ? error.reason : undefined);
+      })
+      .finally(() => lock(false));
+  }, [raids, markPending, onBothResult, applyPairAnswer]);
+
+  useEffect(() => { respondBothRef.current = respondBoth; }, [respondBoth]);
+
   /** The caller supplies the role the sign-up will most likely count in, for the optimistic counts; the reply's `role` replaces it.
    * `chosenRole` is sent with the character (a role pick); without it the server picks the role (SYNC-SPEC §7, Switching character).
    * Refusals retain the HTTP status and server copy for the caller's lock/error UI.
@@ -186,5 +299,5 @@ export function useSignup(initial: RaidCard[], viewerRole: Role | null, onResult
   const confirmWarning = useCallback(() => { warning?.again(); setWarning(null); }, [warning]);
   const dismissWarning = useCallback(() => setWarning(null), []);
 
-  return { raids, respond, undo, switchCharacter, pending, madeDefault, warning, confirmWarning, dismissWarning };
+  return { raids, respond, respondBoth, undo, switchCharacter, pending, madeDefault, warning, confirmWarning, dismissWarning };
 }

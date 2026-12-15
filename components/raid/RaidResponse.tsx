@@ -2,10 +2,10 @@
 
 import { useRouter } from 'next/navigation';
 import { useCallback, useState } from 'react';
-import { useSignup } from '@/components/calendar/useSignup';
+import { bothNightToast, useSignup, type BothNightResult } from '@/components/calendar/useSignup';
 import { useReservePrompt } from '@/components/loot/ReserveWindow';
 import { useViewerTimeZone } from '@/components/time/useViewerTimeZone';
-import { CONTROL, FIELD_LABEL, SegmentedControl, Toast, type ToastData } from '@/components/ui';
+import { Button, CONTROL, FIELD_LABEL, SegmentedControl, Toast, type ToastData } from '@/components/ui';
 import { characterRoles } from '@/lib/class-roles';
 import { CLASS_COLORS, COMPOSITION_LABELS, COMPOSITION_ROLES, compositionRole, type CompositionRole, type Role } from '@/lib/design/class-colors';
 import { responseToast, type RaidCard, type RaidResponse } from '@/lib/raids';
@@ -81,7 +81,15 @@ export function RaidResponseControl({ raid: initial, viewer, characters, default
     },
     [zone, router, afterAnswer],
   );
-  const { raids, respond, switchCharacter, pending, madeDefault, warning, confirmWarning, dismissWarning } = useSignup([initial], viewer.raidRole, onResult, { characters, defaultId: defaultCharacterId });
+  const onBothResult = useCallback((ok: boolean, requested: RaidCard, results: BothNightResult[], undo: () => void, error?: string, undone = false) => {
+    if (!ok) {
+      setToast({ tone: 'stop', title: error ?? SAVE_FAILED });
+      return;
+    }
+    setToast({ ...bothNightToast(requested, results, undone), ...(!undone && results.some((result) => result.outcome === 'saved') && { action: { label: 'Undo', onClick: undo } }) });
+    router.refresh();
+  }, [router]);
+  const { raids, respond, respondBoth, switchCharacter, pending, madeDefault, warning, confirmWarning, dismissWarning } = useSignup([initial], viewer.raidRole, onResult, { characters, defaultId: defaultCharacterId }, onBothResult);
   const raid = raids[0];
   const { answer, question } = useCharacterQuestion(characters, madeDefault ?? defaultCharacterId, respond);
 
@@ -162,7 +170,12 @@ export function RaidResponseControl({ raid: initial, viewer, characters, default
         </div>
       ) : (
         <>
-          <SegmentedControl label={`Your response to ${raid.name}`} value={raid.mine} onChange={(r) => answer(raid, r)} options={RESPONSE_OPTIONS} fill className="md:w-auto md:[&>button]:flex-none" />
+          <div className="flex flex-wrap items-center gap-2 md:justify-end">
+            <SegmentedControl label={`Your response to ${raid.name}`} value={raid.mine} onChange={(r) => answer(raid, r)} options={RESPONSE_OPTIONS} fill className="md:w-auto md:[&>button]:flex-none" />
+            {raid.linked?.bothOpen === true && !(raid.mine === 'accept' && raid.linked.mine === 'accept') && (
+              <Button variant="secondary" size="sm" onClick={() => respondBoth(raid.id)} loading={pending.has(raid.id)}>Accept both nights</Button>
+            )}
+          </div>
           {(canChooseCharacter || canChooseRole) && brought && (
             <div className="flex w-full flex-col gap-3 md:w-[360px]">
               {canChooseCharacter && (

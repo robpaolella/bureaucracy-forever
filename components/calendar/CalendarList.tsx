@@ -15,7 +15,7 @@ import { AVAILABILITY_PROMPT, CALENDAR_EMPTY, CALENDAR_PAST_EMPTY, MONTH, SAVE_F
 import { useCharacterQuestion, type QuestionCharacter } from '@/components/raid/CharacterQuestion';
 import { GiveUpSlotModal } from '@/components/raid/GiveUpSlotModal';
 import { RaidCardContents, RaidCardRow } from './RaidCardRow';
-import { useSignup } from './useSignup';
+import { bothNightToast, useSignup, type BothNightResult } from './useSignup';
 
 type Scope = 'upcoming' | 'past';
 type View = 'list' | 'month';
@@ -80,7 +80,15 @@ export function CalendarList({ raids: initial, viewer, characters, defaultCharac
     },
     [zone, afterAnswer, router],
   );
-  const { raids, respond, madeDefault, warning, confirmWarning, dismissWarning } = useSignup(initial, viewer.raidRole, onResult, { characters, defaultId: defaultCharacterId });
+  const onBothResult = useCallback((ok: boolean, raid: RaidCard, results: BothNightResult[], undo: () => void, error?: string, undone = false) => {
+    if (!ok) {
+      setToast({ tone: 'stop', title: error ?? SAVE_FAILED });
+      return;
+    }
+    setToast({ ...bothNightToast(raid, results, undone), ...(!undone && results.some((result) => result.outcome === 'saved') && { action: { label: 'Undo', onClick: undo } }) });
+    router.refresh();
+  }, [router]);
+  const { raids, respond, respondBoth, pending, madeDefault, warning, confirmWarning, dismissWarning } = useSignup(initial, viewer.raidRole, onResult, { characters, defaultId: defaultCharacterId }, onBothResult);
   const { answer, question } = useCharacterQuestion(characters, madeDefault ?? defaultCharacterId, respond);
 
   const warnedRaid = warning ? raids.find((r) => r.id === warning.raidId) : undefined;
@@ -183,7 +191,12 @@ export function CalendarList({ raids: initial, viewer, characters, defaultCharac
               <RaidCardRow key={nights[0].id} raid={nights[0]} tonight={nights[0].id === tonightId} canRespond={canRespond} past={scope === 'past'} now={now.toISOString()} onRespond={(response) => answer(nights[0], response)} />
             ) : (
               <li key={nights[0].id} className={"flex flex-col gap-4 rounded-card border bg-ink-850 p-5 " + (nights.some((raid) => raid.id === tonightId) ? 'border-sand-dim' : 'border-line')}>
-                <h2 className="text-[17px] font-semibold">{instanceTitle(nights[0].name)} <span className="font-normal text-fg-3">· 2 nights</span></h2>
+                <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+                  <h2 className="text-[17px] font-semibold">{instanceTitle(nights[0].name)} <span className="font-normal text-fg-3">· 2 nights</span></h2>
+                  {canRespond && nights.every((raid) => raid.linked?.bothOpen === true) && !nights.every((raid) => raid.mine === 'accept') && (
+                    <Button variant="secondary" size="sm" aria-label={`Accept both nights for ${instanceTitle(nights[0].name)}`} onClick={() => respondBoth(nights[0].id)} loading={nights.some((raid) => pending.has(raid.id))}>Accept both nights</Button>
+                  )}
+                </div>
                 <ol className="flex flex-col divide-y divide-line">
                   {nights.map((raid) => (
                     <li key={raid.id} className="py-4 first:pt-0 last:pb-0">
@@ -199,7 +212,7 @@ export function CalendarList({ raids: initial, viewer, characters, defaultCharac
 
       {schedule && <ScheduleRaidModal open={scheduling} initial={schedule.initial} templates={schedule.templates} lootOn={schedule.lootOn} openUntilStart={schedule.openUntilStart} onClose={closeSchedule} onScheduled={onScheduled} />}
       {question}
-      <GiveUpSlotModal warning={warning && { text: warning.text, overlap: warning.overlap, raid: warnedRaid }} onKeep={dismissWarning} onConfirm={confirmWarning} />
+      <GiveUpSlotModal warning={warning && { text: warning.text, overlap: warning.overlap, bothNights: warning.bothNights, raid: warnedRaid }} onKeep={dismissWarning} onConfirm={confirmWarning} />
       {reserveWindow}
       <Toast toast={toast} onDismiss={() => setToast(null)} />
     </div>

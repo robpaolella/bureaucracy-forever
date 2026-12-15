@@ -51,6 +51,50 @@ beforeEach(() => {
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
 
+describe('RaidResponseControl both nights', () => {
+  const button = (label: string) => [...host.querySelectorAll('button')].find((node) => node.textContent === label)!;
+  const click = (el: Element) => act(async () => { el.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+
+  it('shows the action for an open linked pair and sends the paired accept request', async () => {
+    fetcher.mockResolvedValue({ ok: true, status: 200, json: async () => ({ results: [
+      { raidId: 'raid', name: 'Molten Core', startsAt: '2030-01-01T20:00:00Z', outcome: 'saved', reason: null, message: null, place: 'roster', placement: "You're on the roster as a Tank.", response: 'accept', previousResponse: null, characterId: 'main', role: 'tank' },
+      { raidId: 'other', name: 'Molten Core', startsAt: '2030-01-03T20:00:00Z', outcome: 'saved', reason: null, message: null, place: 'standby', placement: 'Healers are full.', response: 'accept', previousResponse: null, characterId: 'main', role: 'healer' },
+    ] }) });
+    await render({ raid: card({ linked: { id: 'other', name: 'Molten Core', startsAt: '2030-01-03T20:00:00Z', durationMin: 180, cancelled: false, night: 'follow_up', bothOpen: true, mine: null } }) });
+    await click(button('Accept both nights'));
+    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({ response: 'accept', bothNights: true });
+    expect(host.textContent).toContain("You're in for Tuesday and Thursday — Molten Core");
+    expect(host.textContent).toContain('Tuesday: on the roster. Thursday: on stand-by for Healers.');
+    expect(button('Accept both nights')).toBeUndefined();
+  });
+
+  it.each(['saved', 'unchanged', 'skipped'])('shows a per-night result and offers Undo only for saved nights (%s)', async (outcome) => {
+    const linked = { id: 'other', name: 'Molten Core', startsAt: '2030-01-03T20:00:00Z', durationMin: 180, cancelled: false, night: 'follow_up' as const, bothOpen: true, mine: null };
+    const first = { raidId: 'raid', name: 'Molten Core', startsAt: '2030-01-01T20:00:00Z', outcome, reason: outcome === 'skipped' ? 'closed' : null, message: outcome === 'skipped' ? 'its sign-ups have closed.' : null, place: 'roster', placement: null, response: 'accept', previousResponse: null, characterId: 'main', role: 'tank' };
+    fetcher.mockResolvedValue(response(200, { results: [first, { ...first, raidId: 'other', startsAt: linked.startsAt, outcome: 'skipped', message: 'its sign-ups have closed.' }] }));
+    await render({ raid: card({ mine: null, linked }) });
+    await click(button('Accept both nights'));
+    expect(host.textContent).toContain("Thursday wasn't changed: its sign-ups have closed.");
+    expect(Boolean(button('Undo'))).toBe(outcome === 'saved');
+    expect(host.textContent?.includes("You're in for Tuesday")).toBe(outcome !== 'skipped');
+  });
+
+  it.each([400, 404, 500])('shows the %s route error without changing the answer', async (status) => {
+    fetcher.mockResolvedValue(response(status, { error: 'This raid is no longer linked. Answer for this night only.' }));
+    await render({ raid: card({ mine: null, linked: { id: 'other', name: 'MC', startsAt: '2030-01-03T20:00:00Z', durationMin: 180, cancelled: false, night: 'follow_up', bothOpen: true } }) });
+    await click(button('Accept both nights'));
+    expect(host.textContent).toContain('This raid is no longer linked. Answer for this night only.');
+    expect(host.querySelector('[role=radio][aria-checked=true]')).toBeNull();
+  });
+
+  it('hides the action when both nights are accepted or the partner is closed', async () => {
+    await render({ raid: card({ linked: { id: 'other', name: 'Molten Core', startsAt: '2030-01-03T20:00:00Z', durationMin: 180, cancelled: false, night: 'follow_up', bothOpen: true, mine: 'accept' } }) });
+    expect([...host.querySelectorAll('button')].some((node) => node.textContent === 'Accept both nights')).toBe(false);
+    await render({ raid: card({ mine: null, linked: { id: 'other', name: 'Molten Core', startsAt: '2030-01-03T20:00:00Z', durationMin: 180, cancelled: false, night: 'follow_up', bothOpen: false, mine: null } }) });
+    expect([...host.querySelectorAll('button')].some((node) => node.textContent === 'Accept both nights')).toBe(false);
+  });
+});
+
 describe('RaidResponseControl character choice', () => {
   it.each([
     ['a main-only member', { characters: [characters[0]] }],

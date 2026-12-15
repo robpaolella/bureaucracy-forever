@@ -45,7 +45,15 @@ const OTHER_NIGHT = { id: true, name: true, startsAt: true, durationMin: true, c
 /** Keep card and detail reads identical; fetching the relation also covers an off-calendar partner. */
 export const LINKED_NIGHTS = { firstNight: { select: OTHER_NIGHT }, followUp: { select: OTHER_NIGHT } } as const;
 type OtherNight = { id: string; name: string; startsAt: Date; durationMin: number; cancelledAt: Date | null };
-export type LinkedNight = Omit<OtherNight, 'startsAt' | 'cancelledAt'> & { startsAt: string; cancelled: boolean; night: 'first' | 'follow_up' };
+export type LinkedNight = Omit<OtherNight, 'startsAt' | 'cancelledAt'> & {
+  startsAt: string;
+  cancelled: boolean;
+  night: 'first' | 'follow_up';
+  /** Computed on the server: both linked nights still take answers. */
+  bothOpen?: boolean;
+  /** The viewer's answer on the other night, used to hide Accept both once both are accepted. */
+  mine?: 'accept' | 'tentative' | 'absent' | null;
+};
 export function linkedNight(raid: { firstNight?: OtherNight | null; followUp?: OtherNight | null }): LinkedNight | null {
   const other = raid.firstNight ?? raid.followUp;
   if (!other) return null;

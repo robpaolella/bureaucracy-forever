@@ -143,6 +143,17 @@ it('says nothing of place on a cancelled raid, and closed sign-ups read closed',
 });
 
 describe('linked night navigation', () => {
+  it.each([
+    [true, {}], [false, { status: 'LOCKED' }], [false, { status: 'DONE' }],
+    [false, { locksAt: new Date(0) }], [false, { cancelledAt: new Date() }],
+    [false, { startsAt: new Date(0) }],
+  ])('shows Accept both nights only when the server says both are open (%s, %j)', async (open, over) => {
+    viewer(1);
+    const partner = pageRaid({ id: 'raid-2', ...over });
+    mocks.raid.mockResolvedValueOnce(pageRaid({ followUp: partner })).mockResolvedValueOnce(partner);
+    expect((await render()).includes('Accept both nights')).toBe(open);
+  });
+
   it('shows both guild-date buttons, marks the current night, and labels a cancelled partner', async () => {
     viewer(1);
     mocks.raid.mockResolvedValue(pageRaid({ followUp: { id: 'raid-2', name: 'Onyxia — Sun Jan 3', startsAt: new Date('2099-01-04T04:00:00Z'), durationMin: 180, cancelledAt: new Date() } }));
@@ -272,12 +283,13 @@ describe('officers\' Remove lasts until the raid is marked done (#734)', () => {
   it('loads a linked partner’s sign-ups and active core entries for Remove, but never for an unlinked raid', async () => {
     viewer(9, 'officer');
     const paired = pageRaid({ followUp: { id: 'raid-2', name: 'Onyxia — Wed Jan 2', startsAt: new Date('2099-01-03T04:00:00Z'), durationMin: 180, cancelledAt: null }, signups: [signup(1)] });
-    mocks.raid.mockResolvedValueOnce(paired).mockResolvedValueOnce({ signups: [{ userId: 'u1' }], core: [{ userId: 'u2' }] });
+    mocks.raid.mockResolvedValueOnce(paired).mockResolvedValueOnce(pageRaid({ id: 'raid-2', signups: [{ userId: 'u1', response: 'ACCEPT', user: { discordId: 'd1' } }], core: [{ userId: 'u2' }] }));
     await render();
     expect(mocks.raid).toHaveBeenLastCalledWith({
       where: { id: 'raid-2' },
       select: {
-        signups: { select: { userId: true } },
+        id: true, status: true, locksAt: true, startsAt: true, durationMin: true, cancelledAt: true,
+        signups: { where: undefined, select: { response: true, userId: true, user: { select: { discordId: true } } } },
         core: { where: { releasedAt: null }, select: { userId: true } },
       },
     });
