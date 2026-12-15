@@ -14,14 +14,14 @@ type Props = {
   /** The slot holder: who moves, and the character whose role's slot frees. */
   row: DetailRow;
   role: CompositionRole;
-  /** That role's stand-by in line order, and who the server picks when nobody is chosen. */
+  /** That role's stand-by in line order, and the next raider Accept for the queue tag. */
   choices: DetailRow[];
   next: string | null;
 };
 
 /**
  * "Move to stand-by" on a slot row (design 613, officer-move-*): the officer picks who gets the freed
- * slot from that role's stand-by, the next raider Accept preselected. With nobody waiting the slot just
+ * slot from that role's stand-by, or leaves it open by default. With nobody waiting the slot just
  * opens. Cancel, Escape and the backdrop write nothing.
  */
 export function MoveToStandbyButton({ raidId, row, role, choices, next }: Props) {
@@ -31,11 +31,10 @@ export function MoveToStandbyButton({ raidId, row, role, choices, next }: Props)
   const group = useId();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const firstChoice = next ?? choices[0]?.userId ?? null;
-  const [picked, setPicked] = useState<string | null>(firstChoice);
+  const [picked, setPicked] = useState<string | null>(null);
 
   function show() {
-    setPicked(firstChoice);
+    setPicked(null);
     setOpen(true);
   }
 
@@ -92,6 +91,10 @@ export function MoveToStandbyButton({ raidId, row, role, choices, next }: Props)
           ) : (
             <fieldset className="flex flex-col gap-2.5">
               <legend className={cn(FIELD_LABEL, 'mb-2.5')}>{MOVE_OFF.who(label)}</legend>
+              <label className="flex min-h-11 items-center gap-3 rounded-control border border-line-strong bg-ink-700 px-3.5 py-2.5 has-[:checked]:border-teal-dim has-[:checked]:bg-teal-wash">
+                <input type="radio" name={group} value="" checked={picked === null} onChange={() => setPicked(null)} className="h-4 w-4 shrink-0 accent-teal" />
+                <span className="text-[15px] font-semibold">{MOVE_OFF.open}</span>
+              </label>
               {choices.map((c, i) => (
                 <label key={c.userId} className="flex min-h-11 items-center gap-3 rounded-control border border-line-strong bg-ink-700 px-3.5 py-2.5 has-[:checked]:border-teal-dim has-[:checked]:bg-teal-wash">
                   <input type="radio" name={group} value={c.userId} checked={picked === c.userId} onChange={() => setPicked(c.userId)} className="h-4 w-4 shrink-0 accent-teal" />

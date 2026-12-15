@@ -36,21 +36,22 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
 
 describe('MoveToStandbyButton', () => {
-  it('opens a window that preselects and tags the next in line, and sends them', async () => {
+  it('opens a window that defaults to leaving the spot open and tags the next in line', async () => {
     await render();
     await open();
     expect(dialog().open).toBe(true);
     expect(dialog().querySelector('h2')?.textContent).toBe('Move notary to stand-by?');
     expect(dialog().textContent).toContain('Who gets the Healer slot');
-    expect(radios().map((r) => r.checked)).toEqual([true, false, false]);
+    expect(radios().map((r) => r.checked)).toEqual([true, false, false, false]);
+    expect(dialog().textContent).toContain('Leave the spot open');
     expect(dialog().textContent).toContain('Next in line');
     expect(dialog().textContent).toContain('Discord name selab_dc · Accepted · Social');
     expect(dialog().textContent).toContain('notary gets a Discord message and stays on stand-by until an officer moves them back.');
     await act(async () => button('Move to stand-by').click());
     expect(fetchMock.mock.calls[0][0]).toBe('/api/raids/r/signups/u-notary');
     expect(fetchMock.mock.calls[0][1].method).toBe('PATCH');
-    expect(sent()).toEqual({ standing: 'BENCH', replacementUserId: 'u-kaelm' });
-    expect(host.textContent).toContain('notary moved to stand-by; kaelm took the Healer slot');
+    expect(sent()).toEqual({ standing: 'BENCH' });
+    expect(host.textContent).toContain('notary moved to stand-by; the Healer slot is open');
     expect(refresh).toHaveBeenCalled();
   });
 
@@ -60,11 +61,11 @@ describe('MoveToStandbyButton', () => {
     expect(dialog().textContent).toContain("lumen's core slot ends.");
     expect(dialog().textContent).toContain("lumen hasn't answered, so they get no message and stay unanswered.");
     expect(dialog().textContent).not.toContain('gets a Discord message');
-    expect(radios().map((r) => r.checked)).toEqual([true, false, false]);
+    expect(radios().map((r) => r.checked)).toEqual([true, false, false, false]);
     await act(async () => button('Move to stand-by').click());
     expect(fetchMock.mock.calls[0][0]).toBe('/api/raids/r/signups/u-lumen');
-    expect(sent()).toEqual({ standing: 'BENCH', replacementUserId: 'u-kaelm' });
-    expect(host.textContent).toContain("lumen's core slot ended; kaelm took the Healer slot");
+    expect(sent()).toEqual({ standing: 'BENCH' });
+    expect(host.textContent).toContain("lumen's core slot ended; the Healer slot is open");
     expect(host.textContent).not.toContain('stand-by;');
   });
 
@@ -79,8 +80,8 @@ describe('MoveToStandbyButton', () => {
   it('sends the member the officer chose instead', async () => {
     await render();
     await open();
-    await act(async () => radios()[1].click());
-    expect(radios().map((r) => r.checked)).toEqual([false, true, false]);
+    await act(async () => radios()[2].click());
+    expect(radios().map((r) => r.checked)).toEqual([false, false, true, false]);
     await act(async () => button('Move to stand-by').click());
     expect(sent().replacementUserId).toBe('u-torenv');
     expect(host.textContent).toContain('notary moved to stand-by; torenv took the Healer slot');
@@ -90,7 +91,7 @@ describe('MoveToStandbyButton', () => {
     await render({ choices: line.slice(1), next: null });
     await open();
     expect(dialog().textContent).not.toContain('Next in line');
-    expect(radios().map((r) => r.checked)).toEqual([true, false]);
+    expect(radios().map((r) => r.checked)).toEqual([true, false, false]);
   });
 
   it('with nobody waiting there is no choice and no replacement is sent', async () => {
@@ -132,13 +133,13 @@ describe('MoveToStandbyButton', () => {
     expect(refresh).not.toHaveBeenCalled();
   });
 
-  it('starts from the next in line again after Cancel', async () => {
+  it('starts with the spot open again after Cancel', async () => {
     await render();
     await open();
-    await act(async () => radios()[2].click());
+    await act(async () => radios()[3].click());
     await act(async () => button('Cancel').click());
     await open();
-    expect(radios().map((r) => r.checked)).toEqual([true, false, false]);
+    expect(radios().map((r) => r.checked)).toEqual([true, false, false, false]);
   });
 
   it('keeps each row\'s choice separate when several windows are mounted', async () => {
@@ -151,11 +152,11 @@ describe('MoveToStandbyButton', () => {
     const dialogs = [...host.querySelectorAll('dialog')];
     const checked = (d: Element) => [...d.querySelectorAll<HTMLInputElement>('input[type="radio"]')].map((r) => r.checked);
     await act(async () => host.querySelectorAll<HTMLButtonElement>(':scope > button, button')[0].click());
-    await act(async () => dialogs[0].querySelectorAll<HTMLInputElement>('input[type="radio"]')[2].click());
+    await act(async () => dialogs[0].querySelectorAll<HTMLInputElement>('input[type="radio"]')[3].click());
     await act(async () => [...dialogs[1].querySelectorAll('button')].find((b) => b.textContent === 'Cancel')!.click());
     const groupOf = (d: Element) => d.querySelector<HTMLInputElement>('input[type="radio"]')!.name;
     expect(groupOf(dialogs[0])).not.toBe(groupOf(dialogs[1]));
-    expect(checked(dialogs[0])).toEqual([false, false, true]);
-    expect(checked(dialogs[1])).toEqual([true, false, false]);
+    expect(checked(dialogs[0])).toEqual([false, false, false, true]);
+    expect(checked(dialogs[1])).toEqual([true, false, false, false]);
   });
 });

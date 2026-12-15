@@ -206,21 +206,23 @@ describe.skipIf(process.env.STANDBY_ANSWERS_INTEGRATION !== '1')('stand-by answe
     expect((await waits.json()).viewer).toMatchObject({ place: 'standby', placement: FULL });
   });
 
-  it("doesn't fill after the start; an officer's change after Sign-ups close still fills before it", async () => {
+  it("an officer's change after Sign-ups close leaves the slot open before and after the start", async () => {
     await seed(1, { characterId: 'c1', standing: 'ROSTER', response: 'ACCEPT', queuedAt: at(100) });
     await seed(3, { standing: 'BENCH', response: 'ACCEPT', queuedAt: at(80) });
     await db.raid.update({ where: { id: 'raid' }, data: { locksAt: at(1) } });
     expect((await web(1, { response: 'absent' })).status).toBe(409);
     expect(await row(3)).toMatchObject({ standing: 'BENCH' });
     expect((await web(1, { response: 'absent', forUserId: 'u1' }, 9)).status).toBe(200);
-    expect(await row(3)).toMatchObject({ standing: 'ROSTER' });
-    expect(await given()).toHaveLength(1);
+    expect(await row(1)).toMatchObject({ response: 'ABSENT' });
+    expect(await row(3)).toMatchObject({ standing: 'BENCH' });
+    expect(await given()).toEqual([]);
+    await db.signup.update({ where: { raidId_userId: { raidId: 'raid', userId: 'u3' } }, data: { standing: 'ROSTER' } });
     await db.raid.update({ where: { id: 'raid' }, data: { startsAt: at(10), locksAt: at(130) } });
     await seed(4, { standing: 'BENCH', response: 'ACCEPT', queuedAt: at(5) });
     expect((await web(3, { response: 'absent', forUserId: 'u3' }, 9)).status).toBe(200);
     expect(await row(3)).toMatchObject({ standing: 'ROSTER', response: 'ABSENT' });
     expect(await row(4)).toMatchObject({ standing: 'BENCH' });
-    expect(await given()).toHaveLength(1);
+    expect(await given()).toEqual([]);
   });
 
   it('a cancelled raid takes no answer and fills nothing', async () => {

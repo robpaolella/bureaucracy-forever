@@ -259,15 +259,15 @@ describe.skipIf(process.env.SIGNUP_CORE_INTEGRATION !== '1')('core characters in
   describe('other ways a hold ends', () => {
     beforeEach(tankWaiting);
 
-    it("an officer's move to stand-by ends it (OFFICER) and the slot fills", async () => {
+    it("an officer's move to stand-by ends it (OFFICER) and leaves the slot open", async () => {
       await web(1, { response: 'accept' });
       as(9);
       const res = await MOVE(new Request('http://localhost', { method: 'PATCH', body: JSON.stringify({ standing: 'BENCH' }) }), { params: Promise.resolve({ id: 'raid', userId: 'u1' }) });
       expect(res.status).toBe(200);
       expect(await hold()).toMatchObject({ releaseReason: 'OFFICER' });
       expect(await row(1)).toMatchObject({ standing: 'BENCH', movedOffAt: expect.any(Date) });
-      expect(await row(2)).toMatchObject({ standing: 'ROSTER' });
-      expect(await given()).toEqual([tankGiven]);
+      expect(await row(2)).toMatchObject({ standing: 'BENCH' });
+      expect(await given()).toEqual([]);
     });
 
     const moveOff = (userId: string, body: Record<string, unknown> = { standing: 'BENCH' }) => {
@@ -278,16 +278,16 @@ describe.skipIf(process.env.SIGNUP_CORE_INTEGRATION !== '1')('core characters in
     const coreSlot = (byOfficer: boolean) => ({ raidId: 'raid', kind: 'core_slot', mentionOfficers: false, character: 'Sample Red', role: 'tank', reason: 'moved_off', outcome: 'filled', filledBy: { character: 'Sample Two', name: 'Sample 2', byOfficer } });
     const types = () => db.outboxJob.findMany({ select: { type: true } }).then((jobs) => jobs.map((j) => j.type));
 
-    it("an officer's move of an unanswered core holder with no row ends the hold, keeps the answer empty and fills the slot", async () => {
+    it("an officer's move of an unanswered core holder with no row ends the hold, keeps the answer empty and leaves the slot open", async () => {
       expect(await row(1)).toBeNull();
       expect((await moveOff('u1')).status).toBe(200);
       expect(await hold()).toMatchObject({ releaseReason: 'OFFICER' });
       expect(await row(1)).toMatchObject({ response: null, standing: 'ROSTER', movedOffAt: expect.any(Date) });
-      expect(await row(2)).toMatchObject({ standing: 'ROSTER' });
-      expect(await given()).toEqual([{ ...tankGiven, byOfficer: false }]);
+      expect(await row(2)).toMatchObject({ standing: 'BENCH' });
+      expect(await given()).toEqual([]);
       // No answer means no stand-by, so no "moved to stand-by" message.
       expect(await types()).not.toContain('raid.standby.moved');
-      expect(await officerPosts()).toEqual([coreSlot(false)]);
+      expect(await officerPosts()).toEqual([{ ...coreSlot(false), outcome: 'open', filledBy: null }]);
       expect(await viewer(1)).toMatchObject({ response: null, place: null, core: { held: false } });
       // Moving them again is refused: the hold is gone and nothing holds a slot.
       expect((await moveOff('u1')).status).toBe(409);

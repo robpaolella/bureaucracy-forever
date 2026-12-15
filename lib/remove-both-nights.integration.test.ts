@@ -49,7 +49,7 @@ describe.skipIf(process.env.REMOVE_BOTH_NIGHTS_INTEGRATION !== '1')('linked-nigh
     data: { raidId, userId, characterId: `${userId}-main`, response: 'ACCEPT', standing, source: 'WEB', queuedAt: new Date('2099-01-01') },
   });
 
-  it('removes both nights in start order and fills a held slot on each', async () => {
+  it('removes both nights in start order and leaves each slot open', async () => {
     await accepted('first'); await accepted('follow');
     await accepted('first', 'first-waiter', 'BENCH'); await accepted('follow', 'follow-waiter', 'BENCH');
     const result = await remove();
@@ -59,8 +59,8 @@ describe.skipIf(process.env.REMOVE_BOTH_NIGHTS_INTEGRATION !== '1')('linked-nigh
     ] });
     expect(await signup('first')).toBeNull();
     expect(await signup('follow')).toBeNull();
-    expect(await signup('first', 'first-waiter')).toMatchObject({ standing: 'ROSTER' });
-    expect(await signup('follow', 'follow-waiter')).toMatchObject({ standing: 'ROSTER' });
+    expect(await signup('first', 'first-waiter')).toMatchObject({ standing: 'BENCH' });
+    expect(await signup('follow', 'follow-waiter')).toMatchObject({ standing: 'BENCH' });
   });
 
   it.each([

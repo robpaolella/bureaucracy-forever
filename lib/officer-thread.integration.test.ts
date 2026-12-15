@@ -127,6 +127,39 @@ describe.skipIf(process.env.OFFICER_THREAD_INTEGRATION !== '1')("officers' raid 
       expect(await posts()).toEqual([coreSlot({ reason: 'moved_off', outcome: 'filled', filledBy: { character: 'Sample Two', name: 'Member 2', byOfficer: true } })]);
     });
 
+    it.each(['officer', 'raid-lead'])('an unanswered core move by %s leaves the slot open and posts', async (role) => {
+      await tankWaiting();
+      as(9);
+      if (role === 'raid-lead') {
+        vi.stubEnv('DISCORD_ROLE_RAID_LEAD', 'local-raid-lead');
+        await db.user.update({ where: { id: 'u9' }, data: { role: 'MEMBER', rank: 'RAID_LEAD' } });
+        state.session!.role = 'member';
+      }
+      const result = await MOVE(new Request('http://localhost', { method: 'PATCH', body: JSON.stringify({ standing: 'BENCH' }) }), { params: Promise.resolve({ id: 'raid', userId: 'u1' }) });
+      vi.unstubAllEnvs();
+      expect(result.status).toBe(200);
+      expect(await db.signup.findUniqueOrThrow({ where: { raidId_userId: { raidId: 'raid', userId: 'u2' } } })).toMatchObject({ standing: 'BENCH' });
+      expect(await posts()).toEqual([coreSlot({ reason: 'moved_off', outcome: 'open' })]);
+    });
+
+    it.each([null, 'absent'])('an officer changing the answer to %s leaves the core slot open and posts after lock-in', async (response) => {
+      await web(1, { response: 'accept' });
+      await tankWaiting();
+      await lockedIn();
+      expect((await web(9, { forUserId: 'u1', response })).status).toBe(200);
+      expect(await db.signup.findUniqueOrThrow({ where: { raidId_userId: { raidId: 'raid', userId: 'u2' } } })).toMatchObject({ standing: 'BENCH' });
+      expect(await posts()).toEqual([coreSlot({ reason: response === null ? 'withdrew' : 'declined', outcome: 'open', mentionOfficers: true })]);
+    });
+
+    it('an officer freeing an ordinary slot still queues slot_free for a waiting social', async () => {
+      await db.raidCore.deleteMany();
+      await seed(1, { characterId: 'c1', standing: 'ROSTER', queuedAt: at(100) });
+      await seed(5, { characterId: 'c5', standing: 'BENCH', queuedAt: at(80) });
+      await lockedIn();
+      expect((await web(9, { forUserId: 'u1', response: null })).status).toBe(200);
+      expect(await posts()).toEqual([{ raidId: 'raid', kind: 'slot_free', mentionOfficers: true, role: 'tank', waiting: [{ character: 'Sample Five', tentative: false, social: true }] }]);
+    });
+
     it('taken off the core list: an accepted member keeps an ordinary slot', async () => {
       await web(1, { response: 'accept' });
       await db.$transaction((tx) => editCoreList(tx, 'raid', []));
@@ -142,7 +175,7 @@ describe.skipIf(process.env.OFFICER_THREAD_INTEGRATION !== '1')("officers' raid 
     it("taken off the series' list reaches the raid too", async () => {
       await tankWaiting();
       await db.$transaction((tx) => editSeriesCore(tx, 's1', new Date(), []));
-      expect(await posts()).toEqual([coreSlot({ reason: 'removed', ...twoGotIt })]);
+      expect(await posts()).toEqual([coreSlot({ reason: 'removed', outcome: 'open' })]);
     });
 
     it('a pending hold ending, or one added after lock-in, posts nothing', async () => {
