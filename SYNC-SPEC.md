@@ -173,6 +173,7 @@ model Raid {
   discordMessageId  String?
   postedAt          DateTime?
   postPing          PostPing?                  // new (808): who the first post pings, set with postedAt (§6 step 2); never recomputed
+  postPingAlone     Boolean @default(false)    // new (834): linked post decided for this night only (§6 step 2)
   remind72At        DateTime?                  // set when sent; no longer set from 609 (§6 step 3), kept for older code
   remind24At        DateTime?
   lockInHours       Int       @default(24)     // new (609): roster lock-in, hours before startsAt (§7, Roster lock-in)
@@ -223,8 +224,8 @@ enum CoreRelease { DECLINED SWITCHED NO_ANSWER NOT_BROUGHT OFFICER LEFT_GUILD }
 /// New (808). Who a raid's first Discord post pings (§5 `raid.post`, §8): the Raider role, the
 /// raid's core members in its thread, or nobody. A new enum: no older code reads it. `postPing`
 /// is null on a raid not yet queued for posting, and on one queued before 808, which reads as
-/// RAIDER. NONE is for whichever linked night's post is queued second (§6 step 2), not
-/// necessarily the follow-up by date.
+/// RAIDER. NONE is for a linked night whose uncancelled partner already posted for the pair
+/// (postedAt set, postPingAlone false; §6 step 2), not necessarily the follow-up by date.
 enum PostPing { RAIDER CORE NONE }
 
 /// New (609). A series' core list, copied to each raid the series makes (§6 step 1).
@@ -579,7 +580,13 @@ officer action for another member, and carries no character or role choice.
 **Pair ping data.** `postPing` remains the immutable enqueue-time decision (§6 step 2).
 For a pair's `"core"` post, `postPingDiscordIds` is the union of both nights' active core
 members when read, each Discord id once (oldest core entry first, entry id breaks ties).
-With the other night cancelled or deleted it uses this night's active members only. The bot
+With `postPingAlone` true it uses this night's active members only, even after the other
+night is restored. With the other night cancelled or deleted it also uses this night's
+active members only. **New (834):** `GET /raids/:id` also sends `postPingPair`, a boolean
+true only when this post's `"core"` decision supplies both nights' members (the other night
+exists, is not cancelled, and this post did not decide alone). It is false for a single-night
+list, `"raider"`, `"none"`, or null. The bot uses pair wording (§8) only when this field is
+true; absent means single-night wording for compatibility with older sites. The bot
 still filters members who left the server (§5). No new outbox job type is needed.
 
 ### Chosen role (new 713)
@@ -892,14 +899,19 @@ Runs every 60 s, called by the bot. Each step is idempotent and bounded.
    leaves it as it is.
    **Changed (810), linked pairs:** take both raid slot locks in ascending id order and
    re-read both raids in this transaction, so overlapping ticks cannot each decide to ping.
-   If the other night's `postedAt` is already set and it is not cancelled, set this night's
-   `postPing = NONE`. Otherwise this post decides: with an uncancelled other night, `CORE`
-   only when **both** nights individually meet the full-active-core test above (neither
-   has zero slots); otherwise `RAIDER`. For `CORE`, the API supplies both lists, deduplicated
-   (§4). With the other night cancelled (or no longer linked), decide for this night alone
-   by 808's rule above. Thus whichever post is **queued first** decides, not necessarily the
-   first night by date; the other's post has `NONE`. Each night still posts on its own
-   schedule. Set `postedAt`, `postPing` and enqueue the job atomically, once; later core,
+   If the other night's `postedAt` is already set, it is not cancelled, and its
+   `postPingAlone` is false, set this night's `postPing = NONE`. Otherwise this post decides:
+   with an uncancelled, unposted other night, `CORE` only when **both** nights individually
+   meet the full-active-core test above (neither has zero slots); otherwise `RAIDER`.
+   For `CORE`, the API supplies both lists, deduplicated (§4). With the other night cancelled
+   or already posted alone, decide for this night alone by 808's rule above and set
+   `postPingAlone = true`. Its `CORE` recipients are this night's members only, even after
+   a restore. With no other night, decide as a single raid. `postPingAlone` is false for a
+   pair decision, `NONE`, or an unlinked raid (new additive boolean, default false).
+   Thus whichever post is **queued first** decides for the pair unless it decides alone;
+   a restored partner then gets its own decision, without re-pinging the earlier post.
+   Each night still posts on its own schedule. Set `postedAt`, `postPing`, `postPingAlone`
+   and enqueue the job atomically, once; later core,
    date, cancellation or link changes never recompute that stored decision.
 3. **Remind (removed, 609).** Before 609: raids posted, not locked, `startsAt − now ≤ 72h`
    and `remind72At null` → enqueue `raid.remind` with the ROSTER users whose response is null;
@@ -1557,13 +1569,13 @@ accepted, roster or stand-by).
   mentions is "You're on the core roster for this raid. Answer on the post above." When the
   mentions are split over several messages, the sentence goes at the end of the first and the
   rest carry mentions only. With `"none"` there is no line and no thread message.
-  **Changed (810), pair core ping:** while the other night exists and is not cancelled,
+  **Changed (810, 834), pair core ping:** only when `postPingPair` is true,
   mention the deduplicated union the site sends, then "You're on the core roster for
   <first night's name> and <follow-up night's name>. Answer for each night on its raid post."
   Names include their dates, so both nights are named even if this is the follow-up's thread.
   This replaces the single-night sentence (and its single deadline); each post still shows
-  its own lock-in time. With the other night cancelled or deleted, use the single-night
-  wording. Splitting, allowed mentions and retry records stay as in §5; a pair is not a
+  its own lock-in time. When `postPingPair` is false or absent, use the single-night
+  wording, including a post that decided alone even after its partner is restored. Splitting, allowed mentions and retry records stay as in §5; a pair is not a
   reason to ping again on the second post.
 - State lives in the embed, not tags: title prefix 🟢 Open / 🔒 Locked / ✅ Done /
   ❌ Cancelled, and embed colour teal / sand / green / red. Store nothing about state
@@ -2522,6 +2534,15 @@ the rows that exist. **Changed (731):** the tick creates unanswered `ROSTER` row
 unchanged and the bot needs no change.
 
 ## Contract follow-ups
+
+- **Restored linked-night ping (834):** consumer `bureaucracy-forever-discord-bot` copies
+  this changed contract word for word and updates core-ping wording in
+  https://github.com/robpaolella/bureaucracy-forever-discord-bot/issues/540 (in progress).
+  The bot uses pair wording only when the new `postPingPair` field is true, and single-night
+  wording otherwise (including absent). The site still decides `ping` and recipient ids;
+  the bot reads them as before. The site may merge first; the bot's wording change follows
+  in 540. `postPingAlone` remains site storage only, not a new API field. No add-on or
+  helper change: neither consumes raid-post ping decisions.
 
 - **Linked raid nights** (site https://github.com/robpaolella/bureaucracy-forever/issues/810,
   plan https://github.com/robpaolella/bureaucracy-forever/issues/804): §3 adds the two-night

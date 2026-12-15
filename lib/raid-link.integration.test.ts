@@ -273,7 +273,7 @@ describe.skipIf(process.env.RAID_LINK_INTEGRATION !== '1')('linked nights on Pos
       expect((await db.raid.findUniqueOrThrow({ where: { id: second.id } })).postPing).toBe('NONE');
       expect(await db.outboxJob.count({ where: { type: 'raid.post' } })).toBe(2);
       expect((await tick(now)).posted).toBe(0);
-      const expected = { postPing: full ? 'core' : 'raider', postPingDiscordIds: full ? [state.session.discordId] : [] };
+      const expected = { postPing: full ? 'core' : 'raider', postPingDiscordIds: full ? [state.session.discordId] : [], postPingPair: full };
       expect(await loadPostPing(db, first.id)).toEqual(expected);
       vi.stubEnv('BOT_SHARED_SECRET', 'linked-ping-test-secret');
       try {
@@ -295,7 +295,26 @@ describe.skipIf(process.env.RAID_LINK_INTEGRATION !== '1')('linked nights on Pos
       const [first, second] = await preparePing(false);
       await db.raid.update({ where: { id: second.id }, data: { status: 'CANCELLED', cancelledAt: new Date(), postedAt: new Date() } });
       await tick(new Date(first.startsAt.getTime() - 10 * 86_400_000));
-      expect(await loadPostPing(db, first.id)).toEqual({ postPing: 'core', postPingDiscordIds: [state.session.discordId] });
+      expect(await loadPostPing(db, first.id)).toEqual({ postPing: 'core', postPingDiscordIds: [state.session.discordId], postPingPair: false });
+    });
+
+    it.each([true, false])('restored follow-up decides alone (full=%s), without mentioning the earlier night again', async (full) => {
+      const [first, second] = await preparePing(full);
+      await db.user.create({ data: { id: 'u2', discordId: '200000000000000002', discordName: 'Sample Two', characters: { create: { id: 'c2', name: 'Sample Second', class: 'PRIEST', spec: 'Holy', raidRole: 'HEALER' } } } });
+      await db.user.update({ where: { id: 'u2' }, data: { inGuild: true, rank: 'RAIDER' } });
+      await db.raidCore.updateMany({ where: { raidId: second.id }, data: { userId: 'u2', characterId: 'c2' } });
+      const now = new Date(first.startsAt.getTime() - 10 * 86_400_000);
+      await db.raid.update({ where: { id: second.id }, data: { status: 'CANCELLED', cancelledAt: now } });
+      await tick(now);
+      expect(await db.raid.findUniqueOrThrow({ where: { id: first.id } })).toMatchObject({ postPing: 'CORE', postPingAlone: true });
+      expect(await db.raid.findUniqueOrThrow({ where: { id: second.id } })).toMatchObject({ postedAt: null, postPingAlone: false });
+      await db.raid.update({ where: { id: second.id }, data: { status: 'SCHEDULED', cancelledAt: null } });
+      await tick(now);
+      expect(await db.raid.findUniqueOrThrow({ where: { id: second.id } })).toMatchObject({ postPing: full ? 'CORE' : 'RAIDER', postPingAlone: true });
+      expect(await loadPostPing(db, second.id)).toEqual({ postPing: full ? 'core' : 'raider', postPingDiscordIds: full ? ['200000000000000002'] : [], postPingPair: false });
+      expect(await loadPostPing(db, first.id)).toEqual({ postPing: 'core', postPingDiscordIds: [state.session.discordId], postPingPair: false });
+      expect((await tick(now)).posted).toBe(0);
+      expect(await db.outboxJob.count({ where: { type: 'raid.post' } })).toBe(2);
     });
 
     it('loads both active lists in global entry order, deduplicates, and falls back after cancel or delete', async () => {

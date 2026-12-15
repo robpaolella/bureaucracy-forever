@@ -47,25 +47,38 @@ describe('loadPostPing', () => {
   });
   it('sends null and no ids before the raid is queued for posting', async () => {
     const c = client(null, ['1']);
-    expect(await loadPostPing(c.client, 'r')).toEqual({ postPing: null, postPingDiscordIds: [] });
+    expect(await loadPostPing(c.client, 'r')).toEqual({ postPing: null, postPingDiscordIds: [], postPingPair: false });
     expect(c.findMany).not.toHaveBeenCalled();
   });
   it('sends raider and none without reading the core list', async () => {
     for (const kind of ['RAIDER', 'NONE']) {
       const c = client(kind, ['1']);
-      expect(await loadPostPing(c.client, 'r')).toEqual({ postPing: kind.toLowerCase(), postPingDiscordIds: [] });
+      expect(await loadPostPing(c.client, 'r')).toEqual({ postPing: kind.toLowerCase(), postPingDiscordIds: [], postPingPair: false });
       expect(c.findMany).not.toHaveBeenCalled();
     }
   });
   it.each(['firstNight', 'followUp'])('reads both active lists through %s, ordered together and deduplicated', async (relation) => {
     const c = client('CORE', ['222', '111', '222']);
     vi.mocked(c.client.raid.findUnique).mockResolvedValue({ postPing: 'CORE', [relation]: { id: 'other', cancelledAt: null } } as never);
-    expect(await loadPostPing(c.client, 'r')).toEqual({ postPing: 'core', postPingDiscordIds: ['222', '111'] });
+    expect(await loadPostPing(c.client, 'r')).toEqual({ postPing: 'core', postPingDiscordIds: ['222', '111'], postPingPair: true });
     expect(c.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { raidId: { in: ['r', 'other'] }, releasedAt: null }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] }));
+  });
+  it.each(['firstNight', 'followUp'])('an alone post excludes the restored %s', async (relation) => {
+    const c = client('CORE', ['111']);
+    vi.mocked(c.client.raid.findUnique).mockResolvedValue({ postPing: 'CORE', postPingAlone: true, [relation]: { id: 'other', cancelledAt: null } } as never);
+    expect(await loadPostPing(c.client, 'r')).toEqual({ postPing: 'core', postPingDiscordIds: ['111'], postPingPair: false });
+    expect(c.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { raidId: 'r', releasedAt: null } }));
+  });
+  it.each(['CORE', 'RAIDER', 'NONE', null])('reports pair scope only for CORE with an uncancelled partner (%s)', async (postPing) => {
+    const c = client(postPing);
+    vi.mocked(c.client.raid.findUnique).mockResolvedValue({ postPing, postPingAlone: false, followUp: { id: 'other', cancelledAt: null } } as never);
+    expect((await loadPostPing(c.client, 'r'))?.postPingPair).toBe(postPing === 'CORE');
+    vi.mocked(c.client.raid.findUnique).mockResolvedValue({ postPing, postPingAlone: false, followUp: { id: 'other', cancelledAt: new Date() } } as never);
+    expect((await loadPostPing(c.client, 'r'))?.postPingPair).toBe(false);
   });
   it('sends core with the active core members as they are now, oldest entry first', async () => {
     const c = client('CORE', ['111', '222']);
-    expect(await loadPostPing(c.client, 'r')).toEqual({ postPing: 'core', postPingDiscordIds: ['111', '222'] });
+    expect(await loadPostPing(c.client, 'r')).toEqual({ postPing: 'core', postPingDiscordIds: ['111', '222'], postPingPair: false });
     expect(c.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { raidId: 'r', releasedAt: null }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] }));
   });
 });
