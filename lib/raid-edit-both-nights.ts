@@ -8,7 +8,6 @@ import { lockReserveTier } from '@/lib/loot-blocks';
 import { enqueue } from '@/lib/outbox';
 import { editRoleNumbers } from '@/lib/raid-edit';
 import { LINKED_NIGHTS, linkedNight, raidLinkEditError } from '@/lib/raid-link';
-import { queueLinkedPostUpdate } from '@/lib/raid-link-outbox';
 import { lockInError, lockMinutesFor, lockOffsetMinutes, locksAtFor, neededError, parseRaidInput, toComposition } from '@/lib/raids';
 import { instanceName, raidNameError } from '@/lib/series';
 import { GUILD_TIMEZONE } from '@/lib/config';
@@ -122,6 +121,8 @@ export async function editLinkedNights(raidId: string, body: Record<string, unkn
         throw new EditRefusal(proposals[0].closed ? (!ended && current.cancelledAt ? 'Restore the raid before editing it.' : 'This raid has already happened.') : proposals[0].refusal, proposals[0].closed ? 409 : 400);
       }
       const results: EditNightResult[] = [];
+      // One refresh per posted night: it changed itself, or its partner did (SYNC-SPEC §5).
+      const refresh = new Set<string>();
       for (const { night, fields, refusal, closed, changed } of proposals) {
         let warnings: CoreWarning[] = [];
         let listChanges = false;
@@ -133,10 +134,9 @@ export async function editLinkedNights(raidId: string, body: Record<string, unkn
           await editRoleNumbers(tx, night.id, fields.requirements, async () => {
             await tx.raid.update({ where: { id: night.id }, data: fields });
             if (fields.locksAt.getTime() > Date.now()) await tx.raid.updateMany({ where: { id: night.id, status: 'LOCKED' }, data: { status: 'SCHEDULED', lockedAt: null } });
-            if (listChanges) warnings = await editCoreList(tx, night.id, core!);
+            if (listChanges) warnings = await editCoreList(tx, night.id, core!, new Date(), false);
           });
-          if (night.discordThreadId) await enqueue('raid.update', { raidId: night.id }, tx);
-          await queueLinkedPostUpdate(tx, night.id);
+          for (const n of nights) if (n.discordThreadId) refresh.add(n.id);
         }
         if (!refusal) {
           const listed = touched.core ? core! : await coreCandidates(tx, (await tx.raidCore.findMany({ where: { raidId: night.id }, select: { characterId: true } })).map((c) => c.characterId));
@@ -149,6 +149,7 @@ export async function editLinkedNights(raidId: string, body: Record<string, unkn
           message: refusal ? `${day} wasn't changed: ${refusal.charAt(0).toLowerCase()}${refusal.slice(1)}` : null, warnings,
         });
       }
+      for (const id of [...refresh].sort()) await enqueue('raid.update', { raidId: id }, tx);
       results.sort((a, b) => a.startsAt.localeCompare(b.startsAt) || a.raidId.localeCompare(b.raidId));
       const own = results.find((r) => r.raidId === raidId)!;
       return { status: 200, body: { id: own.raidId, name: own.name, startsAt: own.startsAt, warnings: own.warnings, ...(scoped ? { results } : {}) } };
