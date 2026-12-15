@@ -19,6 +19,12 @@ describe('linkedEditToast', () => {
     ])).toEqual({ title: 'Saved Onyxia’s Lair, Tuesday only', detail: "Thursday wasn't changed: it was cancelled while you were editing." });
   });
 
+  it('names only the selected night without a skipped line for this-night scope', () => {
+    expect(linkedEditToast('Onyxia’s Lair', thursday, [
+      { raidId: 'r2', startsAt: thursday, outcome: 'saved', message: null },
+    ])).toEqual({ title: 'Saved Onyxia’s Lair, Thursday only' });
+  });
+
   it('names only this night when the route has no shared-field results', () => {
     expect(linkedEditToast('Onyxia’s Lair', tuesday)).toEqual({ title: 'Saved Onyxia’s Lair, Tuesday only' });
   });

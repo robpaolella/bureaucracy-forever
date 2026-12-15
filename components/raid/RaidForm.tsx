@@ -8,7 +8,7 @@ import { GUILD_TIMEZONE } from '@/lib/config';
 import { COMPOSITION_LABELS, COMPOSITION_ROLES } from '@/lib/design/class-colors';
 import { DEFAULT_LOCK_IN_HOURS, durationLabel, durationOptions, lockInError, lockMinutesFor, MAX_LOCK_IN_HOURS, parseRaidInput, RAID_NOTES_MAX, type RaidInput, type RaidTemplateOption } from '@/lib/raids';
 import { instanceName, parseTitleAddition, raidNameError, TITLE_ADDITION_MAX, titleBase } from '@/lib/series';
-import { raidLinkError } from '@/lib/raid-link';
+import { raidLinkError, raidWeekReset } from '@/lib/raid-link';
 import { formatClock, formatRange, WEEKDAY_NAMES, zoneAbbreviation, zonedParts } from '@/lib/time';
 import { SCHEDULE_FORM } from '@/content/calendar';
 import type { CoreOption, CoreOptions } from '@/lib/core-options';
@@ -88,6 +88,10 @@ export function RaidForm({ initial, templates, templateLocked = false, lootOn = 
   const [openedAt] = useState(() => Date.now());
   const otherNightEnded = !!linked && !linked.cancelled && new Date(linked.startsAt).getTime() + linked.durationMin * 60_000 < openedAt;
   const activeLinkedScope = linked ? (otherNightEnded ? 'this' : linkedScope) : undefined;
+  const original = parseRaidInput({ ...initial, templateId: initial.templateId || 'preview', titleAddition: '' });
+  const linkedDates = linked && original.ok
+    ? [original.startsAt.toISOString(), linked.startsAt].sort().map(linkedDate)
+    : null;
   // Null until the officer types; then the raid's own lock-in (once loaded), else the default.
   const [lockIn, setLockIn] = useState<string | null>(null);
   const [loadedLockIn, setLoadedLockIn] = useState<number | null>(null);
@@ -211,9 +215,28 @@ export function RaidForm({ initial, templates, templateLocked = false, lootOn = 
       : activeLinkedScope ? onSubmit(payload, undefined, activeLinkedScope) : onSubmit(payload));
     setSaving(false);
     if (message?.startsWith('The follow-up night') && !linked) refuseFollowUp(message);
-    else if (message && linkedEditError(message)) setLinkedError(message);
+    else if (message && linkedEditError(message)) {
+      setLinkedError(message);
+      requestAnimationFrame(() => {
+        const date = document.getElementById(`${reqId}-date`);
+        date?.focus();
+        date?.scrollIntoView?.({ block: 'center' });
+      });
+    }
     else if (message) setError(message);
   }
+
+  // The route supplies the refusal; add the officer's own clock beside its guild time.
+  const linkedErrorInstant = linkedError && linked && preview
+    ? linkedError.startsWith('Both nights')
+      ? raidWeekReset(linked.night === 'follow_up' ? new Date(linked.startsAt) : preview)
+      : linkedError.startsWith('This night has to end before')
+        ? new Date(linked.startsAt)
+        : new Date(new Date(linked.startsAt).getTime() + (activeLinkedScope === 'both' && input.durationMin !== initial.durationMin ? input.durationMin : linked.durationMin) * 60_000)
+    : null;
+  const localLinkedErrorTime = linkedErrorInstant && viewer && viewer.zone !== GUILD_TIMEZONE
+    ? ` · ${new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'short', day: 'numeric', timeZone: viewer.zone }).format(linkedErrorInstant)}, ${formatClock(linkedErrorInstant, viewer.zone)} yours`
+    : null;
 
   const set = <K extends keyof RaidInput>(key: K, value: RaidInput[K]) => {
     setInput((v) => ({ ...v, [key]: value }));
@@ -231,6 +254,24 @@ export function RaidForm({ initial, templates, templateLocked = false, lootOn = 
 
   return (
     <form onSubmit={submit} noValidate className="flex flex-col gap-4">
+      {linked && (otherNightEnded ? (
+        <p className="rounded-card border border-line bg-ink-900 p-3.5 text-sm text-fg">
+          {EDIT_LINKED_NIGHTS.otherEnded(linkedDate(linked.startsAt))}
+        </p>
+      ) : (
+        <fieldset className="flex flex-col gap-2.5 rounded-card border border-line bg-ink-900 p-3.5">
+          <legend className="sr-only">{EDIT_LINKED_NIGHTS.legend}</legend>
+          <p className="text-sm font-semibold text-fg">{EDIT_LINKED_NIGHTS.legend}</p>
+          {linkedDates && <p className="text-sm text-fg-2">{EDIT_LINKED_NIGHTS.intro(linkedDates[0], linkedDates[1])}</p>}
+          {([['both', EDIT_LINKED_NIGHTS.both, EDIT_LINKED_NIGHTS.bothHint], ['this', EDIT_LINKED_NIGHTS.thisNight, EDIT_LINKED_NIGHTS.thisNightHint(linkedDate(linked.startsAt))]] as const).map(([value, label, hint]) => (
+            <label key={value} className="flex min-h-11 items-start gap-3 rounded-control border border-line-strong bg-ink-700 px-3.5 py-2.5 has-[:checked]:border-teal-dim has-[:checked]:bg-teal-wash">
+              <input type="radio" name={`${linkedScopeId}-linked-scope`} value={value} checked={linkedScope === value} onChange={() => { setLinkedScope(value); setLinkedError(null); }} className="mt-0.5 h-4 w-4 shrink-0 accent-teal" />
+              <span className="flex flex-col"><span className="text-sm font-semibold text-fg">{label}</span><span className="text-small text-fg-2">{hint}</span></span>
+            </label>
+          ))}
+        </fieldset>
+      ))}
+
       {noTemplates ? (
         <p className="text-sm text-fg-2">
           {SCHEDULE_FORM.templateNeeded}{' '}
@@ -251,24 +292,6 @@ export function RaidForm({ initial, templates, templateLocked = false, lootOn = 
         <Input maxLength={TITLE_ADDITION_MAX} value={input.titleAddition ?? ''} onChange={(e) => set('titleAddition', e.target.value)} />
       </Field>
 
-      {linked && (otherNightEnded ? (
-        <p className="rounded-card border border-line bg-ink-900 p-3.5 text-sm text-fg">
-          {EDIT_LINKED_NIGHTS.otherEnded(linkedDate(linked.startsAt))}
-        </p>
-      ) : (
-        <fieldset className="flex flex-col gap-2.5 rounded-card border border-line bg-ink-900 p-3.5">
-          <legend className="sr-only">{EDIT_LINKED_NIGHTS.legend}</legend>
-          <p className="text-sm font-semibold text-fg">{EDIT_LINKED_NIGHTS.legend}</p>
-          <p className="text-sm text-fg-2">{EDIT_LINKED_NIGHTS.intro(linkedDate(preview?.toISOString() ?? input.date), linkedDate(linked.startsAt))}</p>
-          {([['both', EDIT_LINKED_NIGHTS.both, EDIT_LINKED_NIGHTS.bothHint], ['this', EDIT_LINKED_NIGHTS.thisNight, EDIT_LINKED_NIGHTS.thisNightHint(linkedDate(linked.startsAt))]] as const).map(([value, label, hint]) => (
-            <label key={value} className="flex min-h-11 items-start gap-3 rounded-control border border-line-strong bg-ink-700 px-3.5 py-2.5 has-[:checked]:border-teal-dim has-[:checked]:bg-teal-wash">
-              <input type="radio" name={`${linkedScopeId}-linked-scope`} value={value} checked={linkedScope === value} onChange={() => { setLinkedScope(value); setLinkedError(null); }} className="mt-0.5 h-4 w-4 shrink-0 accent-teal" />
-              <span className="flex flex-col"><span className="text-sm font-semibold text-fg">{label}</span><span className="text-small text-fg-3">{hint}</span></span>
-            </label>
-          ))}
-        </fieldset>
-      ))}
-
       <div className="grid grid-cols-2 gap-3">
         <div className="flex flex-col gap-2">
           <label htmlFor={`${reqId}-date`} className={FIELD_LABEL}>{SCHEDULE_FORM.date}</label>
@@ -277,10 +300,10 @@ export function RaidForm({ initial, templates, templateLocked = false, lootOn = 
         <div className="flex flex-col gap-2">
           <label htmlFor={`${reqId}-time`} className={FIELD_LABEL}>{SCHEDULE_FORM.time}</label>
           <Input id={`${reqId}-time`} type="time" step={1800} value={input.time} aria-invalid={!!linkedError} aria-describedby={linkedError ? `${reqId}-linked-error` : undefined} onChange={(e) => set('time', e.target.value)} />
-          {!linkedError && <span className="text-xs text-fg-3">{SCHEDULE_FORM.guildHint}</span>}
+          <span className="text-xs text-fg-3">{SCHEDULE_FORM.guildHint}</span>
         </div>
       </div>
-      {linkedError && <p id={`${reqId}-linked-error`} role="alert" className="text-sm text-stop">{linkedError}</p>}
+      {linkedError && <p id={`${reqId}-linked-error`} role="alert" className="text-sm text-stop">{linkedError}{localLinkedErrorTime && <span className="text-teal-text">{localLinkedErrorTime}</span>}</p>}
 
       {!raidId && !followUp && (
         <div className="flex flex-col items-start gap-1">

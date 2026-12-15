@@ -22,7 +22,7 @@ type LinkedEditResult = {
 
 const weekday = (startsAt: string) => new Intl.DateTimeFormat('en-US', { weekday: 'long', timeZone: GUILD_TIMEZONE }).format(new Date(startsAt));
 
-/** The PATCH reply is authoritative: without results only this date/start/length changed. */
+/** The PATCH reply is authoritative: without results no shared field changed. */
 export function linkedEditToast(name: string, startsAt: string, results?: LinkedEditResult[]) {
   if (!results?.length) return { title: RAID_TOASTS.editedThisNight(name, weekday(startsAt)) };
   const skipped = results.find((result) => result.outcome === 'skipped');
