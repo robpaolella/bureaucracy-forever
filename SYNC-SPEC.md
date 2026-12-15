@@ -1541,8 +1541,8 @@ accepted, roster or stand-by).
   - when the result is unknown: "Delivery not confirmed."
   A retry edits this notice (§5, Decision messages); it never posts a second one.
 - **Thread messages**: on `on_message` in an application thread, if the author is not the bot
-  and the site says they're an officer, `POST /notes`. On edit/delete, PATCH/DELETE. Messages
-  from non-officers are ignored (they can't see the channel anyway). Webhook posts
+  and the site says they're an officer or Raid Lead, `POST /notes`. On edit/delete, PATCH/DELETE. Messages
+  from anyone else are ignored (they can't see the channel anyway). Webhook posts
   (`webhook_id` set, §13) are ignored too. Requires the
   **Message Content** privileged intent — enable it on the bot in the developer portal.
 - Web notes arrive as `application.note.post` and are posted by the bot as
