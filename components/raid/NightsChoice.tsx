@@ -1,4 +1,5 @@
 import { GUILD_TIMEZONE } from '@/lib/config';
+import { COMPOSITION_LABELS, type CompositionRole } from '@/lib/design/class-colors';
 import { useId } from 'react';
 import type { LinkedNight } from '@/lib/raid-link';
 import type { RaidResponse } from '@/lib/raids';
@@ -44,7 +45,10 @@ function nightResult(result: BothNightResult) {
   if (result.outcome === 'skipped') return `${day} wasn't changed: ${result.message ?? 'it could not be updated.'}`;
   if (result.outcome === 'unchanged') return `${day}: already marked.`;
   if (result.place === 'roster') return `${day}: on the roster.`;
-  if (result.place === 'standby') return `${day}: on stand-by${result.role ? ` for ${result.role.toUpperCase()}` : ''}.`;
+  if (result.place === 'standby') {
+    const role = result.role && COMPOSITION_LABELS[result.role.toLowerCase() as CompositionRole];
+    return `${day}: on stand-by${role ? ` for ${role}` : ''}.`;
+  }
   return `${day}: marked.`;
 }
 
