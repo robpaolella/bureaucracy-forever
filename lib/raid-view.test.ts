@@ -1,7 +1,7 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ raid: vi.fn(), characters: vi.fn() }));
-vi.mock('@/lib/db', () => ({ db: { raid: { findUnique: mocks.raid }, character: { findMany: mocks.characters } } }));
+const mocks = vi.hoisted(() => ({ raid: vi.fn(), linked: vi.fn(), characters: vi.fn() }));
+vi.mock('@/lib/db', () => ({ db: { raid: { findUnique: mocks.raid, findMany: mocks.linked }, character: { findMany: mocks.characters } } }));
 vi.mock('@/lib/flags', () => ({ lootEnabled: () => false, openUntilStart: () => false }));
 import { loadRaidView } from './raid-view';
 
@@ -10,17 +10,80 @@ const alt = { id: 'alt', name: 'Samplealt', class: 'PRIEST', spec: 'Holy', raidR
 const raid = (character: Record<string, unknown> | null = main, mains: Record<string, unknown>[] = [main]) => ({
   id: 'raid', name: 'Sample raid', status: 'SCHEDULED', startsAt: new Date('2099-01-01'), locksAt: new Date('2099-01-01'),
   durationMin: 180, notes: null, cancelReason: null, postedAt: null, requirements: {}, templateId: null, template: null, series: null,
-  discordThreadId: null, discordMessageId: null, officerThreadId: null, lockInHours: 24, lockedInAt: null, core: [],
+  discordThreadId: null, discordMessageId: null, officerThreadId: null, lockInHours: 24, lockedInAt: null, firstNight: null, followUp: null, core: [],
   signups: [{ standing: 'ROSTER', response: 'ACCEPT', attended: null, character,
     user: { discordId: 'member', characters: mains, reserves: [] } }],
 });
 beforeEach(() => {
   mocks.raid.mockResolvedValue(raid());
+  mocks.linked.mockReset();
   mocks.characters.mockReset().mockResolvedValue([{ ...main, isMain: true }]);
 });
 
 const mage = { id: 'mage', name: 'Samplemage', class: 'MAGE', spec: 'Frost', raidRole: 'RANGED' };
 const druid = { id: 'druid', name: 'Sampledruid', class: 'DRUID', spec: 'Restoration', raidRole: 'HEALER' };
+it('returns null linked for an unlinked raid', async () => {
+  expect((await loadRaidView('raid', null))?.linked).toBeNull();
+  expect(mocks.linked).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['first', { firstNight: null, followUp: { id: 'other', name: 'Second', startsAt: new Date('2099-01-02'), durationMin: 180, cancelledAt: null } }, 'first'],
+  ['follow-up', { firstNight: { id: 'other', name: 'First', startsAt: new Date('2098-12-31'), durationMin: 180, cancelledAt: null }, followUp: null }, 'follow_up'],
+])('returns exactly the linked API fields for the %s night', async (_label, relations, night) => {
+  mocks.raid.mockResolvedValue({ ...raid(), ...relations });
+  mocks.linked.mockResolvedValue([
+    { id: 'raid', status: 'SCHEDULED', locksAt: new Date('2099-01-01'), startsAt: new Date('2099-01-01'), durationMin: 180, cancelledAt: null },
+    { id: 'other', status: 'SCHEDULED', locksAt: new Date('2099-01-02'), startsAt: new Date('2099-01-02'), durationMin: 180, cancelledAt: null },
+  ]);
+  const linked = (await loadRaidView('raid', null))?.linked;
+  expect(linked).toEqual({ id: 'other', name: relations.firstNight?.name ?? relations.followUp!.name, startsAt: (relations.firstNight?.startsAt ?? relations.followUp!.startsAt).toISOString(), night, bothOpen: true });
+  expect(Object.keys(linked ?? {}).sort()).toEqual(['bothOpen', 'id', 'name', 'night', 'startsAt']);
+});
+
+it.each([
+  ['cancelled', { id: 'other', status: 'SCHEDULED', locksAt: new Date('2099-01-02'), startsAt: new Date('2099-01-02'), durationMin: 180, cancelledAt: new Date() }],
+  ['done', { id: 'other', status: 'DONE', locksAt: new Date('2099-01-02'), startsAt: new Date('2099-01-02'), durationMin: 180, cancelledAt: null }],
+  ['locked', { id: 'other', status: 'SCHEDULED', locksAt: new Date(0), startsAt: new Date('2099-01-02'), durationMin: 180, cancelledAt: null }],
+])('marks bothOpen false when the other night is %s', async (_label, other) => {
+  mocks.raid.mockResolvedValue({ ...raid(), followUp: { id: 'other', name: 'Second', startsAt: new Date('2099-01-02'), durationMin: 180, cancelledAt: null } });
+  mocks.linked.mockResolvedValue([
+    { id: 'raid', status: 'SCHEDULED', locksAt: new Date('2099-01-01'), startsAt: new Date('2099-01-01'), durationMin: 180, cancelledAt: null }, other,
+  ]);
+  expect((await loadRaidView('raid', null))?.linked?.bothOpen).toBe(false);
+});
+
+it.each([
+  ['cancelled', { status: 'SCHEDULED', locksAt: new Date('2099-01-01'), startsAt: new Date('2099-01-01'), durationMin: 180, cancelledAt: new Date() }],
+  ['done', { status: 'DONE', locksAt: new Date('2099-01-01'), startsAt: new Date('2099-01-01'), durationMin: 180, cancelledAt: null }],
+  ['locked', { status: 'SCHEDULED', locksAt: new Date(0), startsAt: new Date('2099-01-01'), durationMin: 180, cancelledAt: null }],
+])('marks bothOpen false when the requested night is %s', async (_label, requested) => {
+  mocks.raid.mockResolvedValue({ ...raid(), ...requested, followUp: { id: 'other', name: 'Second', startsAt: new Date('2099-01-02'), durationMin: 180, cancelledAt: null } });
+  mocks.linked.mockResolvedValue([
+    { id: 'raid', ...requested },
+    { id: 'other', status: 'SCHEDULED', locksAt: new Date('2099-01-02'), startsAt: new Date('2099-01-02'), durationMin: 180, cancelledAt: null },
+  ]);
+  expect((await loadRaidView('raid', null))?.linked?.bothOpen).toBe(false);
+});
+
+it('uses the stored OPEN_UNTIL_START close time for bothOpen', async () => {
+  vi.useFakeTimers();
+  try {
+    const startsAt = new Date('2099-01-02T20:00:00Z');
+    mocks.raid.mockResolvedValue({ ...raid(), startsAt, locksAt: startsAt, followUp: { id: 'other', name: 'Second', startsAt, durationMin: 180, cancelledAt: null } });
+    mocks.linked.mockResolvedValue([
+      { id: 'raid', status: 'SCHEDULED', locksAt: startsAt, startsAt, durationMin: 180, cancelledAt: null },
+      { id: 'other', status: 'SCHEDULED', locksAt: startsAt, startsAt, durationMin: 180, cancelledAt: null },
+    ]);
+    vi.setSystemTime(new Date(startsAt.getTime() - 1));
+    expect((await loadRaidView('raid', null))?.linked?.bothOpen).toBe(true);
+    vi.setSystemTime(startsAt);
+    expect((await loadRaidView('raid', null))?.linked?.bothOpen).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it('adds only the brought character for a member whose lone character has one role, a Mage', async () => {
   mocks.raid.mockResolvedValue(raid(mage, [mage]));
   mocks.characters.mockResolvedValue([{ ...mage, isMain: true }]);

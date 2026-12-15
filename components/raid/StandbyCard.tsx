@@ -13,6 +13,7 @@ import { ChangeBringing } from './ChangeBringing';
 import { useManageSignups } from './ManageSignups';
 import { RemoveSignup, type RemoveInfo } from './RemoveSignup';
 import { RowMeta } from './RosterByRole';
+import type { LinkedNight } from '@/lib/raid-link';
 
 type Props = {
   raidId: string;
@@ -25,12 +26,14 @@ type Props = {
   me?: string;
   /** Officers get "Remove" on each row once Manage sign-ups is on, until the raid is marked done (also after it ends). */
   remove?: RemoveInfo | null;
+  linked?: LinkedNight | null;
+  startsAt?: string;
 };
 
 const ANSWER_TONE: Record<string, string> = { accept: 'text-ok', tentative: 'text-warn', absent: 'text-stop' };
 
 /** Stand-by (SYNC-SPEC §3, §9.5): members signed up but not in a slot, by role, with "Move to roster" for officers. */
-export function StandbyCard({ raidId, rows, showOrder, officer, me, remove = null }: Props) {
+export function StandbyCard({ raidId, rows, showOrder, officer, me, remove = null, linked = null, startsAt }: Props) {
   const router = useRouter();
   const toast = useToast();
   const [moving, setMoving] = useState<string | null>(null);
@@ -101,10 +104,10 @@ export function StandbyCard({ raidId, rows, showOrder, officer, me, remove = nul
                       {facts && <span className={cn('text-small font-semibold', row.response ? ANSWER_TONE[row.response] : '')}>{facts}</span>}
                     </div>
                     {/* The actions line below is full, so Remove sits at the end of the name line. */}
-                    {remove && on && <RemoveSignup raidId={raidId} row={row} info={remove} />}
+                    {remove && on && <RemoveSignup raidId={raidId} row={row} info={remove} linked={linked} startsAt={startsAt} />}
                     {manage && (
                       <div className="flex basis-full items-center gap-2">
-                        <AnswerFor raidId={raidId} userId={row.userId} name={row.name} current={row.response} className="min-w-0 flex-1" />
+                        <AnswerFor raidId={raidId} userId={row.userId} name={row.name} current={row.response} className="min-w-0 flex-1" linked={linked} startsAt={startsAt} />
                         {canChangeBringing(row) ? <ChangeBringing raidId={raidId} row={row} mine={row.userId === me} /> : <span aria-hidden className="w-[92px] shrink-0" />}
                         <Button variant="secondary" size="sm" className="shrink-0" loading={moving === row.userId} onClick={() => moveToRoster(row)}>
                           {STANDBY.moveToRoster}

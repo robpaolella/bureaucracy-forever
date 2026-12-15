@@ -541,7 +541,7 @@ async function moveReserves(tx: Tx, raid: { id: string; templateId: string | nul
 
 type Answered = Extract<Outcome, { ok: true }>;
 type AnswerFields = { response: 'ACCEPT' | 'TENTATIVE' | 'ABSENT'; source: 'WEB' | 'DISCORD'; reason: string | null; setByUserId: string | null };
-type AnswerInput = {
+export type AnswerInput = {
   raid: { id: string; templateId: string | null; discordThreadId: string | null };
   userId: string;
   /** The surface's sign-up rules, run under the member's lock. Where the row goes is placeSignup's. */
@@ -568,7 +568,7 @@ class AnswerRefusal extends Error {
   constructor(readonly refusal: { ok: false; status: number; reason: string }) { super('Sign-up answer refused'); }
 }
 /** The member's core hold changed between choosing the character and taking the slot lock. */
-class HoldChanged extends Error {
+export class HoldChanged extends Error {
   constructor() { super('Core hold changed during the answer'); }
 }
 export const HOLD_CHANGED = "The raid's core list changed while you answered. Try again.";
@@ -587,67 +587,119 @@ export async function lockSignup(tx: Tx, raidId: string, userId: string) {
  * rolls the answer back. Lock order: this sign-up's lock, the reserve tier, the raid's slots, the rows.
  */
 export async function answerSignup(input: AnswerInput): Promise<AnswerResult> {
-  const { raid, userId } = input;
   // An officer's core-list edit landing between the character choice and the slot lock runs the answer again.
   for (let attempt = 1; ; attempt++) {
     try {
       return await db.$transaction(async (tx) => {
-        await lockSignup(tx, raid.id, userId);
-        const outcome = input.decide();
-        if (!outcome.ok) return outcome;
-        const where = { raidId_userId: { raidId: raid.id, userId } };
-        const row = await tx.signup.findUnique({ where, select: { response: true } });
-        if (input.characterId && !await tx.character.findFirst({ where: { id: input.characterId, userId }, select: { id: true } })) {
-          return { ok: false as const, status: 400, reason: input.notOwned };
-        }
-        const user = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { defaultCharacter: { select: { id: true, userId: true } }, characters: MAIN_CHARACTER } });
-        const defaultId = user.defaultCharacter?.userId === userId ? user.defaultCharacter.id : null;
-        // An active core hold brings the core character, ahead of the default (SYNC-SPEC §7, Core characters).
-        const coreId = input.keepCharacter ? null : coreCharacterToBring(await ownHold(tx, raid.id, userId), outcome.response, input.characterId);
-        const target = coreId ?? characterToBring(row ? signupAnswer(row.response).response : null, outcome.response, input.characterId, input.keepCharacter ? null : defaultId);
-        if (target && raid.templateId) await lockReserveTier(tx, raid.templateId);
-        await lockRaidSlots(tx, raid.id);
-        // Read again under the slot lock, which core-list edits take too: the choice above stands only if it still holds.
-        const hold = await ownHold(tx, raid.id, userId);
-        if ((input.keepCharacter ? null : coreCharacterToBring(hold, outcome.response, input.characterId)) !== coreId) throw new HoldChanged();
-        const before = await ownRow(tx, raid.id, userId);
-        if (input.goAhead && !input.goAhead.confirmed && (before || hold)) {
-          const broughtId = target ?? before?.characterId ?? user.characters[0]?.id ?? null;
-          const brought = broughtId ? await tx.character.findFirst({ where: { id: broughtId, userId }, select: { id: true, name: true, class: true, raidRole: true } }) : null;
-          // Another character than the one brought starts on its own role (the switch clears the choice).
-          const character = brought ? { id: brought.id, name: brought.name, role: signupRole(brought.id === before?.characterId ? before.chosenRole : null, brought) } : { id: null, name: '', role: null };
-          const refused = await needsGoAhead(tx, raid.id, before, hold, outcome.response, character);
-          if (refused) return refused;
-        }
-        if (input.goAhead && !input.goAhead.confirmed) {
-          const refused = await needsOverlapGoAhead(tx, await tx.raid.findUniqueOrThrow({ where: { id: raid.id }, select: { id: true, startsAt: true, durationMin: true } }), userId, before, hold, outcome.response);
-          if (refused) return refused;
-        }
-        const fields = input.fields(outcome);
-        const saved = await tx.signup.upsert({
-          where, create: { raidId: raid.id, userId, characterId: user.characters[0]?.id ?? null, ...fields }, update: fields,
-          include: { character: { select: MAIN_CHARACTER.select }, user: { select: { characters: MAIN_CHARACTER } } },
-        });
-        let characterId = characterBrought(saved)?.id ?? null;
-        let removed: RemovedReserve[] = [];
-        if (target && target !== characterId) {
-          const switched = await bringCharacter(tx, { raidId: raid.id, userId, characterId: target, actor: input.actor, officerOverride: input.officerOverride }, false);
-          if (!switched.ok) throw new AnswerRefusal(switched);
-          characterId = switched.character.id;
-          removed = switched.removed;
-        }
-        // A Decline or another character ends the hold (DECLINED, SWITCHED); its slot fills.
-        const ended = await endOwnHold(tx, hold, before, hold && answerEvent(hold, { response: outcome.response, characterId }), false, new Date());
-        const placed = await placeSignup(tx, raid.id, userId, before, ended.hold, ended.freed, ended.ended);
-        if (input.makeDefault && input.characterId) await tx.user.update({ where: { id: userId }, data: { defaultCharacterId: input.characterId } });
-        if (raid.discordThreadId) await enqueue('raid.update', { raidId: raid.id }, tx);
-        return { ok: true as const, outcome, characterId, removed, place: placed.place, placement: placed.placement };
+        const prepared = await prepareAnswerSignup(tx, input);
+        return prepared.ok ? answerSignupInTransaction(tx, prepared) : prepared;
       }, { isolationLevel: 'ReadCommitted' });
     } catch (error) {
-      if (error instanceof AnswerRefusal) return error.refusal;
       if (error instanceof HoldChanged && attempt < 3) continue;
       if (error instanceof HoldChanged) return { ok: false, status: 409, reason: HOLD_CHANGED };
       throw error;
     }
+  }
+}
+
+const executeAnswer = Symbol('execute prepared sign-up answer');
+/** Opaque, bound to the transaction that prepared it; execute before releasing its locks. */
+export type PreparedAnswer = { ok: true; outcome: Answered; [executeAnswer]: (tx: Tx) => Promise<AnswerResult> };
+export type AnswerPreparation = PreparedAnswer | Extract<AnswerResult, { ok: false }>;
+
+/**
+ * Read and check an answer without writing. Takes the same locks as answerSignup, in the
+ * same order. Multi-raid callers must acquire ALL signup locks, reserve-tier locks, then
+ * slot locks in sorted order before preparing either answer. Prepare and execute use the
+ * same transaction; do not change the prepared member/raid between them. A core edit racing
+ * the initial choice throws HoldChanged, so an outer caller must retry the whole transaction.
+ */
+export async function prepareAnswerSignup(tx: Tx, input: AnswerInput): Promise<AnswerPreparation> {
+  const { raid, userId } = input;
+  await lockSignup(tx, raid.id, userId);
+  const outcome = input.decide();
+  if (!outcome.ok) return outcome;
+  const where = { raidId_userId: { raidId: raid.id, userId } };
+  const row = await tx.signup.findUnique({ where, select: { response: true } });
+  if (input.characterId && !await tx.character.findFirst({ where: { id: input.characterId, userId }, select: { id: true } })) {
+    return { ok: false as const, status: 400, reason: input.notOwned };
+  }
+  const user = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { defaultCharacter: { select: { id: true, userId: true } }, characters: MAIN_CHARACTER } });
+  const defaultId = user.defaultCharacter?.userId === userId ? user.defaultCharacter.id : null;
+  // An active core hold brings the core character, ahead of the default (SYNC-SPEC §7, Core characters).
+  const coreId = input.keepCharacter ? null : coreCharacterToBring(await ownHold(tx, raid.id, userId), outcome.response, input.characterId);
+  const target = coreId ?? characterToBring(row ? signupAnswer(row.response).response : null, outcome.response, input.characterId, input.keepCharacter ? null : defaultId);
+  if (target && raid.templateId) await lockReserveTier(tx, raid.templateId);
+  await lockRaidSlots(tx, raid.id);
+  // Read again under the slot lock, which core-list edits take too: the choice above stands only if it still holds.
+  const hold = await ownHold(tx, raid.id, userId);
+  if ((input.keepCharacter ? null : coreCharacterToBring(hold, outcome.response, input.characterId)) !== coreId) throw new HoldChanged();
+  const before = await ownRow(tx, raid.id, userId);
+  if (input.goAhead && !input.goAhead.confirmed && (before || hold)) {
+    const broughtId = target ?? before?.characterId ?? user.characters[0]?.id ?? null;
+    const brought = broughtId ? await tx.character.findFirst({ where: { id: broughtId, userId }, select: { id: true, name: true, class: true, raidRole: true } }) : null;
+    // Another character than the one brought starts on its own role (the switch clears the choice).
+    const character = brought ? { id: brought.id, name: brought.name, role: signupRole(brought.id === before?.characterId ? before.chosenRole : null, brought) } : { id: null, name: '', role: null };
+    const refused = await needsGoAhead(tx, raid.id, before, hold, outcome.response, character);
+    if (refused) return refused;
+  }
+  if (input.goAhead && !input.goAhead.confirmed) {
+    const refused = await needsOverlapGoAhead(tx, await tx.raid.findUniqueOrThrow({ where: { id: raid.id }, select: { id: true, startsAt: true, durationMin: true } }), userId, before, hold, outcome.response);
+    if (refused) return refused;
+  }
+  let executed = false;
+  return { ok: true, outcome, [executeAnswer]: async (executionTx) => {
+    if (executionTx !== tx) throw new Error('Execute the answer in the transaction that prepared it.');
+    if (executed) throw new Error('A prepared answer can only be executed once.');
+    executed = true;
+    const fields = input.fields(outcome);
+    const saved = await tx.signup.upsert({
+      where, create: { raidId: raid.id, userId, characterId: user.characters[0]?.id ?? null, ...fields }, update: fields,
+      include: { character: { select: MAIN_CHARACTER.select }, user: { select: { characters: MAIN_CHARACTER } } },
+    });
+    let characterId = characterBrought(saved)?.id ?? null;
+    let removed: RemovedReserve[] = [];
+    if (target && target !== characterId) {
+      const switched = await bringCharacter(tx, { raidId: raid.id, userId, characterId: target, actor: input.actor, officerOverride: input.officerOverride }, false);
+      if (!switched.ok) throw new AnswerRefusal(switched);
+      characterId = switched.character.id;
+      removed = switched.removed;
+    }
+    // A Decline or another character ends the hold (DECLINED, SWITCHED); its slot fills.
+    const ended = await endOwnHold(tx, hold, before, hold && answerEvent(hold, { response: outcome.response, characterId }), false, new Date());
+    const placed = await placeSignup(tx, raid.id, userId, before, ended.hold, ended.freed, ended.ended);
+    if (input.makeDefault && input.characterId) await tx.user.update({ where: { id: userId }, data: { defaultCharacterId: input.characterId } });
+    if (raid.discordThreadId) await enqueue('raid.update', { raidId: raid.id }, tx);
+    return { ok: true as const, outcome, characterId, removed, place: placed.place, placement: placed.placement };
+  } };
+}
+
+/**
+ * Execute one prepared answer, rolling back only its writes on a rule refusal. Sequential
+ * calls in one outer transaction are supported; unexpected errors still throw so the caller
+ * can roll the whole transaction back. No HTTP mapping or nested transaction is involved.
+ */
+export async function answerSignupInTransaction(tx: Tx, prepared: PreparedAnswer): Promise<AnswerResult> {
+  const snapshot = slotsBefore.get(tx);
+  const before = snapshot && new Map(snapshot);
+  await tx.$executeRaw`SAVEPOINT signup_answer`;
+  try {
+    const result = await prepared[executeAnswer](tx);
+    await tx.$executeRaw`RELEASE SAVEPOINT signup_answer`;
+    return result;
+  } catch (error) {
+    try {
+      await tx.$executeRaw`ROLLBACK TO SAVEPOINT signup_answer`;
+      await tx.$executeRaw`RELEASE SAVEPOINT signup_answer`;
+    } catch (cleanupError) {
+      // Preserve unexpected errors (e.g. a timeout closing the transaction). A rule refusal
+      // cannot be returned as success when cleanup failed: the outer transaction must abort.
+      throw error instanceof AnswerRefusal ? cleanupError : error;
+    } finally {
+      if (before) slotsBefore.set(tx, before);
+      else slotsBefore.delete(tx);
+    }
+    if (error instanceof AnswerRefusal) return error.refusal;
+    throw error;
   }
 }

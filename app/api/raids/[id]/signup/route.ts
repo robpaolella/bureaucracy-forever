@@ -10,6 +10,7 @@ import { getSession } from '@/lib/session';
 import { signupCountRole } from '@/lib/signup-slots';
 import type { Place } from '@/lib/signup-placement';
 import { webReason } from '@/lib/signup-web-reason';
+import { answerBothNights } from '@/lib/signup-both-nights';
 
 const NO_STORE = { 'Cache-Control': 'private, no-store' };
 const RESPONSE_ENUM = { accept: 'ACCEPT', tentative: 'TENTATIVE', absent: 'ABSENT' } as const;
@@ -40,7 +41,10 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
 
   const { id } = await params;
   const body: unknown = await request.json().catch(() => null);
-  const b = body && typeof body === 'object' ? (body as { response?: unknown; reason?: unknown; forUserId?: unknown; characterId?: unknown; makeDefault?: unknown; keepCharacter?: unknown; confirm?: unknown }) : {};
+  const b = body && typeof body === 'object' ? (body as { response?: unknown; reason?: unknown; forUserId?: unknown; characterId?: unknown; makeDefault?: unknown; keepCharacter?: unknown; confirm?: unknown; bothNights?: unknown }) : {};
+  if (b.bothNights !== undefined && typeof b.bothNights !== 'boolean') return NextResponse.json({ error: 'bothNights must be true or false.' }, { status: 400, headers: NO_STORE });
+  const bothNights = b.bothNights === true;
+  if (bothNights && (b.response === null || (b.forUserId == null && b.response !== 'accept') || b.characterId !== undefined || b.makeDefault !== undefined || b.keepCharacter !== undefined)) return NextResponse.json({ error: 'Answer both nights without a character choice; members can only Accept both nights.' }, { status: 400, headers: NO_STORE });
   if (b.confirm !== undefined && typeof b.confirm !== 'boolean') return NextResponse.json({ error: 'confirm must be true or false.' }, { status: 400, headers: NO_STORE });
   if (b.response !== null && !isRaidResponse(b.response)) {
     return NextResponse.json({ error: 'response must be "accept", "tentative", "absent" or null.' }, { status: 400, headers: NO_STORE });
@@ -63,8 +67,8 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
 
   const raid = await db.raid.findUnique({ where: { id }, select: { id: true, cancelledAt: true, startsAt: true, durationMin: true, discordThreadId: true, templateId: true, status: true, locksAt: true } });
   if (!raid) return NextResponse.json({ error: 'No such raid.' }, { status: 404, headers: NO_STORE });
-  if (raid.cancelledAt) return NextResponse.json({ error: 'This raid was cancelled.' }, { status: 409, headers: NO_STORE });
-  if (raid.startsAt.getTime() + raid.durationMin * 60_000 < Date.now()) {
+  if (!bothNights && raid.cancelledAt) return NextResponse.json({ error: 'This raid was cancelled.' }, { status: 409, headers: NO_STORE });
+  if (!bothNights && raid.startsAt.getTime() + raid.durationMin * 60_000 < Date.now()) {
     return NextResponse.json({ error: 'This raid has already happened.' }, { status: 409, headers: NO_STORE });
   }
 
@@ -89,6 +93,16 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
   }
 
   const response = b.response as RaidResponse | null;
+  if (bothNights) {
+    // A forUserId pointing to oneself is still the member's own answer, not an override.
+    if (!setByUserId && response !== 'accept') return NextResponse.json({ error: 'Members can only Accept both nights.' }, { status: 400, headers: NO_STORE });
+    const result = await answerBothNights({ raidId: id, userId: targetId, actor: { role: setByUserId ? 'officer' : session.role }, response: response!, source: 'WEB', reason, setByUserId, officerOverride: setByUserId !== null, confirmed: b.confirm === true });
+    if (result.kind === 'not_found') return NextResponse.json({ error: 'No such raid.' }, { status: 404, headers: NO_STORE });
+    if (result.kind === 'not_linked') return NextResponse.json({ error: 'This raid is no longer linked. Answer for this night only.' }, { status: 400, headers: NO_STORE });
+    if (result.kind === 'needs_confirm') return NextResponse.json({ error: webReason(result.reason), needsConfirm: true, ...(result.overlap && { overlap: true }) }, { status: 409, headers: NO_STORE });
+    if (result.kind === 'refused') return NextResponse.json({ error: webReason(result.reason) }, { status: 409, headers: NO_STORE });
+    return NextResponse.json({ results: result.results.map((night) => ({ ...night, message: night.message === null ? null : webReason(night.message) })) }, { headers: NO_STORE });
+  }
   let placed: { place: Place | null; placement: string | null } = { place: null, placement: null };
   if (response === null) {
     // Withdrawing obeys the lock like any other answer (SYNC-SPEC §7); an officer acting

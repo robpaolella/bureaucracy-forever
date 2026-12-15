@@ -4,22 +4,54 @@ import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { Button, Modal, useToast } from '@/components/ui';
 import { cn } from '@/lib/cn';
+import { GUILD_TIMEZONE } from '@/lib/config';
 import { COMPOSITION_LABELS } from '@/lib/design/class-colors';
 import type { DetailRow } from '@/lib/raid-detail';
 import { SAVE_FAILED } from '@/content/calendar';
 import { REMOVE } from '@/content/raid';
+import type { LinkedNight } from '@/lib/raid-link';
+import { bothNightsTone, NightsChoice, type BothNightResult } from './NightsChoice';
 
 /** What the page knows for "Remove": whether the raid has started (nobody on stand-by moves up any more, and members can't answer) and each member's reserve count. */
-export type RemoveInfo = { started: boolean; reserves: Record<string, number> };
+export type RemoveInfo = {
+  started: boolean;
+  reserves: Record<string, number>;
+  /** Members with a sign-up or active core entry on the paired night. */
+  otherNightMembers?: Record<string, true>;
+};
 
 type Props = {
   raidId: string;
   row: DetailRow;
   info: RemoveInfo;
+  linked?: LinkedNight | null;
+  startsAt?: string;
   className?: string;
 };
 
 /** The window's lines for this row: where they come off, what goes with them, and that nobody is told. */
+function weekday(startsAt: string) {
+  return new Intl.DateTimeFormat('en-US', { weekday: 'long', timeZone: GUILD_TIMEZONE }).format(new Date(startsAt));
+}
+
+/** The route returns both nights in start order; unchanged is successful, skipped is not. */
+export function removeBothNightsToast(name: string, results: BothNightResult[]) {
+  const saved = results.filter((result) => result.outcome === 'saved');
+  const unchanged = results.filter((result) => result.outcome === 'unchanged');
+  const detail = results
+    .filter((result) => result.outcome === 'skipped' || (result.outcome === 'unchanged' && (saved.length > 0 || unchanged.length === 2)))
+    .map((result) => result.outcome === 'unchanged'
+      ? `${weekday(result.startsAt)}: already off the list.`
+      : `${weekday(result.startsAt)} wasn't changed: ${result.message ?? 'it could not be updated.'}`)
+    .join(' ');
+  const title = saved.length === 2 ? REMOVE.removedBoth(name)
+    : saved.length === 1 ? REMOVE.removedFrom(name, weekday(saved[0].startsAt))
+      : unchanged.length === 2 ? REMOVE.alreadyRemoved(name)
+        : unchanged.length === 1 ? REMOVE.alreadyRemovedFrom(name, weekday(unchanged[0].startsAt))
+          : REMOVE.couldNotRemove(name);
+  return { tone: bothNightsTone(results), title, ...(detail ? { detail } : {}) };
+}
+
 export function removeLines(row: DetailRow, info: RemoveInfo): string[] {
   const role = row.role ? COMPOSITION_LABELS[row.role] : null;
   const slot = row.standing === 'ROSTER' && (row.held || row.response === 'accept' || row.response === 'tentative');
@@ -43,16 +75,19 @@ export function removeLines(row: DetailRow, info: RemoveInfo): string[] {
  * the member and what goes with them. Remove sends `DELETE /api/raids/:id/signups/:userId`; a refusal
  * shows inside the window and the row stays. Keep them, Escape and the backdrop write nothing.
  */
-export function RemoveSignup({ raidId, row, info, className }: Props) {
+export function RemoveSignup({ raidId, row, info, linked = null, startsAt, className }: Props) {
   const router = useRouter();
+  const nights = linked && startsAt && info.otherNightMembers?.[row.userId] ? { startsAt, linked } : null;
   const toast = useToast();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [bothNights, setBothNights] = useState(true);
 
   const close = () => {
     if (busy) return;
     setOpen(false);
+    setBothNights(true);
     setError(null);
   };
 
@@ -61,14 +96,18 @@ export function RemoveSignup({ raidId, row, info, className }: Props) {
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch(`/api/raids/${raidId}/signups/${row.userId}`, { method: 'DELETE', credentials: 'same-origin' });
+      const res = await fetch(`/api/raids/${raidId}/signups/${row.userId}${nights && bothNights ? '?bothNights=true' : ''}`, { method: 'DELETE', credentials: 'same-origin' });
       if (!res.ok) {
         const body = (await res.json().catch(() => null)) as { error?: string } | null;
         setError(body?.error ?? SAVE_FAILED);
         return;
       }
-      toast({ tone: 'ok', title: REMOVE.removed(row.name) });
+      const body = (await res.json().catch(() => null)) as { results?: BothNightResult[] } | null;
+      toast(nights && bothNights && body?.results
+        ? removeBothNightsToast(row.name, body.results)
+        : { tone: 'ok', title: REMOVE.removed(row.name) });
       setOpen(false);
+      setBothNights(true);
       router.refresh();
     } catch {
       setError(SAVE_FAILED);
@@ -89,7 +128,7 @@ export function RemoveSignup({ raidId, row, info, className }: Props) {
         onClose={close}
         title={REMOVE.title(row.name)}
         // A long display name wraps in the title rather than running off a phone's window.
-        className="[&_h2]:[overflow-wrap:anywhere]"
+        className="[&_h2]:[overflow-wrap:anywhere] [&_fieldset_.text-fg-3]:text-fg-2"
         actions={
           <>
             <Button variant="ghost" onClick={close} disabled={busy}>{REMOVE.keep}</Button>
@@ -98,6 +137,9 @@ export function RemoveSignup({ raidId, row, info, className }: Props) {
         }
       >
         <div className="flex flex-col gap-3">
+          {nights ? (
+            <NightsChoice nights={nights} bothNights={bothNights} onChange={setBothNights} label={REMOVE.nights} />
+          ) : linked && startsAt ? <p>{REMOVE.oneNightOnly(linked.startsAt)}</p> : null}
           {removeLines(row, info).map((line) => <p key={line}>{line}</p>)}
           {error && <p role="alert" className="text-sm text-stop">{error}</p>}
         </div>

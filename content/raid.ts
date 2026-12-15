@@ -1,6 +1,7 @@
 /** Copy for the raid detail page (docs/04 § Raid detail). */
 
 import { RAID_LEVEL } from '@/lib/character-level';
+import { GUILD_TIMEZONE } from '@/lib/config';
 
 export const RAID_EYEBROW = 'Raid';
 export const BACK_TO_CALENDAR = 'Back to the calendar';
@@ -73,8 +74,20 @@ export const OFFICER_ACTIONS = {
 
 export const RAID_TOASTS = {
   edited: (name: string) => `Saved ${name}`,
+  editedBothNights: (name: string) => `Saved ${name}, both nights`,
+  editedThisNight: (name: string, weekday: string) => `Saved ${name}, ${weekday} only`,
   cancelled: (name: string) => `Cancelled ${name}`,
   restored: (name: string) => `Restored ${name}`,
+};
+
+export const EDIT_LINKED_NIGHTS = {
+  legend: 'Make these changes to both nights, or just this one?',
+  intro: (thisNight: string, otherNight: string) => `This raid runs on two nights: ${thisNight} and ${otherNight}.`,
+  both: 'Both nights',
+  bothHint: 'Date and start time still change on this night only.',
+  thisNight: 'This night only',
+  thisNightHint: (otherNight: string) => `${otherNight} keeps its current settings.`,
+  otherEnded: (otherNight: string) => `${otherNight} has ended, so changes apply to this night only.`,
 };
 
 export function onBehalfToast(name: string, response: string | null): string {
@@ -104,6 +117,11 @@ export const ROSTER = {
   core: 'Core',
   you: '(you)',
   answerFor: 'Answer for them',
+  answerForTitle: (name: string, answer: string) => `Mark ${name} ${answer}?`,
+  setAnswerFor: 'Set their answer for',
+  setByYou: 'Their answer is recorded as set by you.',
+  cancel: 'Cancel',
+  save: 'Save',
   attended: 'Attended',
   missed: 'Did not attend',
   reasonPrefix: 'Reason:',
@@ -172,6 +190,7 @@ export const ADD_SOMEONE = {
   member: 'Member',
   choose: 'Choose a member…',
   answer: 'Their answer',
+  nights: 'Add them to',
   add: 'Add',
   cancel: 'Cancel',
   close: 'Close',
@@ -191,9 +210,16 @@ export const REMOVE = {
   reserves: (n: number) => (n === 1 ? 'Their loot reserve for this raid is deleted.' : `Their ${n} loot reserves for this raid are deleted.`),
   quiet: "They aren't told. They can answer again, or you can add them back with Add someone.",
   quietStarted: "They aren't told.",
+  nights: 'Remove them from',
+  oneNightOnly: (otherStartsAt: string) => `They haven't signed up for ${new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'short', day: 'numeric', timeZone: GUILD_TIMEZONE }).format(new Date(otherStartsAt))}, so only this night changes.`,
   keep: 'Keep them',
   confirm: 'Remove',
   removed: (name: string) => `${name} removed from this raid`,
+  removedBoth: (name: string) => `${name} removed from both nights`,
+  removedFrom: (name: string, day: string) => `${name} removed from ${day}`,
+  alreadyRemoved: (name: string) => `${name} was already removed`,
+  alreadyRemovedFrom: (name: string, day: string) => `${name} was already removed from ${day}`,
+  couldNotRemove: (name: string) => `Couldn't remove ${name}`,
 };
 
 export const ATTENDANCE = {

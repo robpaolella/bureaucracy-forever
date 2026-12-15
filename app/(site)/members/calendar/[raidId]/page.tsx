@@ -19,6 +19,7 @@ import { LocalTime } from '@/components/time/LocalTime';
 import { ToastHost } from '@/components/ui';
 import { db } from '@/lib/db';
 import { freshLevel } from '@/lib/character-level';
+import { GUILD_TIMEZONE } from '@/lib/config';
 import { buildRaidRows } from '@/lib/raid-rows';
 import { characterBrought, MAIN_CHARACTER } from '@/lib/signup-character';
 import type { Role, WowClass } from '@/lib/design/class-colors';
@@ -28,6 +29,8 @@ import { lootEnabled, openUntilStart } from '@/lib/flags';
 import { loadActiveReserves, loadAwards, loadLootLogContext, loadLootTable, loadReserveTargets } from '@/lib/loot-data';
 import { reservesLockAt, reservesLocked } from '@/lib/loot-rules';
 import { loadActiveTemplates } from '@/lib/raid-cards';
+import { LINKED_NIGHTS, linkedNight } from '@/lib/raid-link';
+import { bothNightsOpen } from '@/lib/signup-both-nights';
 import { heldSlots, holdState } from '@/lib/core-hold';
 import { acceptedSlots, addableMembers, classCounts, overByRole, signupsClosed, splitStanding, tentativeSlots, viewerPlace } from '@/lib/raid-detail';
 import { countAccepted, isUpcoming, linkOpensReserves, parseRequirements, RESERVES_PARAM, sourceSplit, type RaidCard, type RaidResponse } from '@/lib/raids';
@@ -72,6 +75,7 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
     db.raid.findUnique({
       where: { id: raidId },
       select: {
+        ...LINKED_NIGHTS,
         id: true,
         name: true,
         startsAt: true,
@@ -123,6 +127,18 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
   if (!raid) notFound();
 
   const now = new Date();
+  const linked = linkedNight(raid);
+  // The client receives only this derived flag, never the server-only bothNightsOpen rule.
+  const linkedState = linked
+    ? await db.raid.findUnique({
+      where: { id: linked.id },
+      select: {
+        id: true, status: true, locksAt: true, startsAt: true, durationMin: true, cancelledAt: true,
+        signups: { where: plannerAccess ? undefined : { user: { discordId: session.discordId } }, select: { response: true, userId: true, user: { select: { discordId: true } } } },
+        core: { where: { releasedAt: null }, select: { userId: true } },
+      },
+    })
+    : null;
   // Officers' "Change" needs each row member's characters; a member's page never loads them. It closes at the start time
   // (the server refuses a change then, SYNC-SPEC §7) and on a raid marked done, so neither is loaded after that.
   const changeOpen = plannerAccess && raid.status !== 'DONE' && now.getTime() < raid.startsAt.getTime();
@@ -149,6 +165,13 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
   const coreUnanswered = rows.filter((r) => r.held).length;
   const activeHold = raid.core.find((c) => c.user.discordId === session.discordId && c.releasedAt === null);
   const card: RaidCard = {
+    linked: linked && linkedState
+      ? {
+        ...linked,
+        bothOpen: bothNightsOpen(raid, linkedState, now),
+        mine: (linkedState.signups.find((signup) => signup.user.discordId === session.discordId)?.response?.toLowerCase() as RaidResponse | undefined) ?? null,
+      }
+      : linked,
     id: raid.id,
     name: raid.name,
     startsAt: raid.startsAt.toISOString(),
@@ -184,9 +207,16 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
         Object.values(freeSlots(requirements, held, rows)).some((n) => n > 0),
       );
   const addable: Addable[] | null = plannerAccess && !past && !card.cancelled ? addableMembers(members, rows) : null;
+  // The Remove window only offers both nights when this member has a sign-up or live core entry on the partner.
+  // This page supplies that fact so opening the window never triggers another browser request.
+  const otherNightMembers = plannerAccess ? linkedState : null;
   // "Remove" lasts until the raid is marked done, past its end (SYNC-SPEC §9.5); its window names each member's reserves.
   const remove: RemoveInfo | null = plannerAccess && !card.cancelled && raid.status !== 'DONE'
-    ? { started: now.getTime() >= raid.startsAt.getTime(), reserves: Object.fromEntries((await db.reserve.groupBy({ by: ['userId'], where: { raidId: raid.id }, _count: { _all: true } })).map((g) => [g.userId, g._count._all])) }
+    ? {
+        started: now.getTime() >= raid.startsAt.getTime(),
+        reserves: Object.fromEntries((await db.reserve.groupBy({ by: ['userId'], where: { raidId: raid.id }, _count: { _all: true } })).map((g) => [g.userId, g._count._all])),
+        otherNightMembers: Object.fromEntries([...(otherNightMembers?.signups ?? []), ...(otherNightMembers?.core ?? [])].map(({ userId }) => [userId, true] as const)),
+      }
     : null;
   const answered = rows.filter((r) => r.response !== null);
 
@@ -217,6 +247,21 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
             <Link href="/members/calendar" className="inline-flex min-h-11 items-center self-start text-small text-fg-3 underline-offset-4 hover:underline">
               ← {BACK_TO_CALENDAR}
             </Link>
+            {card.linked && (
+              <nav aria-label="Raid nights" className="flex flex-wrap gap-2">
+                {[{ id: card.id, startsAt: card.startsAt, durationMin: card.durationMin, cancelled: card.cancelled, current: true }, { ...card.linked, current: false }]
+                  .sort((a, b) => a.startsAt.localeCompare(b.startsAt))
+                  .map((night) => {
+                    const finished = !night.cancelled && new Date(night.startsAt).getTime() + night.durationMin * 60_000 < now.getTime();
+                    const label = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: GUILD_TIMEZONE }).format(new Date(night.startsAt));
+                    return (
+                      <Link key={night.id} href={`/members/calendar/${night.id}`} aria-current={night.current ? 'page' : undefined} className={night.current ? 'inline-flex min-h-11 items-center rounded-control border border-teal bg-teal-wash px-3 text-sm font-semibold text-fg' : 'inline-flex min-h-11 items-center rounded-control border border-line-strong px-3 text-sm text-fg-2 hover:border-teal'}>
+                        {label}{!night.current && (night.cancelled ? ' · Cancelled' : finished ? ' · Finished' : '')}
+                      </Link>
+                    );
+                  })}
+              </nav>
+            )}
             <span className="font-eyebrow text-label font-semibold uppercase tracking-[0.28em] text-sand">{RAID_EYEBROW}</span>
             <h1 className="font-display text-[34px] font-medium leading-[1.05] tracking-[-0.02em] md:text-[44px]">
               {raid.name}
@@ -262,11 +307,11 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
           <div className="order-2 flex flex-col gap-6 md:order-1">
             {plannerAccess && <OfficerActions raid={card} past={past} manageable={remove !== null} threadUrl={discordThreadUrl(raid.discordThreadId)} fromSeries={raid.seriesId !== null} template={raid.template ? { id: raid.template.id, name: raid.template.name } : null} templates={templates} lootOn={lootEnabled()} openUntilStart={openUntilStart()} />}
             {plannerAccess && past && !card.cancelled && <AttendanceForm raidId={raid.id} rows={rows} />}
-            <RosterByRole raidId={raid.id} rows={roster} now={now.toISOString()} canAnswerFor={plannerAccess && !past && !card.cancelled} showAttendance={past} officer={plannerAccess} posted={raid.discordThreadId !== null} open={open} requirements={requirements} coreUnanswered={coreUnanswered} lockedIn={lockedIn} live={!past && !card.cancelled} me={mine?.userId ?? myHold?.userId} standby={standby} canMove={plannerAccess && !past && !card.cancelled} addable={addable} over={over} remove={remove} />
+            <RosterByRole raidId={raid.id} rows={roster} now={now.toISOString()} canAnswerFor={plannerAccess && !past && !card.cancelled} showAttendance={past} officer={plannerAccess} posted={raid.discordThreadId !== null} open={open} requirements={requirements} coreUnanswered={coreUnanswered} lockedIn={lockedIn} live={!past && !card.cancelled} me={mine?.userId ?? myHold?.userId} standby={standby} canMove={plannerAccess && !past && !card.cancelled} addable={addable} over={over} remove={remove} linked={card.linked} startsAt={card.startsAt} />
           </div>
           <div className="order-1 flex flex-col gap-6 md:order-2">
             <RaidSummary accepted={accepted} tentative={tentative} coreUnanswered={lockedIn ? 0 : coreUnanswered} classes={classes} requirements={requirements} standby={standby.length} split={sourceSplit(answered)} notes={raid.notes} cancelled={card.cancelled} status={raid.status} locksAt={raid.locksAt.toISOString()} core={raid.core.length > 0} lockedIn={raid.lockedInAt !== null} lockInAt={lockInAt(raid).toISOString()} over={over} />
-            <StandbyCard raidId={raid.id} rows={standby} showOrder={plannerAccess} officer={plannerAccess && !past && !card.cancelled} me={mine?.userId} remove={remove} />
+            <StandbyCard raidId={raid.id} rows={standby} showOrder={plannerAccess} officer={plannerAccess && !past && !card.cancelled} me={mine?.userId} remove={remove} linked={card.linked} startsAt={card.startsAt} />
           </div>
         </div>
         </ManageSignupsProvider>

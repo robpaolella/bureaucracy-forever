@@ -6,6 +6,8 @@ import { Button, Modal, Select, useToast } from '@/components/ui';
 import { RESPONSES, type RaidResponse } from '@/lib/raids';
 import { SAVE_FAILED } from '@/content/calendar';
 import { ADD_SOMEONE, ANSWER_LABEL, onBehalfToast } from '@/content/raid';
+import type { LinkedNight } from '@/lib/raid-link';
+import { bothNightsDetail, bothNightsToast, bothNightsTone, NightsChoice, type BothNightResult } from './NightsChoice';
 import { ManageGate } from './ManageSignups';
 
 /** `discordName` is set only when `name` is the main's, so the option can show both. */
@@ -15,6 +17,9 @@ type Props = {
   raidId: string;
   /** Raiders, Raid Leads, Trials and Officers with no answer on the raid, by name; shown once Manage sign-ups is on. */
   members: Addable[];
+  /** The paired night, when this raid belongs to one. */
+  linked?: LinkedNight | null;
+  startsAt?: string;
 };
 
 /**
@@ -22,24 +27,27 @@ type Props = {
  * the raid. It writes through the same route as "Answer for them", so the same rules apply (Socials
  * refused, the lock does not stop an officer). Nobody left to add: the window says so.
  */
-export function AddSomeone({ raidId, members }: Props) {
-  return <ManageGate managing={<Picker raidId={raidId} members={members} />} viewing={null} />;
+export function AddSomeone({ raidId, members, linked = null, startsAt }: Props) {
+  return <ManageGate managing={<Picker raidId={raidId} members={members} linked={linked} startsAt={startsAt} />} viewing={null} />;
 }
 
-function Picker({ raidId, members }: Props) {
+function Picker({ raidId, members, linked, startsAt }: Props) {
   const router = useRouter();
   const toast = useToast();
   const [open, setOpen] = useState(false);
   const [userId, setUserId] = useState('');
   const [response, setResponse] = useState<RaidResponse>('accept');
   const [saving, setSaving] = useState(false);
+  const [bothNights, setBothNights] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const nights = linked && startsAt ? { startsAt, linked } : null;
 
   const close = () => {
     if (saving) return;
     setOpen(false);
     setUserId('');
     setResponse('accept');
+    setBothNights(true);
     setError(null);
   };
 
@@ -53,7 +61,7 @@ function Picker({ raidId, members }: Props) {
       const res = await fetch(`/api/raids/${raidId}/signup`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ response, forUserId: member.id }),
+        body: JSON.stringify({ response, forUserId: member.id, ...(nights && bothNights ? { bothNights: true } : {}) }),
         credentials: 'same-origin',
       });
       if (!res.ok) {
@@ -61,7 +69,10 @@ function Picker({ raidId, members }: Props) {
         setError(body?.error ?? SAVE_FAILED);
         return;
       }
-      toast({ tone: 'ok', title: onBehalfToast(member.name, ANSWER_LABEL[response].toLowerCase()) });
+      const body = (await res.json().catch(() => null)) as { results?: BothNightResult[] } | null;
+      toast(nights && bothNights && body?.results
+        ? { tone: bothNightsTone(body.results), title: bothNightsToast(member.name, response, body.results), detail: bothNightsDetail(body.results) }
+        : { tone: 'ok', title: onBehalfToast(member.name, ANSWER_LABEL[response].toLowerCase()) });
       setSaving(false);
       setOpen(false);
       setUserId('');
@@ -111,6 +122,7 @@ function Picker({ raidId, members }: Props) {
               value={response}
               onChange={(e) => { setResponse(e.target.value as RaidResponse); setError(null); }}
             />
+            {nights && <NightsChoice nights={nights} bothNights={bothNights} onChange={setBothNights} label={ADD_SOMEONE.nights} />}
             {error && <p role="alert" className="text-sm text-stop">{error}</p>}
           </form>
         )}

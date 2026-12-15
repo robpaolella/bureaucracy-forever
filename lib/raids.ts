@@ -6,6 +6,7 @@
 import type { CompositionRole, Role, WowClass } from '@/lib/design/class-colors';
 import { GUILD_TIMEZONE, SITE_URL } from '@/lib/config';
 import type { ViewerPlace } from '@/lib/raid-detail';
+import type { LinkedNight } from '@/lib/raid-link';
 import { openUntilStart } from '@/lib/flags';
 import { reservesLocked } from '@/lib/loot-rules';
 import { parseTitleAddition } from '@/lib/series';
@@ -24,6 +25,8 @@ const bucket = (role: CountRole): Role => (role === 'dps' ? 'melee' : role);
 
 /** One raid as the calendar card needs it. Instants are ISO strings so it crosses the server boundary. */
 export type RaidCard = {
+  /** Other night; loaders always supply null for a standalone raid. Optional for older callers. */
+  linked?: LinkedNight | null;
   id: string;
   name: string;
   startsAt: string;
