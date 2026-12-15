@@ -229,7 +229,7 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
                     const label = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: GUILD_TIMEZONE }).format(new Date(night.startsAt));
                     return (
                       <Link key={night.id} href={`/members/calendar/${night.id}`} aria-current={night.current ? 'page' : undefined} className={night.current ? 'inline-flex min-h-11 items-center rounded-control border border-teal bg-teal-wash px-3 text-sm font-semibold text-fg' : 'inline-flex min-h-11 items-center rounded-control border border-line-strong px-3 text-sm text-fg-2 hover:border-teal'}>
-                        {label}{night.cancelled ? ' · Cancelled' : finished ? ' · Finished' : ''}
+                        {label}{!night.current && (night.cancelled ? ' · Cancelled' : finished ? ' · Finished' : '')}
                       </Link>
                     );
                   })}

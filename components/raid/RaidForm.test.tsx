@@ -267,6 +267,8 @@ describe('RaidForm follow-up night', () => {
     expect(onSubmit).not.toHaveBeenCalled();
     expect(host.textContent).toContain('The follow-up night has to start after the first night ends');
     expect([date.getAttribute('aria-invalid'), time.getAttribute('aria-invalid')]).toEqual(['true', 'true']);
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    expect(document.activeElement).toBe(date);
     await change(date, '2099-01-06');
     await change(time, '19:00');
     await submit();

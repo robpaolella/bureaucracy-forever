@@ -142,6 +142,8 @@ describe('CalendarList linked nights', () => {
     fetcher.mockResolvedValue({ ok: true, status: 200, json: async () => ({ response: 'accept', counts: raid.counts }) });
     await render({ raids: [first, follow], defaultCharacterId: 'main' });
     expect(host.textContent).toContain('Molten Core · 2 nights');
+    expect(host.querySelector('ol')!.querySelectorAll('h2')).toHaveLength(1);
+    expect(host.querySelector('ol')!.querySelectorAll('h3')).toHaveLength(2);
     expect([...host.querySelectorAll('a[href^="/members/calendar/"]')].map((link) => link.textContent)).toEqual(['Thursday', 'Saturday']);
     await click(button('Accept'));
     expect(String(fetcher.mock.calls[0][0])).toContain('/first/signup');

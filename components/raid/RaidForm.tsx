@@ -48,6 +48,15 @@ export function RaidForm({ initial, templates, templateLocked = false, lootOn = 
   const [input, setInput] = useState(initial);
   const [followUp, setFollowUp] = useState<{ date: string; time: string } | null>(null);
   const [followUpError, setFollowUpError] = useState<string | null>(null);
+  const refuseFollowUp = (message: string) => {
+    setFollowUpError(message);
+    // Schedule is below the long form; bring a refused follow-up back into view.
+    requestAnimationFrame(() => {
+      const date = document.getElementById(`${reqId}-follow-date`);
+      date?.focus();
+      date?.scrollIntoView?.({ block: 'nearest' });
+    });
+  };
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const viewer = useViewerTimeZone();
@@ -167,7 +176,7 @@ export function RaidForm({ initial, templates, templateLocked = false, lootOn = 
     if (followUp) {
       const followUpIssue = !followUpParsed?.ok ? followUpParsed?.error : followUpLinkError;
       if (followUpIssue) {
-        setFollowUpError(followUpIssue);
+        refuseFollowUp(followUpIssue);
         return;
       }
     }
@@ -179,7 +188,7 @@ export function RaidForm({ initial, templates, templateLocked = false, lootOn = 
     const payload = followUp ? { ...sent, followUp } : sent;
     const message = await (coreChanged ? onSubmit(payload, scope) : onSubmit(payload));
     setSaving(false);
-    if (message?.startsWith('The follow-up night')) setFollowUpError(message);
+    if (message?.startsWith('The follow-up night')) refuseFollowUp(message);
     else if (message) setError(message);
   }
 

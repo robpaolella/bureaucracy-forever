@@ -43,6 +43,7 @@ const RESPONSE_OPTIONS = [
  */
 export function RaidCardContents({ raid, tonight, canRespond, past, now, onRespond, showWeekdayTitle = false }: Props) {
   const viewer = useViewerTimeZone();
+  const Title = showWeekdayTitle ? 'h3' : 'h2';
   const p = zonedParts(new Date(raid.startsAt), viewer?.zone ?? GUILD_TIMEZONE);
   // SYNC-SPEC §7: no answers after the lock, and no Absent for a member off the roster.
   const closed = signupsClosed(raid, past, new Date(now));
@@ -61,10 +62,10 @@ export function RaidCardContents({ raid, tonight, canRespond, past, now, onRespo
         <div className="flex min-w-0 flex-col gap-1">
           {tonight && <span className="font-eyebrow text-[10px] font-semibold uppercase tracking-[0.28em] text-sand">Tonight</span>}
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <h2 className="text-[17px] font-semibold">
+            <Title className="text-[17px] font-semibold">
               <Link href={`/members/calendar/${raid.id}`} className="inline-flex min-h-11 items-center rounded-sm underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-teal">{showWeekdayTitle ? WEEKDAY_NAMES[p.weekday] : raid.name}</Link>
               {raid.cancelled && <span className="ml-2 text-sm font-normal text-stop">Cancelled</span>}
-            </h2>
+            </Title>
             {place && !raid.cancelled && <PlacePill place={place} sentence={false} />}
           </div>
           <LocalTime startsAt={raid.startsAt} durationMin={raid.durationMin} />
