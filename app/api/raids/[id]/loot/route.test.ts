@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   session: { role: 'officer', discordId: 'd9' } as { role: string; discordId: string } | null,
   loot: true,
+  user: vi.fn(),
   raid: vi.fn(),
   items: vi.fn(),
   boss: vi.fn(),
@@ -36,6 +37,7 @@ vi.mock('@/lib/loot-data', () => ({ tableItemIds: mocks.items }));
 vi.mock('@/lib/db', () => ({
   db: {
     $transaction: async (fn: (tx: unknown) => unknown) => fn(mocks.tx),
+    user: { findUnique: mocks.user },
     raid: { findUnique: mocks.raid },
     lootBoss: { findFirst: mocks.boss },
     character: { findUnique: mocks.character },
@@ -63,6 +65,8 @@ const wowhead = vi.fn();
 beforeEach(() => {
   mocks.session = { role: 'officer', discordId: 'd9' };
   mocks.loot = true;
+  vi.stubEnv('DISCORD_ROLE_RAID_LEAD', 'sample-lead-role');
+  mocks.user.mockResolvedValue({ rank: 'RAIDER', inGuild: true });
   for (const m of [mocks.raid, mocks.items, mocks.boss, mocks.character, mocks.create, mocks.findAward, mocks.updateMany, mocks.entry, mocks.lock, mocks.byKey, mocks.cachedItem, mocks.upsertItem, mocks.createEntry, mocks.lastEntry, mocks.tableEntries, wowhead]) m.mockReset();
   vi.stubGlobal('fetch', wowhead);
   wowhead.mockImplementation(async () => new Response(JSON.stringify(BRACERS), { status: 200 }));
@@ -82,6 +86,16 @@ beforeEach(() => {
 });
 
 describe('POST /api/raids/[id]/loot', () => {
+  it('lets Raid Leads record and void awards, but refuses ordinary raiders', async () => {
+    mocks.session = { role: 'member', discordId: 'lead' };
+    mocks.user.mockResolvedValue({ rank: 'RAID_LEAD', inGuild: true });
+    expect((await record(WIN)).status).toBe(201);
+    expect((await voidIt({ reason: 'Wrong winner' })).status).toBe(200);
+    mocks.user.mockResolvedValue({ rank: 'RAIDER', inGuild: true });
+    expect((await record(WIN)).status).toBe(403);
+    expect((await voidIt({ reason: 'Wrong winner' })).status).toBe(403);
+  });
+
   it('records a win with the names copied and the officer as recorder', async () => {
     const res = await record(WIN);
     expect(res.status).toBe(201);

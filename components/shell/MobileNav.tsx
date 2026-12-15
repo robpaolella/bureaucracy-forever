@@ -122,9 +122,9 @@ export function MobileNav() {
                   <NavLink href={OFFICER_LINKS.lootTables.href} variant="drawer" onNavigate={close}>
                     {OFFICER_LINKS.lootTables.label}
                   </NavLink>
-                  {session.role === 'officer' && <NavLink href={OFFICER_LINKS.addon.href} variant="drawer" onNavigate={close}>
+                  <NavLink href={OFFICER_LINKS.addon.href} variant="drawer" onNavigate={close}>
                     {OFFICER_LINKS.addon.label}
-                  </NavLink>}
+                  </NavLink>
                 </>
               )}
             </>

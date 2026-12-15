@@ -66,7 +66,6 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
   const session = await getSession();
   if (!session || session.role === 'social') notFound();
   const [{ raidId }, query] = await Promise.all([params, searchParams]);
-  const officer = session.role === 'officer';
   const plannerAccess = await canAccessOfficerArea(session);
 
   const [raid, me, members, templates] = await Promise.all([
@@ -196,16 +195,16 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
   const [loadedTable, reserves, reserveTargets, awards, logContext] = showLoot
     ? await Promise.all([
         // Officers get the empty view too, so the loot log can add a tier's first item.
-        loadLootTable(raid.templateId!, { allowEmpty: officer }),
+        loadLootTable(raid.templateId!, { allowEmpty: plannerAccess }),
         loadActiveReserves(raid.id),
         loadReserveTargets(raid.id, session.discordId, plannerAccess),
-        officer ? loadAwards(raid.id) : Promise.resolve([]),
-        officer ? loadLootLogContext(raid.id) : Promise.resolve(null),
+        plannerAccess ? loadAwards(raid.id) : Promise.resolve([]),
+        plannerAccess ? loadLootLogContext(raid.id) : Promise.resolve(null),
       ])
     : [null, [], null, [], null];
   // The reserves window and the member loot list keep their rule: a table with items.
   const table = loadedTable && Object.keys(loadedTable.items).length > 0 ? loadedTable : null;
-  const memberLoot = table && reserveTargets && session.role === 'member' ? await loadMemberRaidLoot(raid.id) : null;
+  const memberLoot = table && reserveTargets && !plannerAccess && session.role === 'member' ? await loadMemberRaidLoot(raid.id) : null;
   const locked = reservesLocked(raid.startsAt, now);
   // The bot's reserves link (SYNC-SPEC §4) opens the viewer's own window, when they could open it themselves.
   const openReserves = linkOpensReserves(query[RESERVES_PARAM], table && reserveTargets && raid.reservesAllowed ? { locked, cancelled: card.cancelled, targets: reserveTargets.targets } : null);

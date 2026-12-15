@@ -18,7 +18,10 @@ messages (officers' sync and the loot session), boss attribution and copy-out te
 
 Words: **site** is this app; **add-on** runs inside the game; **helper** runs on an
 officer's computer and moves data between the two; **officer** is a member whose Discord
-roles give officer access (`lib/auth/roles.ts`). Times are UTC, written as Unix seconds
+roles give officer access (`lib/auth/roles.ts`), **or** an in-guild Raid Lead whose stored
+role is `MEMBER` and rank is `RAID_LEAD`, while `DISCORD_ROLE_RAID_LEAD` is configured
+(`lib/raid-lead.ts`). In this contract, "officer" includes those Raid Leads for loot access;
+it does not promote their stored role or their Discord role. Times are UTC, written as Unix seconds
 in the add-on's data and in the helper API. The site shows guild time.
 
 ## 1. How the pieces talk
@@ -261,8 +264,9 @@ role the raid page groups the person under (melee and ranged both count as DPS).
   `class` (below).
 
 **Officers.** `officers` lists, as "First Last" strings, the name of every character
-that belongs to a site user whose role is `OFFICER` when the snapshot is made (the
-Discord officer role, re-read hourly), alts included. Each name appears once, in a
+that belongs to a site user whose role is `OFFICER`, or whose role is `MEMBER`, rank is
+`RAID_LEAD` and `inGuild` is true while the Raid Lead role setting is configured, when the
+snapshot is made. Stored authority is read afresh; alts are included for both. Each name appears once, in a
 stable order (sorted byte by byte). It lets an officer's add-on tell officers from other
 players when it decides whose hidden messages to act on (section 10).
 - **The cap is 60 names.** A name is at most 26 characters: 60 names are 1,560
@@ -270,7 +274,7 @@ players when it decides whose hidden messages to act on (section 10).
   non-ASCII byte as four characters, so names made only of accented letters could reach
   about 12,000. That fits the inbox entry limit (7.3), and in pasted text (3.2) it can
   add at most a second 7,000-character part (7.6), which the paste already handles. The
-  cap keeps the field small and the snapshot's size predictable. When the guild has more than 60 officer
+  cap keeps the field small and the snapshot's size predictable. When the combined officer and Raid Lead list has more than 60
   characters the site **leaves `officers` out entirely**; it never sends a list cut
   short, because a cut-short list would make officers' add-ons refuse real officers'
   awards, while an absent field falls back to today's rules.
@@ -790,17 +794,22 @@ the failed-authentication limit (`429`), the body size (`413` `too-large`), the 
 
 ### 7.2 Authentication and trust
 
-- **Per-officer helper keys.** An officer creates a key on the site (a page for officers,
+- **Per-officer helper keys.** An officer or eligible Raid Lead creates a key on the site (a page for both,
   built in a later task). It is shown once, is `bfh_` plus 32 random bytes in base64url,
   and the site stores only its SHA-256 hash with the officer's user id, a label, the
   creation time and the last use. An officer can have several and revoke any.
 - Sent as `Authorization: Bearer bfh_...`. Unlike the bot's bearer secret (shared by one
   process), a key names a person. It is not reused from, or by, `app/api/bot`.
-- **A current-officer check on every request.** The key maps to a user, and the site
-  checks, now, that the user still has officer access (the same check `requireOfficer`
-  makes). A key whose owner lost the role stops working at once; no key is trusted for
-  what it was when created. Failure is `401` for an unknown or revoked key, `403` for a
-  former officer.
+- **A current-access check on every request.** The key maps to a user, and the site
+  rereads the owner's stored role, rank and guild membership through
+  `canStoredUserAccessOfficerArea`: `OFFICER`, or `MEMBER` + `RAID_LEAD` + `inGuild`
+  while `DISCORD_ROLE_RAID_LEAD` is configured. Demotion, leaving the guild or removing
+  the setting stops a Raid Lead's key on the next call. Officers keep their existing
+  role-based access. Making a Raid Lead key keeps the user's `MEMBER` role; making any
+  key never overwrites an existing user's stored role. No key is trusted for what its
+  owner was when created. Failure is `401` `bad-key` for an unknown or revoked key,
+  `403` `not-officer` when the owner is neither an officer nor an eligible Raid Lead.
+  The error code stays unchanged for existing helpers.
 - **Trust boundary.** Officer helpers are **trusted reporters**, not proven sources. The
   site checks that `sender` is the exact name of a character whose account has officer
   access when the record arrives, and answers `unknown-sender` if not (section 5): an
@@ -984,6 +993,17 @@ heading (`components/loot/LootLog.tsx`) and a test pins it; the id never changes
 this section changing in the same PR.
 
 ## Contract follow-ups
+
+Raid Lead loot access (site#830): the format stays unchanged, including the `officers`
+list, `/me`'s `officer` display name and `not-officer` error code. Both consumers were read.
+- Add-on (`bureaucracy-forever-addon`): https://github.com/robpaolella/bureaucracy-forever-addon/issues/374
+  clarifies the Officer role pill (`Modules/Window.lua`), "Connected as an officer"
+  (`Modules/Settings.lua`) and related player-facing wording for Raid Leads.
+  `Modules/Roles.lua` already trusts names in `officers`; no permission or format change is needed.
+- Helper (`bureaucracy-forever-helper`): https://github.com/robpaolella/bureaucracy-forever-helper/issues/152
+  clarifies setup/key/error wording in `src/ui/app.ts`, `src/ui/keySettings.ts` and
+  `src-tauri/src/key.rs`. It already passes `officers` through and handles `403`;
+  no API or inbox format change is needed.
 
 Raid chat without the award code (9.0, sections 1 and 4.2), site#779. Route (d): none live,
 provisional until the 2.0.0 raid test

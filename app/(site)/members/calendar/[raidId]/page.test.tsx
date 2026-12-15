@@ -8,6 +8,8 @@ vi.mock('@/components/time/useViewerTimeZone', () => ({ useViewerTimeZone: () =>
 vi.mock('@/lib/session', () => ({ getSession: async () => mocks.session }));
 vi.mock('@/lib/db', () => ({ db: { raid: { findUnique: mocks.raid }, user: { findUnique: mocks.user, findMany: async () => [] }, character: { findMany: mocks.characters }, reserve: { groupBy: mocks.reserves } } }));
 vi.mock('@/lib/raid-cards', () => ({ loadActiveTemplates: async () => [] }));
+vi.mock('@/lib/loot-data', () => ({ loadLootTable: async () => ({ items: {}, bosses: [], winLimits: {} }), loadActiveReserves: async () => [], loadReserveTargets: async () => null, loadAwards: async () => [], loadLootLogContext: async () => ({ candidates: [], raidAwards: [], hrAwards: [] }) }));
+vi.mock('@/components/loot/LootLog', () => ({ LootLog: () => <div>Loot log access</div> }));
 import RaidDetailPage, { generateMetadata } from './page';
 
 afterEach(() => vi.unstubAllEnvs());
@@ -55,6 +57,19 @@ it('gives a Raid Lead the planner controls, and removes them when the setting is
   expect(await render()).toContain('Manage sign-ups');
   vi.stubEnv('DISCORD_ROLE_RAID_LEAD', '');
   expect(await render()).not.toContain('Officer actions');
+});
+
+it('shows the existing loot log for Raid Leads and officers, never for ordinary raiders', async () => {
+  vi.stubEnv('LOOT_ENABLED', '1');
+  vi.stubEnv('DISCORD_ROLE_RAID_LEAD', 'lead-role');
+  viewer(9);
+  mocks.user.mockResolvedValue({ rank: 'RAID_LEAD', inGuild: true, characters: [] });
+  mocks.raid.mockResolvedValue(pageRaid({ templateId: 'tier' }));
+  expect(await render()).toContain('Loot log access');
+  mocks.user.mockResolvedValue({ rank: 'RAIDER', inGuild: true, characters: [] });
+  expect(await render()).not.toContain('Loot log access');
+  viewer(9, 'officer');
+  expect(await render()).toContain('Loot log access');
 });
 
 it('shows a member on stand-by their place, the stand-by card without its order, and no Bench', async () => {
