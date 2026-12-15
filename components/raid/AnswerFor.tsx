@@ -8,7 +8,7 @@ import { RESPONSES, type RaidResponse } from '@/lib/raids';
 import { SAVE_FAILED } from '@/content/calendar';
 import { ANSWER_LABEL, onBehalfToast, ROSTER } from '@/content/raid';
 import type { LinkedNight } from '@/lib/raid-link';
-import { bothNightsDetail, bothNightsToast, NightsChoice, type BothNightResult } from './NightsChoice';
+import { bothNightsDetail, bothNightsToast, bothNightsTone, NightsChoice, type BothNightResult } from './NightsChoice';
 
 type Props = {
   raidId: string;
@@ -55,9 +55,10 @@ export function AnswerFor({ raidId, userId, name, current, allowAbsent = true, c
       }
       const body = (await res.json().catch(() => null)) as { results?: BothNightResult[] } | null;
       toast(useBothNights && response && body?.results
-        ? { tone: 'ok', title: bothNightsToast(name, response), detail: bothNightsDetail(body.results) }
+        ? { tone: bothNightsTone(body.results), title: bothNightsToast(name, response, body.results), detail: bothNightsDetail(body.results) }
         : { tone: 'ok', title: onBehalfToast(name, response ? ANSWER_LABEL[response].toLowerCase() : null) });
       setPending(null);
+      setBothNights(true);
       router.refresh();
     } catch {
       toast({ tone: 'stop', title: SAVE_FAILED });
@@ -92,7 +93,7 @@ export function AnswerFor({ raidId, userId, name, current, allowAbsent = true, c
         onClose={() => { if (!saving) { setPending(null); setBothNights(true); } }}
         title={ROSTER.answerForTitle(name, ANSWER_LABEL[pending])}
         className="[&_h2]:[overflow-wrap:anywhere]"
-        actions={<><Button variant="ghost" onClick={() => setPending(null)} disabled={saving}>{ROSTER.cancel}</Button><Button loading={saving} onClick={() => void change(pending, bothNights)}>{ROSTER.save}</Button></>}
+        actions={<><Button variant="ghost" onClick={() => { setPending(null); setBothNights(true); }} disabled={saving}>{ROSTER.cancel}</Button><Button loading={saving} onClick={() => void change(pending, bothNights)}>{ROSTER.save}</Button></>}
       >
         <div className="flex flex-col gap-4">
           <NightsChoice nights={nights} bothNights={bothNights} onChange={setBothNights} label={ROSTER.setAnswerFor} />

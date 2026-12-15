@@ -57,6 +57,14 @@ export function bothNightsDetail(results: BothNightResult[]) {
   return results.map(nightResult).join(' ');
 }
 
-export function bothNightsToast(name: string, response: RaidResponse) {
-  return `${name} marked ${response === 'accept' ? 'accepted' : response === 'tentative' ? 'tentative' : 'absent'} on both nights`;
+export function bothNightsToast(name: string, response: RaidResponse, results: BothNightResult[]) {
+  const answer = response === 'accept' ? 'accepted' : response === 'tentative' ? 'tentative' : 'absent';
+  const changed = results.filter((result) => result.outcome !== 'skipped');
+  if (changed.length === 2) return `${name} marked ${answer} on both nights`;
+  if (changed.length === 1) return `${name} marked ${answer} for ${date(changed[0].startsAt)}`;
+  return `Couldn’t mark ${name} ${answer}`;
+}
+
+export function bothNightsTone(results: BothNightResult[]) {
+  return results.some((result) => result.outcome !== 'skipped') ? 'ok' as const : 'stop' as const;
 }

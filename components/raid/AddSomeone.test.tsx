@@ -87,7 +87,7 @@ describe('Add someone', () => {
     await choose(selects()[0], 'u1');
     await act(async () => button('Add')!.click());
     expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({ response: 'accept', forUserId: 'u1', bothNights: true });
-    expect(host.textContent).toContain('Amy marked accepted on both nights');
+    expect(host.textContent).toContain('Amy marked accepted for Monday, Dec 31');
     expect(host.textContent).toContain("Wednesday wasn't changed: This raid was cancelled.");
 
     await act(async () => button('Add someone')!.click());

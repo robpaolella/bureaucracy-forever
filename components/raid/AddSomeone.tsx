@@ -7,7 +7,7 @@ import { RESPONSES, type RaidResponse } from '@/lib/raids';
 import { SAVE_FAILED } from '@/content/calendar';
 import { ADD_SOMEONE, ANSWER_LABEL, onBehalfToast } from '@/content/raid';
 import type { LinkedNight } from '@/lib/raid-link';
-import { bothNightsDetail, bothNightsToast, NightsChoice, type BothNightResult } from './NightsChoice';
+import { bothNightsDetail, bothNightsToast, bothNightsTone, NightsChoice, type BothNightResult } from './NightsChoice';
 import { ManageGate } from './ManageSignups';
 
 /** `discordName` is set only when `name` is the main's, so the option can show both. */
@@ -71,7 +71,7 @@ function Picker({ raidId, members, linked, startsAt }: Props) {
       }
       const body = (await res.json().catch(() => null)) as { results?: BothNightResult[] } | null;
       toast(nights && bothNights && body?.results
-        ? { tone: 'ok', title: bothNightsToast(member.name, response), detail: bothNightsDetail(body.results) }
+        ? { tone: bothNightsTone(body.results), title: bothNightsToast(member.name, response, body.results), detail: bothNightsDetail(body.results) }
         : { tone: 'ok', title: onBehalfToast(member.name, ANSWER_LABEL[response].toLowerCase()) });
       setSaving(false);
       setOpen(false);
