@@ -18,7 +18,7 @@ import { lockInRaid, unansweredCore } from '@/lib/core-lockin';
 import { reserveReminderDue, reserveReminderRecipients } from '@/lib/reserve-reminder';
 import { queueClosingPost } from '@/lib/officer-thread';
 import { postPingFor } from '@/lib/post-ping';
-import { queueLinkedPostUpdate } from '@/lib/raid-link';
+import { queueLinkedPostUpdate } from '@/lib/raid-link-outbox';
 
 const RECONCILE_MARKER = 'tick:reconcile';
 /** DONE and FAILED jobs and idempotency keys older than this are trimmed by the hourly reconcile. */

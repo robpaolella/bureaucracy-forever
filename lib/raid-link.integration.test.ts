@@ -202,6 +202,13 @@ describe.skipIf(process.env.RAID_LINK_INTEGRATION !== '1')('linked nights on Pos
       expect((await db.raid.findUniqueOrThrow({ where: { id: first.id } })).status).toBe('SCHEDULED');
     });
 
+    it('does not redraw the partner for a notes-only edit', async () => {
+      const [first, second] = await pair();
+      expect((await patch(first.id, { ...input, notes: 'Updated notes only' })).status).toBe(200);
+      expect(await updates(second.id)).toHaveLength(0);
+      expect((await db.raid.findUniqueOrThrow({ where: { id: first.id } })).notes).toBe('Updated notes only');
+    });
+
     it.each([0, 1])('deleting night %i refreshes only the survivor, and rolls back on failure', async (index) => {
       const pairRaids = await pair(); const gone = pairRaids[index], survivor = pairRaids[1 - index];
       await db.outboxJob.createMany({ data: pairRaids.map((r) => ({ type: 'raid.update', payload: { raidId: r.id } })) });
