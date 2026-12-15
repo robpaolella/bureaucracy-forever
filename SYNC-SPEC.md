@@ -102,7 +102,7 @@ model OfficerNote {
 enum MessageDirection { TO_APPLICANT FROM_APPLICANT }
 enum MessageStatus    { QUEUED SENT NOT_DELIVERED NOT_SENT }   // TO_APPLICANT only
 
-/// The officer–applicant relay (§13). Separate from OfficerNote, which stays officers-only.
+/// The officer–applicant relay (§13). Separate from OfficerNote, which stays for officers and Raid Leads only.
 model ApplicantMessage {
   id              String   @id @default(cuid())
   applicationId   String
@@ -2383,7 +2383,7 @@ lines are plain, neutral in pronouns and have no exclamation marks.
 Officers and Raid Leads talk to a pending applicant through the bot, and the applicant answers by DMing the
 bot. The site owns every rule below; the bot relays and renders. Decided with Robert on
 robpaolella/bureaucracy-forever-discord-bot#98; not open for re-litigation. A relay message is an
-`ApplicantMessage` (§3), a separate table from `OfficerNote`: notes stay officers-only, and
+`ApplicantMessage` (§3), a separate table from `OfficerNote`: notes stay for officers and Raid Leads only, and
 nothing in the relay is ever a note. "Thrall" below stands for the applicant's character name
 (§12).
 
