@@ -7,6 +7,7 @@ import { loadApplication, loadInbox, markRead } from '@/lib/applications-data';
 import { selectApplication, withSelectedRead } from '@/lib/applications-inbox';
 import { discordThreadUrl } from '@/lib/discord-links';
 import { getSession } from '@/lib/session';
+import { canAccessOfficerArea } from '@/lib/raid-lead';
 import { INBOX, INBOX_HEAD } from '@/content/applications';
 
 export const metadata: Metadata = {
@@ -24,7 +25,7 @@ const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) 
  */
 export default async function ApplicationsPage({ searchParams }: { searchParams: SearchParams }) {
   const session = await getSession();
-  if (!session || session.role !== 'officer') notFound();
+  if (!session || !(await canAccessOfficerArea(session))) notFound();
   const items = await loadInbox();
   const requested = one((await searchParams).id);
   const selectedId = selectApplication(items, requested);
@@ -41,7 +42,7 @@ export default async function ApplicationsPage({ searchParams }: { searchParams:
       </section>
       <Inbox items={withSelectedRead(items, app?.id ?? null)} selectedId={app?.id ?? null} now={now}>
         {/* Keyed so a different application never inherits the previous one's draft note, toast or open modal. */}
-        {app ? <ApplicationView key={app.id} app={app} now={now} threadUrl={discordThreadUrl(app.discordThreadId)} standaloneUrl={`/officers/applications/${app.id}`} /> : <p className="rounded-card border border-dashed border-line-strong px-6 py-10 text-center text-sm text-fg-2">{INBOX.pickOne}</p>}
+        {app ? <ApplicationView key={app.id} app={app} canDecide={session.role === 'officer'} now={now} threadUrl={discordThreadUrl(app.discordThreadId)} standaloneUrl={`/officers/applications/${app.id}`} /> : <p className="rounded-card border border-dashed border-line-strong px-6 py-10 text-center text-sm text-fg-2">{INBOX.pickOne}</p>}
       </Inbox>
     </div>
   );

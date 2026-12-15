@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   session: null as { role: string; discordId: string } | null,
@@ -16,9 +16,6 @@ vi.mock('@/lib/tick', () => ({ rosterUserIds: async () => ['u1', 'u3'], rosterSi
 vi.mock('@/lib/db', () => ({ db: { $transaction: async (run: (tx: unknown) => unknown) => run({ raid: { create: mocks.create } }), raidTemplate: { findFirst: mocks.findTemplate }, raid: { create: mocks.create, findUnique: vi.fn() }, character: { findMany: mocks.characters }, raidCore: { findMany: mocks.coreElsewhere }, user: { findUnique: mocks.user } } }));
 
 import { GET, POST } from './route';
-import { DELETE as cancelRaid, PATCH as editRaid } from './[id]/route';
-import { POST as addSeries } from '../raid-series/route';
-import { POST as addTemplate } from '../raid-templates/route';
 
 const body = { templateId: 't1', date: '2099-11-04', time: '19:00', durationMin: 180, requirements: { tank: 2, healer: 8, dps: 20 }, notes: '' };
 const post = (over: Record<string, unknown> = {}) => POST(new Request('https://example.test/api/raids', { method: 'POST', body: JSON.stringify({ ...body, ...over }) }));
@@ -83,10 +80,12 @@ describe('POST /api/raids', () => {
   });
 
   it('lets a Raid Lead schedule both nights', async () => {
+    vi.stubEnv('DISCORD_ROLE_RAID_LEAD', '200000000000000006');
     mocks.session = { role: 'member', discordId: '2' };
     mocks.user.mockReset().mockResolvedValue({ rank: 'RAID_LEAD', inGuild: true });
     expect((await post({ followUp: { date: '2099-11-05', time: '20:00' } })).status).toBe(201);
     expect(mocks.create).toHaveBeenCalledTimes(2);
+    vi.unstubAllEnvs();
   });
 
   it('refuses a request without a template', async () => {
@@ -195,6 +194,9 @@ describe('POST /api/raids', () => {
   });
 
   describe('Raid Leads (#802)', () => {
+    beforeEach(() => { vi.stubEnv('DISCORD_ROLE_RAID_LEAD', '200000000000000006'); });
+    afterEach(() => { vi.unstubAllEnvs(); });
+
     const asMember = (rank: string, inGuild = true) => {
       mocks.session = { role: 'member', discordId: '2' };
       mocks.user.mockReset().mockResolvedValue({ rank, inGuild });
@@ -228,14 +230,13 @@ describe('POST /api/raids', () => {
       expect(mocks.create).not.toHaveBeenCalled();
     });
 
-    it('gives a Raid Lead nothing else: editing, cancelling, series and templates stay with officers', async () => {
+    it('refuses a Raid Lead without a lookup while the Raid Lead role is not configured, officers still schedule', async () => {
+      vi.stubEnv('DISCORD_ROLE_RAID_LEAD', '');
       asMember('RAID_LEAD');
-      const at = { params: Promise.resolve({ id: 'r1' }) };
-      const json = (url: string, method: string) => new Request(url, { method, body: JSON.stringify(body) });
-      expect((await editRaid(json('https://example.test/api/raids/r1', 'PATCH'), at)).status).toBe(403);
-      expect((await cancelRaid(new Request('https://example.test/api/raids/r1', { method: 'DELETE' }), at)).status).toBe(403);
-      expect((await addSeries(json('https://example.test/api/raid-series', 'POST'))).status).toBe(403);
-      expect((await addTemplate(json('https://example.test/api/raid-templates', 'POST'))).status).toBe(403);
+      expect((await post()).status).toBe(403);
+      expect(mocks.user).not.toHaveBeenCalled();
+      mocks.session = { role: 'officer', discordId: '9' };
+      expect((await post()).status).toBe(201);
     });
   });
 

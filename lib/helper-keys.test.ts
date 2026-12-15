@@ -2,11 +2,11 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import type { Session } from '@/lib/session';
 
 const mocks = vi.hoisted(() => ({
-  create: vi.fn(), findMany: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn(), upsert: vi.fn(),
+  create: vi.fn(), findMany: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn(), upsert: vi.fn(), user: vi.fn(),
 }));
 vi.mock('@/lib/db', () => ({ db: {
   helperKey: { create: mocks.create, findMany: mocks.findMany, findUnique: mocks.findUnique, updateMany: mocks.updateMany },
-  user: { upsert: mocks.upsert },
+  user: { upsert: mocks.upsert, findUnique: mocks.user },
 } }));
 import { createHelperKey, hashHelperKey, helperKeyName, listHelperKeys, newHelperKey, recordHelperKeyUse, revokeHelperKey, verifyHelperKey } from './helper-keys';
 
@@ -14,6 +14,8 @@ const session = (role: Session['role'], discordId = 'officer-a') => ({ discordId
 const created = new Date('2026-10-14T12:00:00Z');
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.stubEnv('DISCORD_ROLE_RAID_LEAD', 'sample-lead-role');
+  mocks.user.mockImplementation(async ({ where }) => where.discordId === 'officer-a' ? { role: 'OFFICER', rank: 'OFFICER', inGuild: true } : null);
   mocks.upsert.mockResolvedValue({ id: 'user-a' });
   mocks.create.mockImplementation(({ data }) => Promise.resolve({ id: 'key-1', name: data.name, createdAt: created, lastUsedAt: null }));
 });
@@ -79,7 +81,7 @@ it('revokes only the caller’s own live key and refuses any other', async () =>
 
 it('verifies a live key of a current officer', async () => {
   const key = newHelperKey();
-  mocks.findUnique.mockResolvedValue({ id: 'key-1', revokedAt: null, user: { id: 'user-a', role: 'OFFICER' } });
+  mocks.findUnique.mockResolvedValue({ id: 'key-1', revokedAt: null, user: { id: 'user-a', discordId: 'officer-a' } });
   expect(await verifyHelperKey(key)).toEqual({ ok: true, userId: 'user-a', keyId: 'key-1' });
   expect(mocks.findUnique.mock.calls[0][0].where).toEqual({ keyHash: hashHelperKey(key) });
 });
@@ -96,7 +98,8 @@ it('refuses missing, malformed, unknown and revoked keys with 401', async () => 
 it('reads the owner’s stored role on every call: 403 right after it changes', async () => {
   const key = newHelperKey();
   let role = 'OFFICER';
-  mocks.findUnique.mockImplementation(() => Promise.resolve({ id: 'key-1', revokedAt: null, user: { id: 'user-a', role } }));
+  mocks.user.mockImplementation(async () => ({ role, rank: 'RAIDER', inGuild: true }));
+  mocks.findUnique.mockResolvedValue({ id: 'key-1', revokedAt: null, user: { id: 'user-a', discordId: 'officer-a' } });
   expect(await verifyHelperKey(key)).toMatchObject({ ok: true });
   for (const demoted of ['MEMBER', 'SOCIAL']) {
     role = demoted;
@@ -105,6 +108,37 @@ it('reads the owner’s stored role on every call: 403 right after it changes', 
   role = 'OFFICER';
   expect(await verifyHelperKey(key)).toMatchObject({ ok: true });
   expect(mocks.findUnique).toHaveBeenCalledTimes(4);
+});
+
+it('lets an in-guild Raid Lead manage only their own keys without promoting their stored role', async () => {
+  mocks.user.mockResolvedValue({ role: 'MEMBER', rank: 'RAID_LEAD', inGuild: true });
+  const lead = session('member', 'lead-a');
+  expect(await createHelperKey(lead, 'Laptop')).toMatchObject({ ok: true });
+  expect(mocks.upsert).toHaveBeenCalledWith(expect.objectContaining({ create: expect.objectContaining({ role: 'MEMBER' }), update: {} }));
+  mocks.findMany.mockResolvedValue([]);
+  expect(await listHelperKeys(lead)).toEqual({ ok: true, keys: [] });
+  expect(mocks.findMany.mock.calls[0][0].where.user).toEqual({ discordId: 'lead-a' });
+  mocks.updateMany.mockResolvedValue({ count: 1 });
+  expect(await revokeHelperKey(lead, 'key-1')).toEqual({ ok: true });
+  expect(mocks.updateMany.mock.calls[0][0].where.user).toEqual({ discordId: 'lead-a' });
+});
+
+it('rechecks Raid Lead rank, membership, role and configuration on every key use', async () => {
+  const key = newHelperKey();
+  mocks.findUnique.mockResolvedValue({ id: 'key-1', revokedAt: null, user: { id: 'user-a', discordId: 'lead-a' } });
+  const lead = { role: 'MEMBER', rank: 'RAID_LEAD', inGuild: true };
+  mocks.user.mockResolvedValue(lead);
+  expect(await verifyHelperKey(key)).toMatchObject({ ok: true });
+  for (const user of [{ ...lead, rank: 'RAIDER' }, { ...lead, inGuild: false }, { ...lead, role: 'SOCIAL' }, null]) {
+    mocks.user.mockResolvedValue(user);
+    expect(await verifyHelperKey(key)).toEqual({ ok: false, status: 403 });
+  }
+  mocks.user.mockResolvedValue(lead);
+  vi.stubEnv('DISCORD_ROLE_RAID_LEAD', '');
+  expect(await verifyHelperKey(key)).toEqual({ ok: false, status: 403 });
+  for (const run of [() => createHelperKey(session('member'), 'Laptop'), () => listHelperKeys(session('member')), () => revokeHelperKey(session('member'), 'key-1')]) {
+    expect(await run()).toMatchObject({ ok: false, status: 403 });
+  }
 });
 
 it('records last use on a key that is still live', async () => {

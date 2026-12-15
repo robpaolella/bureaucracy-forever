@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from 'react-dom/server';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ session: null as null | { discordId: string; role: string }, raid: vi.fn(), user: vi.fn(), characters: vi.fn(), reserves: vi.fn(), roster: vi.fn() }));
 class NotFound extends Error {}
@@ -15,7 +15,11 @@ vi.mock('@/components/raid/RosterByRole', async (importOriginal) => {
     return <original.RosterByRole {...props} />;
   } };
 });
+vi.mock('@/lib/loot-data', () => ({ loadLootTable: async () => ({ items: {}, bosses: [], winLimits: {} }), loadActiveReserves: async () => [], loadReserveTargets: async () => null, loadAwards: async () => [], loadLootLogContext: async () => ({ candidates: [], raidAwards: [], hrAwards: [] }) }));
+vi.mock('@/components/loot/LootLog', () => ({ LootLog: () => <div>Loot log access</div> }));
 import RaidDetailPage, { generateMetadata } from './page';
+
+afterEach(() => vi.unstubAllEnvs());
 
 const params = () => Promise.resolve({ raidId: 'raid-1' });
 beforeEach(() => { vi.clearAllMocks(); mocks.raid.mockResolvedValue(null); mocks.user.mockResolvedValue(null); mocks.characters.mockResolvedValue([]); mocks.reserves.mockResolvedValue([]); });
@@ -50,6 +54,30 @@ const pageRaid = (over: Record<string, unknown> = {}) => ({
 });
 const render = async () => renderToStaticMarkup(await RaidDetailPage({ params: params(), searchParams: Promise.resolve({}) }));
 const viewer = (n: number, role = 'member') => { mocks.session = { discordId: `d${n}`, role }; };
+
+it('gives a Raid Lead the planner controls, and removes them when the setting is absent', async () => {
+  vi.stubEnv('DISCORD_ROLE_RAID_LEAD', 'lead-role');
+  viewer(9);
+  mocks.user.mockResolvedValue({ rank: 'RAID_LEAD', inGuild: true, characters: [] });
+  mocks.raid.mockResolvedValue(pageRaid());
+  expect(await render()).toContain('Officer actions');
+  expect(await render()).toContain('Manage sign-ups');
+  vi.stubEnv('DISCORD_ROLE_RAID_LEAD', '');
+  expect(await render()).not.toContain('Officer actions');
+});
+
+it('shows the existing loot log for Raid Leads and officers, never for ordinary raiders', async () => {
+  vi.stubEnv('LOOT_ENABLED', '1');
+  vi.stubEnv('DISCORD_ROLE_RAID_LEAD', 'lead-role');
+  viewer(9);
+  mocks.user.mockResolvedValue({ rank: 'RAID_LEAD', inGuild: true, characters: [] });
+  mocks.raid.mockResolvedValue(pageRaid({ templateId: 'tier' }));
+  expect(await render()).toContain('Loot log access');
+  mocks.user.mockResolvedValue({ rank: 'RAIDER', inGuild: true, characters: [] });
+  expect(await render()).not.toContain('Loot log access');
+  viewer(9, 'officer');
+  expect(await render()).toContain('Loot log access');
+});
 
 it('shows a member on stand-by their place, the stand-by card without its order, and no Bench', async () => {
   viewer(3);

@@ -6,7 +6,7 @@ import { Button, ClassAvatar, CONTROL, Modal, RankBadge, Toast, type ToastData }
 import { cn } from '@/lib/cn';
 import { CLASS_COLORS, ROLE_LABELS } from '@/lib/design/class-colors';
 import { matchingAltNames } from '@/lib/roster';
-import { editableRanks, emptyCharacter, RANK_LABEL, type CharacterInput } from '@/lib/roster-edit';
+import { editableRanks, emptyCharacter, RANK_LABEL, type CharacterInput, type RankEditor } from '@/lib/roster-edit';
 import type { Rank } from '@/components/ui/Badges';
 import { SAVE_FAILED } from '@/content/calendar';
 import { EDITOR, EDITOR_TOASTS } from '@/content/roster-editor';
@@ -28,7 +28,7 @@ export type EditorMember = {
 };
 
 /** `raidLead`: the Raid Lead Discord role is set up, so the rank can be picked. */
-type Props = { members: EditorMember[]; raidLead: boolean };
+type Props = { members: EditorMember[]; raidLead: boolean; rankEditor?: RankEditor };
 type Character = EditorCharacter;
 type Editing =
   | { kind: 'add-main'; member: EditorMember }
@@ -53,7 +53,7 @@ async function failureMessage(res: Response): Promise<string> {
  * in a modal; removal asks first. Every write goes through the roster API and refreshes the
  * page, so the roster, the raid counts and the Discord roles follow at once.
  */
-export function RosterEditor({ members, raidLead }: Props) {
+export function RosterEditor({ members, raidLead, rankEditor = 'officer' }: Props) {
   const router = useRouter();
   const [search, setSearch] = useState('');
   const [editing, setEditing] = useState<Editing | null>(null);
@@ -169,8 +169,8 @@ export function RosterEditor({ members, raidLead }: Props) {
                   (m.rank === 'officer' ? (
                     <span className="text-small text-fg-3">{EDITOR.officerRank}</span>
                   ) : (
-                    <select aria-label={EDITOR.rankFor(m.discordName)} value={m.rank} disabled={ranking === m.userId} onChange={(e) => setRank(m, e.target.value as Rank)} className={cn(CONTROL, 'h-11 w-32 px-2 text-sm')}>
-                      {editableRanks(raidLead, m.rank).map((r) => (
+                    <select aria-label={EDITOR.rankFor(m.discordName)} value={m.rank} disabled={ranking === m.userId || editableRanks(raidLead, m.rank, rankEditor).length < 2} onChange={(e) => setRank(m, e.target.value as Rank)} className={cn(CONTROL, 'h-11 w-32 px-2 text-sm')}>
+                      {editableRanks(raidLead, m.rank, rankEditor).map((r) => (
                         <option key={r} value={r}>
                           {RANK_LABEL[r]}
                         </option>
@@ -218,6 +218,7 @@ export function RosterEditor({ members, raidLead }: Props) {
             onCancel={() => setEditing(null)}
             showRank={editing.kind !== 'add-alt' && editing.kind !== 'edit-alt'}
             raidLead={raidLead}
+            rankEditor={rankEditor}
             onRemove={'character' in editing ? () => { setConfirmError(null); setConfirmation({ kind: 'remove', character: editing.character }); } : undefined}
             onMakeMain={editing.kind === 'edit-alt' ? () => { setConfirmError(null); setConfirmation({ kind: 'make-main', character: editing.character }); } : undefined}
           />

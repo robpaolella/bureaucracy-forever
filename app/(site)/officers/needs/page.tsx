@@ -3,6 +3,7 @@ import { notFound } from 'next/navigation';
 import { NeedsEditor } from '@/components/needs/NeedsEditor';
 import { getAllNeedRows } from '@/lib/class-needs-data';
 import { getSession } from '@/lib/session';
+import { canAccessOfficerArea } from '@/lib/raid-lead';
 import { NEEDS_EDITOR_HEAD } from '@/content/needs-editor';
 
 export const metadata: Metadata = {
@@ -13,7 +14,7 @@ export const metadata: Metadata = {
 /** The class-needs editor (docs/02: "Edit class needs" in the Officers menu). */
 export default async function NeedsEditorPage() {
   const session = await getSession();
-  if (!session || session.role !== 'officer') notFound();
+  if (!session || !(await canAccessOfficerArea(session))) notFound();
   const rows = await getAllNeedRows();
 
   return (

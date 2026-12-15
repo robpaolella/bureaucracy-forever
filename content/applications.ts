@@ -29,7 +29,7 @@ export const DETAIL = {
   logs: 'Logs',
   noAnswers: 'The applicant left every question blank.',
   notes: 'Notes and messages',
-  notesPrivate: 'Notes are for officers only. Rows marked DM went to or came from the applicant.',
+  notesPrivate: 'Notes are for officers and Raid Leads only. Rows marked DM went to or came from the applicant.',
   notesSynced: 'Synced with #applications',
   openThread: 'Open the thread',
   openWindow: 'Open on its own page',
@@ -91,7 +91,7 @@ export const ACTIONS = {
 
 export const NOTE_COMPOSER = {
   label: 'Add a note',
-  placeholder: 'Only officers will read this.',
+  placeholder: 'Officers and Raid Leads only.',
   post: 'Post',
   posted: 'Note added',
 };

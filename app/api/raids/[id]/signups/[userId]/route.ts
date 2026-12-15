@@ -3,7 +3,7 @@ import { moveSignup, removeSignup } from '@/lib/character-switch';
 import { db } from '@/lib/db';
 import { removeBothNights } from '@/lib/remove-both-nights';
 import { enqueue } from '@/lib/outbox';
-import { jsonBody, NO_STORE, requireOfficer } from '../../../../_officer';
+import { jsonBody, NO_STORE, requireOfficerOrRaidLead } from '../../../../_officer';
 
 /**
  * PATCH /api/raids/:id/signups/:userId — `{ standing: ROSTER|BENCH, replacementUserId? }`:
@@ -12,7 +12,7 @@ import { jsonBody, NO_STORE, requireOfficer } from '../../../../_officer';
  * role; left out, the next in line gets it while the role has a free slot (lib/character-switch.ts).
  */
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string; userId: string }> }) {
-  const auth = await requireOfficer();
+  const auth = await requireOfficerOrRaidLead();
   if ('deny' in auth) return auth.deny;
   const { id, userId } = await params;
   const body = (await jsonBody(request)) as Record<string, unknown> | null;
@@ -38,7 +38,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
  * Nothing to remove is `{ removed: false }`, so a stale page or a second click is no error.
  */
 export async function DELETE(request: Request, { params }: { params: Promise<{ id: string; userId: string }> }) {
-  const auth = await requireOfficer();
+  const auth = await requireOfficerOrRaidLead();
   if ('deny' in auth) return auth.deny;
   const { id, userId } = await params;
   const [raid, member] = await Promise.all([

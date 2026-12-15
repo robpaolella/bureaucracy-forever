@@ -15,6 +15,7 @@ vi.mock('@/lib/armory-store', () => ({ queueLevelLookup: () => {} }));
 import { POST as SCHEDULE } from '@/app/api/raids/route';
 import { PATCH as OFFICER_RANK } from '@/app/api/roster/members/[userId]/route';
 import { POST as BOT_SYNC } from '@/app/api/bot/members/sync/route';
+import { canAccessOfficerArea, canStoredUserAccessOfficerArea } from '@/lib/raid-lead';
 import { loadCoreOptions } from '@/lib/core-options';
 import { loadNotSubmitted } from '@/lib/roster-availability';
 import { rosterUserIds } from '@/lib/tick';
@@ -110,6 +111,26 @@ describe.skipIf(process.env.RAID_LEAD_INTEGRATION !== '1')('Raid Lead rank on Po
     await snapshot({ 1: [ROLES.member, ROLES.raider] });
     expect((await schedule(1, 'member')).status).toBe(403);
     expect(await db.raid.count()).toBe(2);
+  });
+
+  it('answers officer-area access from the stored row, both ways, as rank, guild and the setting change', async () => {
+    const both = async (n: number, role: 'member' | 'officer' | 'social') => [await canAccessOfficerArea({ discordId: id(n), role }), await canStoredUserAccessOfficerArea(id(n))];
+    expect(await both(9, 'officer')).toEqual([true, true]);
+    expect(await both(1, 'member')).toEqual([true, true]);
+    expect(await both(2, 'member')).toEqual([false, false]);
+    expect(await both(3, 'social')).toEqual([false, false]);
+    expect(await both(77, 'member')).toEqual([false, false]);
+    expect(await canAccessOfficerArea(null)).toBe(false);
+    await db.user.update({ where: { id: 'u1' }, data: { inGuild: false } });
+    expect(await both(1, 'member')).toEqual([false, false]);
+    await db.user.update({ where: { id: 'u1' }, data: { inGuild: true } });
+    await snapshot({ 1: [ROLES.member, ROLES.raider] });
+    expect(await both(1, 'member')).toEqual([false, false]);
+    await db.user.update({ where: { id: 'u2' }, data: { rank: 'RAID_LEAD' } });
+    expect(await both(2, 'member')).toEqual([true, true]);
+    vi.stubEnv('DISCORD_ROLE_RAID_LEAD', '');
+    expect(await both(2, 'member')).toEqual([false, false]);
+    expect(await both(9, 'officer')).toEqual([true, true]);
   });
 
   it('counts a Raid Lead as a raider: roster, core options and availability', async () => {

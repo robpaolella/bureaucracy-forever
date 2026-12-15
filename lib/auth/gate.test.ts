@@ -25,10 +25,18 @@ describe('gateDecision', () => {
     expect(gateDecision('/officers', '', null)).toEqual({ kind: 'redirect', to: '/login?back=%2Fofficers' });
   });
 
-  it('gives a member 404 on officer routes, not 403', () => {
-    expect(gateDecision('/officers/applications', '', 'member')).toEqual({ kind: 'notFound' });
-    expect(gateDecision('/officers', '', 'social')).toEqual({ kind: 'notFound' });
+  it('passes a member through on officer routes: the page checks the stored Raid Lead rank and answers 404', () => {
+    for (const path of ['/officers', '/officers/applications', '/officers/availability', '/officers/needs', '/officers/raids', '/officers/roster']) {
+      expect(gateDecision(path, '', 'member')).toEqual({ kind: 'next' });
+    }
   });
+
+  it('gives a social 404 on officer routes, not 403', () => {
+    for (const path of ['/officers', '/officers/applications', '/officers/applications/abc']) {
+      expect(gateDecision(path, '', 'social')).toEqual({ kind: 'notFound' });
+    }
+  });
+
 
   it('gives socials 404 on every Members page, roster and calendar included', () => {
     for (const path of ['/members', '/members/', '/members/roster', '/members/calendar', '/members/calendar/abc', '/members/calendar/abc/loot', '/members/availability', '/members/availability/anything']) {
@@ -69,7 +77,8 @@ describe('gateDecision with the loot flag', () => {
 
   it('gates loot routes like their area once the flag is on', () => {
     expect(gateDecision('/officers/loot', '', 'officer', { loot: true })).toEqual({ kind: 'next' });
-    expect(gateDecision('/officers/loot', '', 'member', { loot: true })).toEqual({ kind: 'notFound' });
+    expect(gateDecision('/officers/loot', '', 'member', { loot: true })).toEqual({ kind: 'next' });
+    expect(gateDecision('/officers/loot', '', 'social', { loot: true })).toEqual({ kind: 'notFound' });
     for (const path of ['/members/loot', '/members/loot/older']) {
       expect(gateDecision(path, '', 'member', { loot: true })).toEqual({ kind: 'next' });
       expect(gateDecision(path, '', 'officer', { loot: true })).toEqual({ kind: 'next' });
@@ -95,6 +104,8 @@ describe('landingAfterLogin', () => {
   it('keeps the back path, query included, where the role may go', () => {
     expect(landingAfterLogin(url('/members/calendar/abc?reserves=1'), 'member')).toBe('/members/calendar/abc?reserves=1');
     expect(landingAfterLogin(url('/officers/raids'), 'officer')).toBe('/officers/raids');
+    expect(landingAfterLogin(url('/officers/raids'), 'member')).toBe('/officers/raids');
+    expect(landingAfterLogin(url('/officers/raids'), 'social')).toBe('/');
     expect(landingAfterLogin(url('/about'), 'social')).toBe('/about');
   });
 

@@ -5,6 +5,7 @@
  * out, never null, because the text grammar has no nil.
  */
 import 'server-only';
+import { raidLeadConfigured } from '@/lib/rank-rules';
 
 import { addonForSnapshot, ADDON_RELEASES_URL, getAddonRelease } from '@/lib/addon-release';
 import { FORMAT_VERSION, type SiteEnv } from '@/lib/addon-operations';
@@ -151,9 +152,12 @@ async function loadPeople(raidId: string, now: Date) {
   return rosterLists(buildRaidRows(raid ?? { core: [], signups: [] }, false, [], now));
 }
 
-/** Every character of every user whose role is OFFICER, read now (the role is re-read hourly from Discord). */
+/** All officers' and in-guild Raid Leads' characters, using the current stored authority. */
 async function loadOfficerNames(): Promise<string[]> {
-  const users = await db.user.findMany({ where: { role: 'OFFICER' }, select: { characters: { select: { name: true } } } });
+  const users = await db.user.findMany({
+    where: { OR: [{ role: 'OFFICER' }, ...(raidLeadConfigured() ? [{ role: 'MEMBER' as const, rank: 'RAID_LEAD' as const, inGuild: true }] : [])] },
+    select: { characters: { select: { name: true } } },
+  });
   return users.flatMap((u) => u.characters.map((c) => c.name));
 }
 

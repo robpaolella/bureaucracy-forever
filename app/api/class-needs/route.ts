@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { parseNeedInput } from '@/lib/class-needs';
 import { getClassNeeds, setClassNeed } from '@/lib/class-needs-data';
 import { getSession } from '@/lib/session';
+import { canAccessOfficerArea } from '@/lib/raid-lead';
 
 const NO_STORE = { 'Cache-Control': 'private, no-store' };
 
@@ -19,7 +20,7 @@ export async function GET() {
 export async function PUT(request: Request) {
   const session = await getSession();
   if (!session) return NextResponse.json({ error: 'Log in first.' }, { status: 401, headers: NO_STORE });
-  if (session.role !== 'officer') return NextResponse.json({ error: 'Officers edit class needs.' }, { status: 403, headers: NO_STORE });
+  if (!(await canAccessOfficerArea(session))) return NextResponse.json({ error: 'Officers edit class needs.' }, { status: 403, headers: NO_STORE });
 
   const parsed = parseNeedInput(await request.json().catch(() => null));
   if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: 400, headers: NO_STORE });
