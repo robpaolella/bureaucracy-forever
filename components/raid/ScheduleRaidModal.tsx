@@ -5,7 +5,7 @@ import type { RaidInput, RaidTemplateOption } from '@/lib/raids';
 import { SAVE_FAILED, SCHEDULE_FORM } from '@/content/calendar';
 import { RaidForm } from './RaidForm';
 
-type Created = { id: string; name: string; startsAt: string };
+type Created = { id: string; name: string; startsAt: string; followUp?: { id: string; name: string; startsAt: string } | null };
 
 type Props = {
   open: boolean;
@@ -19,7 +19,7 @@ type Props = {
 
 /** The schedule form in a modal, posting to /api/raids. Officers and Raid Leads reach it. */
 export function ScheduleRaidModal({ open, initial, templates, lootOn, openUntilStart, onClose, onScheduled }: Props) {
-  async function submit(input: RaidInput): Promise<string | null> {
+  async function submit(input: RaidInput & { followUp?: { date: string; time: string } }): Promise<string | null> {
     try {
       const res = await fetch('/api/raids', {
         method: 'POST',

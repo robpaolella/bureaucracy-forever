@@ -135,6 +135,26 @@ it('says nothing of place on a cancelled raid, and closed sign-ups read closed',
   expect(html).toContain('Healers are full');
 });
 
+describe('linked night navigation', () => {
+  it('shows both guild-date buttons, marks the current night, and labels a cancelled partner', async () => {
+    viewer(1);
+    mocks.raid.mockResolvedValue(pageRaid({ followUp: { id: 'raid-2', name: 'Onyxia — Sun Jan 3', startsAt: new Date('2099-01-04T04:00:00Z'), durationMin: 180, cancelledAt: new Date() } }));
+    const html = await render();
+    expect(html).toContain('aria-current="page"');
+    expect(html).toContain('href="/members/calendar/raid-2"');
+    expect(html).toContain('Cancelled');
+  });
+
+  it('marks an ended partner Finished and leaves a standalone raid unchanged', async () => {
+    viewer(1);
+    mocks.raid.mockResolvedValue(pageRaid({ followUp: { id: 'raid-2', name: 'Onyxia — Thu Jan 1', startsAt: new Date('2020-01-01T04:00:00Z'), durationMin: 180, cancelledAt: null } }));
+    expect(await render()).toContain('Finished');
+    mocks.raid.mockResolvedValue(pageRaid());
+    const html = await render();
+    expect(html).not.toContain('aria-label="Raid nights"');
+  });
+});
+
 describe('the role a sign-up counts in (#716)', () => {
   // Sample Bark is a Druid healer whose sign-up chose Tank.
   const bark = (over: Record<string, unknown> = {}) => signup(1, { chosenRole: 'TANK', character: { ...char('c1', 'Sample Bark', 'HEALER'), class: 'DRUID', spec: 'Restoration' }, ...over });
