@@ -96,7 +96,7 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
   if (bothNights) {
     // A forUserId pointing to oneself is still the member's own answer, not an override.
     if (!setByUserId && response !== 'accept') return NextResponse.json({ error: 'Members can only Accept both nights.' }, { status: 400, headers: NO_STORE });
-    const result = await answerBothNights({ raidId: id, userId: targetId, actor: { role: session.role }, response: response!, source: 'WEB', reason, setByUserId, officerOverride: setByUserId !== null, confirmed: b.confirm === true });
+    const result = await answerBothNights({ raidId: id, userId: targetId, actor: { role: setByUserId ? 'officer' : session.role }, response: response!, source: 'WEB', reason, setByUserId, officerOverride: setByUserId !== null, confirmed: b.confirm === true });
     if (result.kind === 'not_found') return NextResponse.json({ error: 'No such raid.' }, { status: 404, headers: NO_STORE });
     if (result.kind === 'not_linked') return NextResponse.json({ error: 'This raid is no longer linked. Answer for this night only.' }, { status: 400, headers: NO_STORE });
     if (result.kind === 'needs_confirm') return NextResponse.json({ error: webReason(result.reason), needsConfirm: true, ...(result.overlap && { overlap: true }) }, { status: 409, headers: NO_STORE });

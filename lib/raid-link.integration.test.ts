@@ -57,6 +57,7 @@ describe.skipIf(process.env.RAID_LINK_INTEGRATION !== '1')('linked nights on Pos
   const detailLink = async (id: string) => linkedNight(await db.raid.findUniqueOrThrow({ where: { id }, select: LINKED_NIGHTS }));
 
   it('creates a pair for a Raid Lead with all shared fields, distinct core entries and initial roster rows', async () => {
+    vi.stubEnv('DISCORD_ROLE_RAID_LEAD', 'sample-raid-lead-role');
     state.session.role = 'member';
     const reply = await schedule();
     const [first, second] = await nights();
@@ -125,15 +126,17 @@ describe.skipIf(process.env.RAID_LINK_INTEGRATION !== '1')('linked nights on Pos
     const reply = await schedule();
     const [first, second] = await nights();
     const expected = { id: second.id, name: second.name, startsAt: second.startsAt.toISOString(), durationMin: 180, cancelled: false, night: 'first' };
+    const cardExpected = { ...expected, bothOpen: true, mine: null };
+    const reverseExpected = { id: first.id, name: first.name, startsAt: first.startsAt.toISOString(), durationMin: 180, cancelled: false, night: 'follow_up' };
     const cards = await loadRaidCards(new Date(0), null);
-    expect(cards[0].linked).toEqual(expected);
-    expect(cards[1].linked).toEqual({ id: first.id, name: first.name, startsAt: first.startsAt.toISOString(), durationMin: 180, cancelled: false, night: 'follow_up' });
+    expect(cards[0].linked).toEqual(cardExpected);
+    expect(cards[1].linked).toEqual({ ...reverseExpected, bothOpen: true, mine: null });
     expect(await detailLink(first.id)).toEqual(expected);
-    expect(await detailLink(second.id)).toEqual(cards[1].linked);
+    expect(await detailLink(second.id)).toEqual(reverseExpected);
     expect((await (await GET()).json()).raids.map((r: { linked: unknown }) => r.linked)).toEqual(cards.map((r) => r.linked));
     await db.raid.update({ where: { id: second.id }, data: { cancelledAt: new Date(), status: 'CANCELLED' } });
     expect(await detailLink(first.id)).toEqual({ ...expected, cancelled: true });
-    expect((await loadRaidCards(new Date(0), null))[0].linked).toEqual({ ...expected, cancelled: true });
+    expect((await loadRaidCards(new Date(0), null))[0].linked).toEqual({ ...cardExpected, cancelled: true, bothOpen: false });
     expect((await db.raid.findUniqueOrThrow({ where: { id: reply.id } })).cancelledAt).toBeNull();
     expect((await db.raid.findUniqueOrThrow({ where: { id: second.id } })).firstNightId).toBe(first.id);
   });
@@ -184,14 +187,14 @@ describe.skipIf(process.env.RAID_LINK_INTEGRATION !== '1')('linked nights on Pos
     });
 
     it.each([
-      ['date', { date: '2099-12-14' }], ['start', { time: '19:00' }],
+      ['date', { date: '2099-12-16' }], ['start', { time: '19:00' }],
       ['length', { durationMin: 120 }], ['lock time', { closeBeforeStart: true }],
-      ['name', { titleAddition: 'New Name' }], ['reopen', {}],
+      ['name', { titleAddition: 'New Name' }], ['reopen', { notes: 'Reopened notes' }],
     ])('%s edit refreshes atomically with reopen', async (kind, changes) => {
       const [first, second] = await pair();
       if (kind === 'reopen') await db.raid.update({ where: { id: first.id }, data: { status: 'LOCKED', lockedAt: new Date() } });
       const before = await db.raid.findUniqueOrThrow({ where: { id: first.id } });
-      const form = { ...input, ...changes };
+      const form = { ...input, ...changes, scope: 'this' };
       await failUpdates(second.id);
       try { await expect(patch(first.id, form)).rejects.toThrow(/test partner failure/); }
       finally { await allowUpdates(); }
@@ -202,10 +205,10 @@ describe.skipIf(process.env.RAID_LINK_INTEGRATION !== '1')('linked nights on Pos
       expect((await db.raid.findUniqueOrThrow({ where: { id: first.id } })).status).toBe('SCHEDULED');
     });
 
-    it('does not redraw the partner for a notes-only edit', async () => {
+    it('refreshes the partner for a notes-only edit', async () => {
       const [first, second] = await pair();
-      expect((await patch(first.id, { ...input, notes: 'Updated notes only' })).status).toBe(200);
-      expect(await updates(second.id)).toHaveLength(0);
+      expect((await patch(first.id, { ...input, notes: 'Updated notes only', scope: 'this' })).status).toBe(200);
+      expect(await updates(second.id)).toHaveLength(1);
       expect((await db.raid.findUniqueOrThrow({ where: { id: first.id } })).notes).toBe('Updated notes only');
     });
 
