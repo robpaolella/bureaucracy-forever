@@ -5,6 +5,7 @@ import { answerSignup, lockSignup, withdrawSignup } from '@/lib/character-switch
 import { db } from '@/lib/db';
 import { characterBrought, MAIN_CHARACTER } from '@/lib/signup-character';
 import { countAccepted, isRaidResponse, type RaidResponse } from '@/lib/raids';
+import { canAccessOfficerArea } from '@/lib/raid-lead';
 import { getSession } from '@/lib/session';
 import { signupCountRole } from '@/lib/signup-slots';
 import type { Place } from '@/lib/signup-placement';
@@ -56,8 +57,8 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
   if (b.keepCharacter !== undefined && (b.characterId != null || b.makeDefault !== undefined)) return NextResponse.json({ error: 'Keeping the character cannot come with choosing one.' }, { status: 400, headers: NO_STORE });
   const reason = typeof b.reason === 'string' && b.reason.trim() ? b.reason.trim().slice(0, 200) : null;
   const forUserId = typeof b.forUserId === 'string' && b.forUserId ? b.forUserId : null;
-  if (forUserId && session.role !== 'officer') {
-    return NextResponse.json({ error: 'Only officers answer on someone else’s behalf.' }, { status: 403, headers: NO_STORE });
+  if (forUserId && !(await canAccessOfficerArea(session))) {
+    return NextResponse.json({ error: 'Only officers and Raid Leads answer on someone else’s behalf.' }, { status: 403, headers: NO_STORE });
   }
 
   const raid = await db.raid.findUnique({ where: { id }, select: { id: true, cancelledAt: true, startsAt: true, durationMin: true, discordThreadId: true, templateId: true, status: true, locksAt: true } });

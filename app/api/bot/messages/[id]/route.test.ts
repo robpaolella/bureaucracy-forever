@@ -62,6 +62,22 @@ describe('GET /api/bot/messages/:id', () => {
     expect((await (await call()).json()).ping).toBe('role');
   });
 
+  it('pings the last messaging Raid Lead only while their current roster authority holds', async () => {
+    vi.stubEnv('DISCORD_ROLE_RAID_LEAD', '100000000000000003');
+    store.lastSent = { authorUserId: 'u1' };
+    const lead = { discordId: '200000000000000001', discordName: 'Jaina', role: 'MEMBER', rank: 'RAID_LEAD', inGuild: true };
+    store.users.u1 = lead;
+    expect((await (await call()).json()).ping).toBe(lead.discordId);
+    for (const user of [{ ...lead, rank: 'RAIDER' }, { ...lead, inGuild: false }, { ...lead, role: 'SOCIAL' }]) {
+      store.users.u1 = user;
+      expect((await (await call()).json()).ping).toBe('role');
+    }
+    store.users.u1 = lead;
+    vi.stubEnv('DISCORD_ROLE_RAID_LEAD', '');
+    expect((await (await call()).json()).ping).toBe('role');
+    vi.unstubAllEnvs();
+  });
+
   it('has no ping once a copy exists or within 10 minutes of the last ping', async () => {
     store.message = msg({ copyMessageId: 'c1' });
     expect((await (await call()).json()).ping).toBeNull();

@@ -49,7 +49,7 @@ export function SiteHeader() {
                 )}
               </NavGroup>
             )}
-            {officer && (
+            {(officer || session?.officerAccess) && (
               <NavGroup
                 label="Officers"
                 tone="officer"

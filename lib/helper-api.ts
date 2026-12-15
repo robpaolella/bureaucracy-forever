@@ -78,7 +78,7 @@ export async function guardHelperRequest(request: Request, options: { body?: boo
     if (rateLimited(failures, HELPER_LIMITS.failedAuthPerAddress, HELPER_LIMITS.windowMs)) return { deny: slowDown(failures) };
     return {
       deny: verified.status === 403
-        ? helperError(403, 'not-officer', 'This key’s owner is no longer an officer.')
+        ? helperError(403, 'not-officer', 'This key’s owner is no longer an officer or Raid Lead.')
         : helperError(401, 'bad-key', 'That helper key isn’t recognised. It may have been revoked, or be from the other site.'),
     };
   }
