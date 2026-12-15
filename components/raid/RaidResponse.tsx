@@ -173,7 +173,7 @@ export function RaidResponseControl({ raid: initial, viewer, characters, default
           <div className="flex flex-wrap items-center gap-2 md:justify-end">
             <SegmentedControl label={`Your response to ${raid.name}`} value={raid.mine} onChange={(r) => answer(raid, r)} options={RESPONSE_OPTIONS} fill className="md:w-auto md:[&>button]:flex-none" />
             {raid.linked?.bothOpen === true && !(raid.mine === 'accept' && raid.linked.mine === 'accept') && (
-              <Button variant="secondary" size="sm" onClick={() => respondBoth(raid.id)} loading={pending.has(raid.id)}>Accept both nights</Button>
+              <Button variant="secondary" size="sm" className="w-full md:w-auto" onClick={() => respondBoth(raid.id)} loading={pending.has(raid.id)}>Accept both nights</Button>
             )}
           </div>
           {(canChooseCharacter || canChooseRole) && brought && (
