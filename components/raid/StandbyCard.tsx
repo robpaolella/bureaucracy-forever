@@ -104,7 +104,7 @@ export function StandbyCard({ raidId, rows, showOrder, officer, me, remove = nul
                       {facts && <span className={cn('text-small font-semibold', row.response ? ANSWER_TONE[row.response] : '')}>{facts}</span>}
                     </div>
                     {/* The actions line below is full, so Remove sits at the end of the name line. */}
-                    {remove && on && <RemoveSignup raidId={raidId} row={row} info={remove} />}
+                    {remove && on && <RemoveSignup raidId={raidId} row={row} info={remove} linked={linked} startsAt={startsAt} />}
                     {manage && (
                       <div className="flex basis-full items-center gap-2">
                         <AnswerFor raidId={raidId} userId={row.userId} name={row.name} current={row.response} className="min-w-0 flex-1" linked={linked} startsAt={startsAt} />

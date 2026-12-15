@@ -1,6 +1,7 @@
 /** Copy for the raid detail page (docs/04 § Raid detail). */
 
 import { RAID_LEVEL } from '@/lib/character-level';
+import { GUILD_TIMEZONE } from '@/lib/config';
 
 export const RAID_EYEBROW = 'Raid';
 export const BACK_TO_CALENDAR = 'Back to the calendar';
@@ -209,9 +210,16 @@ export const REMOVE = {
   reserves: (n: number) => (n === 1 ? 'Their loot reserve for this raid is deleted.' : `Their ${n} loot reserves for this raid are deleted.`),
   quiet: "They aren't told. They can answer again, or you can add them back with Add someone.",
   quietStarted: "They aren't told.",
+  nights: 'Remove them from',
+  oneNightOnly: (otherStartsAt: string) => `They haven't signed up for ${new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'short', day: 'numeric', timeZone: GUILD_TIMEZONE }).format(new Date(otherStartsAt))}, so only this night changes.`,
   keep: 'Keep them',
   confirm: 'Remove',
   removed: (name: string) => `${name} removed from this raid`,
+  removedBoth: (name: string) => `${name} removed from both nights`,
+  removedFrom: (name: string, day: string) => `${name} removed from ${day}`,
+  alreadyRemoved: (name: string) => `${name} was already removed`,
+  alreadyRemovedFrom: (name: string, day: string) => `${name} was already removed from ${day}`,
+  couldNotRemove: (name: string) => `Couldn't remove ${name}`,
 };
 
 export const ATTENDANCE = {

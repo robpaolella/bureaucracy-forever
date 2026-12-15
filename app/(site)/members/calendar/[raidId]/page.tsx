@@ -187,9 +187,24 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
         Object.values(freeSlots(requirements, held, rows)).some((n) => n > 0),
       );
   const addable: Addable[] | null = officer && !past && !card.cancelled ? addableMembers(members, rows) : null;
+  // The Remove window only offers both nights when this member has a sign-up or live core entry on the partner.
+  // This page supplies that fact so opening the window never triggers another browser request.
+  const otherNightMembers = officer && card.linked
+    ? await db.raid.findUnique({
+        where: { id: card.linked.id },
+        select: {
+          signups: { select: { userId: true } },
+          core: { where: { releasedAt: null }, select: { userId: true } },
+        },
+      })
+    : null;
   // "Remove" lasts until the raid is marked done, past its end (SYNC-SPEC §9.5); its window names each member's reserves.
   const remove: RemoveInfo | null = officer && !card.cancelled && raid.status !== 'DONE'
-    ? { started: now.getTime() >= raid.startsAt.getTime(), reserves: Object.fromEntries((await db.reserve.groupBy({ by: ['userId'], where: { raidId: raid.id }, _count: { _all: true } })).map((g) => [g.userId, g._count._all])) }
+    ? {
+        started: now.getTime() >= raid.startsAt.getTime(),
+        reserves: Object.fromEntries((await db.reserve.groupBy({ by: ['userId'], where: { raidId: raid.id }, _count: { _all: true } })).map((g) => [g.userId, g._count._all])),
+        otherNightMembers: Object.fromEntries([...(otherNightMembers?.signups ?? []), ...(otherNightMembers?.core ?? [])].map(({ userId }) => [userId, true] as const)),
+      }
     : null;
   const answered = rows.filter((r) => r.response !== null);
 

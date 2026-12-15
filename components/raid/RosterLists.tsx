@@ -97,7 +97,7 @@ function CompactItem({ raidId, row, canAnswerFor, remove, linked, startsAt }: { 
           </div>
         )}
       </div>
-      {remove && on && <RemoveSignup raidId={raidId} row={row} info={remove} />}
+      {remove && on && <RemoveSignup raidId={raidId} row={row} info={remove} linked={linked} startsAt={startsAt} />}
     </li>
   );
 }

@@ -182,7 +182,7 @@ function Row({ raidId, row, at, canAnswerFor, showAttendance, mine, canMove, rem
         )}
       </div>
       {/* Remove ends the name line on phones, where the actions line is full, and the row on desktop. */}
-      {remove && <ManageGate managing={<RemoveSignup raidId={raidId} row={row} info={remove} className="md:order-last" />} viewing={null} />}
+      {remove && <ManageGate managing={<RemoveSignup raidId={raidId} row={row} info={remove} linked={linked} startsAt={startsAt} className="md:order-last" />} viewing={null} />}
       {/* Phones: the answer details wrap under the name, indented past the avatar. */}
       <div className="ml-9 flex w-[calc(100%-36px)] flex-wrap items-center gap-x-3 gap-y-1 md:ml-0 md:w-auto md:flex-nowrap">
         <div className="md:w-[132px]">
