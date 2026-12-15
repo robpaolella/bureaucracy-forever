@@ -87,27 +87,18 @@ export function useSignup(initial: RaidCard[], viewerRole: Role | null, onResult
     return merged.map((raid) => {
       if (!raid.linked) return raid;
       const other = merged.find((night) => night.id === raid.linked!.id);
-      const mine = other ? other.mine : partnerAnswers.get(raid.linked.id)?.response;
+      if (other) return { ...raid, linked: { ...raid.linked, mine: other.mine } };
+
+      const answer = partnerAnswers.get(raid.linked.id);
+      const server = serverPartnerAnswer(raid.linked.id);
+      // Keep the pair answer only while an early refresh has exactly the server value
+      // it had before the write. An acknowledgement or any other change is fresh.
+      const mine = answer && server === answer.serverResponse && server !== answer.response
+        ? answer.response
+        : server;
       return mine === undefined ? raid : { ...raid, linked: { ...raid.linked, mine } };
     });
-  }, [initial, local, partnerAnswers]);
-
-  // Keep the pair answer while an early refresh still has the old server value. Once
-  // the server acknowledges it, or changes it to a different value, its fresh value
-  // wins instead of leaving a detail page's off-page partner answer pinned locally.
-  useEffect(() => {
-    setPartnerAnswers((answers) => {
-      let next: Map<string, PartnerAnswer> | null = null;
-      for (const [id, answer] of answers) {
-        const server = serverPartnerAnswer(id);
-        if (server !== undefined && (server === answer.response || server !== answer.serverResponse)) {
-          if (!next) next = new Map(answers);
-          next.delete(id);
-        }
-      }
-      return next ?? answers;
-    });
-  }, [partnerAnswers, serverPartnerAnswer]);
+  }, [initial, local, partnerAnswers, serverPartnerAnswer]);
   const setRaid = useCallback((id: string, value: LocalAnswer) => setLocal((m) => new Map(m).set(id, value)), []);
   // A character write is exclusive with answer writes on the same raid. Callers can
   // disable controls with pending; refs also guard clicks before React renders again.

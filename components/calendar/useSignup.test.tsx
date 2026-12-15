@@ -60,7 +60,7 @@ describe('useSignup both nights', () => {
     expect(hook.raids[0].linked?.mine).toBe('absent');
   });
 
-  it('drops the local partner answer once the server acknowledges it, so later changes are fresh', async () => {
+  it('uses the server partner answer after acknowledgement, including later changes', async () => {
     await accept();
     await render([{ ...first, linked: { ...first.linked!, mine: 'accept' } }]);
     expect(hook.raids[0].linked?.mine).toBe('accept');
