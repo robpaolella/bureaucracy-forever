@@ -395,6 +395,92 @@ describe('RaidForm core members and roster lock-in', () => {
     expect(host.querySelector('[role=alert]')?.textContent).toBe("Couldn't save that — try again.");
   });
 
+  describe('Edit raid on linked nights', () => {
+    const linked = { id: 'r2', name: 'Molten Core — Sat Jan 3', startsAt: '2099-01-04T04:00:00.000Z', durationMin: 180, cancelled: false, night: 'follow_up' as const };
+    const edit = (props: Partial<Parameters<typeof RaidForm>[0]> = {}) => render([mc], { initial: ready, raidId: 'r1', linked, ...props });
+    const linkedRadios = () => [...host.querySelectorAll<HTMLInputElement>('input[type=radio][name$="-linked-scope"]')];
+
+    it('shows the both-nights choice first, defaults to both, and sends its scope on every linked save', async () => {
+      await edit();
+      expect(host.querySelector('form')?.firstElementChild?.tagName).toBe('FIELDSET');
+      expect(host.textContent).toContain('Make these changes to both nights, or just this one?');
+      expect(host.textContent).toContain('Date and start time still change on this night only.');
+      expect(linkedRadios().map((radio) => [radio.value, radio.checked])).toEqual([['both', true], ['this', false]]);
+      await submit();
+      expect(onSubmit).toHaveBeenLastCalledWith(expect.anything(), undefined, 'both');
+    });
+
+    it('keeps the original dates readable while the officer clears or changes Date', async () => {
+      await edit();
+      const intro = host.querySelector('fieldset p.text-fg-2')?.textContent;
+      await change(field('Date'), '');
+      expect(host.querySelector('fieldset p.text-fg-2')?.textContent).toBe(intro);
+      await change(field('Date'), '2099-01-07');
+      expect(host.querySelector('fieldset p.text-fg-2')?.textContent).toBe(intro);
+    });
+
+    it('still offers both nights when the partner was already cancelled', async () => {
+      await edit({ linked: { ...linked, startsAt: '2000-01-04T04:00:00.000Z', cancelled: true } });
+      expect(linkedRadios()).toHaveLength(2);
+      await submit();
+      expect(onSubmit).toHaveBeenLastCalledWith(expect.anything(), undefined, 'both');
+    });
+
+    it('sends this when picked', async () => {
+      await edit();
+      await act(async () => linkedRadios()[1].click());
+      await submit();
+      expect(onSubmit).toHaveBeenLastCalledWith(expect.anything(), undefined, 'this');
+    });
+
+    it('hides the choice for an ended partner, explains why, and sends this', async () => {
+      await edit({ linked: { ...linked, startsAt: '2000-01-04T04:00:00.000Z' } });
+      expect(linkedRadios()).toHaveLength(0);
+      expect(host.textContent).toContain('has ended, so changes apply to this night only.');
+      await submit();
+      expect(onSubmit).toHaveBeenLastCalledWith(expect.anything(), undefined, 'this');
+    });
+
+    it('keeps series and linked scopes independent', async () => {
+      await edit({ seriesName: 'Friday Molten Core' });
+      await pickMira();
+      const future = host.querySelector<HTMLInputElement>('input[type=radio][value=future]')!;
+      await click(future);
+      expect(linkedRadios()[0].checked).toBe(true);
+      await submit();
+      expect(onSubmit).toHaveBeenLastCalledWith(expect.anything(), 'future', 'both');
+      await click(linkedRadios()[1]);
+      expect(future.checked).toBe(true);
+      await submit();
+      expect(onSubmit).toHaveBeenLastCalledWith(expect.anything(), 'future', 'this');
+    });
+
+    it('adds the officer clock to a guild-time refusal', async () => {
+      await act(async () => setViewerTimeZone('America/New_York'));
+      onSubmit.mockResolvedValueOnce('The follow-up night has to start after the first night ends (11:00 PM guild time).' as never);
+      await edit();
+      await submit();
+      expect(host.querySelector('[role=alert]')?.textContent).toContain('yours');
+      await act(async () => setViewerTimeZone(null));
+    });
+
+    it('keeps an order or raid-week refusal under Date and Start and retains the officer entries', async () => {
+      onSubmit.mockResolvedValueOnce('This night has to end before the follow-up night starts (Saturday, 8:00 PM guild time).' as never)
+        .mockResolvedValueOnce('Both nights have to be in the same raid week. Raids reset Tuesday, Jan 6 at 7:00 AM guild time.' as never);
+      await edit();
+      const date = field('Date') as HTMLInputElement;
+      const time = field('Start') as HTMLInputElement;
+      await change(date, '2099-01-02');
+      await submit();
+      expect(host.querySelector('[role=alert]')?.textContent).toContain('This night has to end before');
+      expect([date.getAttribute('aria-invalid'), time.getAttribute('aria-invalid')]).toEqual(['true', 'true']);
+      expect(date.value).toBe('2099-01-02');
+      await change(date, '2099-01-07');
+      await submit();
+      expect(host.querySelector('[role=alert]')?.textContent).toContain('Both nights have to be in the same raid week');
+    });
+  });
+
   describe('Edit raid on a raid from a series', () => {
     const edit = (props: Partial<Parameters<typeof RaidForm>[0]> = {}) => render([mc], { initial: ready, raidId: 'r1', seriesName: 'Thursday Molten Core', ...props });
     const scopeRadios = () => [...host.querySelectorAll('input[type=radio]')] as HTMLInputElement[];
