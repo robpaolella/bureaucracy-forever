@@ -1,7 +1,7 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { LocalTime } from '@/components/time/LocalTime';
 import { SAVE_FAILED } from '@/content/calendar';
 import { Button, Field, useToast } from '@/components/ui';
@@ -12,8 +12,8 @@ import { CLASS_COLORS } from '@/lib/design/class-colors';
 import { itemSources, sourceLabel } from '@/lib/item-search';
 import type { LootTableView, ReserveTargetRow, ReserveView } from '@/lib/loot-data';
 import { reserveHolders, type ReserveKind } from '@/lib/loot-rules';
-import { RESERVES_PARAM } from '@/lib/raids';
 import { ItemName } from './ItemName';
+import { useOptionalReservesOpen } from './ReservesOpen';
 import { ReserverCount, type OwnMark } from './ReservePicker';
 import { ReserveWindow } from './ReserveWindow';
 
@@ -34,8 +34,6 @@ type Props = {
   reason: string | null;
   /** A trial who still holds reserves: the character they were saved with, so they can remove them. */
   trialClear?: { characterId: string } | null;
-  /** Open the window on the viewer's own reserves at load (the bot's reserves link). */
-  openOnLoad?: boolean;
 };
 
 /**
@@ -43,22 +41,19 @@ type Props = {
  * open the reserves window until the lock (officers after it too, for anyone eligible), and
  * everyone's reserves, visible to all members.
  */
-export function Reserves({ raid, table, reserves, lockAt, locked, cancelled, officer, targets, reason, trialClear = null, openOnLoad = false }: Props) {
+export function Reserves({ raid, table, reserves, lockAt, locked, cancelled, officer, targets, reason, trialClear = null }: Props) {
   const toast = useToast();
   const router = useRouter();
   const [clearing, setClearing] = useState(false);
   const [targetId, setTargetId] = useState(targets.find((t) => t.self)?.userId ?? targets[0]?.userId);
-  const [open, setOpen] = useState(openOnLoad);
+  const sharedOpen = useOptionalReservesOpen();
+  // Keep the standalone section usable in tests and isolated renders; the page supplies shared state for its header trigger.
+  const [isolatedOpen, setIsolatedOpen] = useState(false);
+  const open = sharedOpen?.open ?? isolatedOpen;
+  const setOpen = sharedOpen?.setOpen ?? setIsolatedOpen;
   const target = targets.find((t) => t.userId === targetId) ?? targets[0];
   const canChange = !cancelled && target && (!locked || officer);
   const chooser = officer && targets.length > 1;
-  // Drop the link's query once it has opened the window, so a reload or Back doesn't reopen it.
-  useEffect(() => {
-    if (!openOnLoad) return;
-    const url = new URL(window.location.href);
-    url.searchParams.delete(RESERVES_PARAM);
-    window.history.replaceState(null, '', url);
-  }, [openOnLoad]);
   const holders = useMemo(() => reserveHolders(reserves), [reserves]);
   const sources = useMemo(() => itemSources(table.bosses), [table.bosses]);
   const mark = target && { userId: target.userId, label: target.self ? RESERVES.yours : RESERVES.editing };

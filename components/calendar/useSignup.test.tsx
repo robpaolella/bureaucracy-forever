@@ -47,6 +47,35 @@ describe('useSignup both nights', () => {
     await render([first]);
     await act(async () => { hook.respondBoth('raid'); });
   };
+  it('keeps an off-page partner answer through an early refresh, then takes the server answer after it changes', async () => {
+    await accept();
+    expect(hook.raids[0].linked?.mine).toBe('accept');
+
+    // This refresh can arrive before the pair write lands, so it must not undo the optimistic answer.
+    await render([first]);
+    expect(hook.raids[0].linked?.mine).toBe('accept');
+
+    // A changed server answer is authoritative, including a change from another tab or Discord.
+    await render([{ ...first, linked: { ...first.linked!, mine: 'absent' } }]);
+    expect(hook.raids[0].linked?.mine).toBe('absent');
+  });
+
+  it('uses the server partner answer after acknowledgement, including later changes', async () => {
+    await accept();
+    await render([{ ...first, linked: { ...first.linked!, mine: 'accept' } }]);
+    expect(hook.raids[0].linked?.mine).toBe('accept');
+
+    await render([{ ...first, linked: { ...first.linked!, mine: 'absent' } }]);
+    expect(hook.raids[0].linked?.mine).toBe('absent');
+  });
+
+  it('does not revive a pair answer when the server later returns to its pre-write value', async () => {
+    await accept();
+    await render([{ ...first, linked: { ...first.linked!, mine: 'accept' } }]);
+    await render([first]);
+    expect(hook.raids[0].linked?.mine).toBeNull();
+  });
+
   it('updates both answers on a detail page and undoes both, including an off-page unanswered partner', async () => {
     await accept();
     expect(hook.raids[0]).toMatchObject({ mine: 'accept', linked: { mine: 'accept' } });

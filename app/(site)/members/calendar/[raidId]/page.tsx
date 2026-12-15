@@ -6,6 +6,7 @@ import { RaidLoot } from '@/components/loot/RaidLoot';
 import { RAID_LOOT } from '@/content/loot';
 import { loadMemberRaidLoot } from '@/lib/member-loot';
 import { Reserves } from '@/components/loot/Reserves';
+import { ReserveLootButton, ReservesOpen } from '@/components/loot/ReservesOpen';
 import { AttendanceForm } from '@/components/raid/AttendanceForm';
 import { ManageSignupsProvider } from '@/components/raid/ManageSignups';
 import { OfficerActions } from '@/components/raid/OfficerActions';
@@ -237,10 +238,16 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
   const memberLoot = table && reserveTargets && !plannerAccess && session.role === 'member' ? await loadMemberRaidLoot(raid.id) : null;
   const locked = reservesLocked(raid.startsAt, now);
   // The bot's reserves link (SYNC-SPEC §4) opens the viewer's own window, when they could open it themselves.
-  const openReserves = linkOpensReserves(query[RESERVES_PARAM], table && reserveTargets && raid.reservesAllowed ? { locked, cancelled: card.cancelled, targets: reserveTargets.targets } : null);
+  const reserveWindow = table && reserveTargets && raid.reservesAllowed
+    ? { locked, cancelled: card.cancelled, targets: reserveTargets.targets }
+    : null;
+  // The header button follows the bot link's own-target eligibility rule, without needing its query.
+  const canOpenReserves = linkOpensReserves('1', reserveWindow);
+  const openReserves = linkOpensReserves(query[RESERVES_PARAM], reserveWindow);
 
   return (
     <ToastHost>
+      <ReservesOpen openOnLoad={openReserves}>
       <div className="flex flex-col gap-8 px-4 pb-12 pt-8 md:px-12 md:pt-11">
         <section className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
           <div className="flex flex-col gap-3">
@@ -282,24 +289,27 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
               </p>
             )}
           </div>
-          <RaidResponseControl
-            raid={card}
-            viewer={{ role: session.role, raidRole: (characterBrought({ user: me ?? { characters: [] } })?.raidRole.toLowerCase() as Role | undefined) ?? null }}
-            characters={(me?.characters ?? []).map((character) => ({
-              id: character.id,
-              name: character.name,
-              wowClass: character.class.toLowerCase() as WowClass,
-              spec: character.spec,
-              role: character.raidRole.toLowerCase() as Role,
-              isMain: character.isMain,
-              level: freshLevel(character),
-            }))}
-            defaultCharacterId={me?.defaultCharacterId ?? null}
-            broughtId={mine ? characterBrought(mine)?.id ?? null : null}
-            past={past}
-            now={now.toISOString()}
-            place={myPlace && { ...myPlace, answer: card.mine }}
-          />
+          <div className="flex flex-col gap-3 md:flex-row md:items-start">
+            {canOpenReserves && <ReserveLootButton />}
+            <RaidResponseControl
+              raid={card}
+              viewer={{ role: session.role, raidRole: (characterBrought({ user: me ?? { characters: [] } })?.raidRole.toLowerCase() as Role | undefined) ?? null }}
+              characters={(me?.characters ?? []).map((character) => ({
+                id: character.id,
+                name: character.name,
+                wowClass: character.class.toLowerCase() as WowClass,
+                spec: character.spec,
+                role: character.raidRole.toLowerCase() as Role,
+                isMain: character.isMain,
+                level: freshLevel(character),
+              }))}
+              defaultCharacterId={me?.defaultCharacterId ?? null}
+              broughtId={mine ? characterBrought(mine)?.id ?? null : null}
+              past={past}
+              now={now.toISOString()}
+              place={myPlace && { ...myPlace, answer: card.mine }}
+            />
+          </div>
         </section>
 
         <ManageSignupsProvider>
@@ -334,7 +344,6 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
             targets={reserveTargets.targets}
             reason={reserveTargets.reason ? RESERVES[reserveTargets.reason] : null}
             trialClear={reserveTargets.trialClear}
-            openOnLoad={openReserves}
           />
         )}
         {memberLoot && <RaidLoot key={raid.id} raidId={raid.id} initial={memberLoot} />}
@@ -342,6 +351,7 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
           <LootLog raidId={raid.id} templateId={raid.templateId} templateName={raid.template?.name ?? ''} table={loadedTable} reserves={reserves} candidates={logContext.candidates} raidAwards={logContext.raidAwards} hrAwards={logContext.hrAwards} awards={awards} staging={isStagingDeployment()} />
         )}
       </div>
+      </ReservesOpen>
     </ToastHost>
   );
 }
