@@ -134,7 +134,7 @@ export function additionEffect(character: { id: string; userId: string }, signup
  * slot lock. Characters still listed are left as they are, an ended hold included: only taking a
  * character off and adding it again brings its hold back. Replacing one member's character is a
  * removal, then an addition. "You're in" for a member moved onto the roster is queued in `tx`
- * (finding 9), and the slots that freed fill. A posted raid whose list changed gets its
+ * (finding 9), and slots freed by a removal stay open. A posted raid whose list changed gets its
  * `raid.update` in `tx` too (#657). Returns the warnings for the reply.
  */
 export async function editCoreList(tx: Tx, raidId: string, next: CoreCandidate[], now = new Date()): Promise<CoreWarning[]> {
@@ -179,7 +179,7 @@ export async function editCoreList(tx: Tx, raidId: string, next: CoreCandidate[]
     else if (place === 'declined') warnings.push({ kind: 'declined', characterId: c.id, message: 'Declined this raid. Stays declined unless they accept.' });
   }
 
-  if (freed.length > 0 || ended.length > 0) await fillSlots(tx, await slotRaid(tx, raidId), rows, freed, now, { ended, given });
+  if (freed.length > 0 || ended.length > 0) await fillSlots(tx, await slotRaid(tx, raidId), rows, freed, now, { ended, given, fill: false });
   // A posted raid whose list changed shows new held slots or a new roster (#657).
   const changed = current.some((c) => !listed.has(c.characterId)) || next.some((n) => !had.has(n.id));
   if (changed && discordThreadId) await enqueue('raid.update', { raidId }, tx);

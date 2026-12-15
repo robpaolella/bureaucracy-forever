@@ -1201,22 +1201,23 @@ https://github.com/robpaolella/bureaucracy-forever/issues/713.
   null. It becomes `ROSTER` and `raid.slot.given` (`byOfficer: false`) is queued. Tentatives,
   socials, members an officer moved off and sign-ups with no character are never moved in
   automatically: an officer moves them, or a Tentative switches to Accept.
-- Every change that can free or add a slot runs a fill for the affected roles in the same
-  transaction, from the raid's creation until its start, also after `locksAt` (an officer's
-  change) and after lock-in (decision 20): a Decline or a Tentative giving up a slot, a switch to
-  another role, a core hold ending, a raised role number, an officer's move, a character whose
-  role changes or that is deleted, and a member who leaves the guild. Never for a `CANCELLED` or
-  `DONE` raid. Concurrent changes to one raid's sign-ups are serialised (two Accepts racing for
-  the last slot: one gets it, the other goes on stand-by).
+- A member's own change that frees or adds a slot runs a fill for the affected roles in the same
+  transaction, from the raid's creation until its start, also after `locksAt` and after lock-in
+  (decision 20): a Decline or a Tentative giving up a slot, a switch to another role, a core hold
+  ending, a raised role number, a character whose role changes or that is deleted, and a member
+  who leaves the guild. An officer or Raid Lead action that removes someone or frees their slot
+  leaves it open instead, while still making the officers' posts below. Never for a `CANCELLED`
+  or `DONE` raid. Concurrent changes to one raid's sign-ups are serialised (two Accepts racing
+  for the last slot: one gets it, the other goes on stand-by).
 - An answer that takes a free slot at once (a raider's Accept) gets no "You're in" message:
   the reply's placement sentence says it.
 - **Officers or Raid Leads** may move anyone onto the roster, even past the role's number
   (`raid.slot.given` with `byOfficer: true`; `movedOffAt` cleared), or onto stand-by. Moving
-  someone off and giving the slot to another member is one action: the officer or Raid Lead chooses who gets
-  the slot, with the next in line already picked; there is no "leave the slot open" choice (an
-  officer or Raid Lead who wants fewer people lowers the role's number). The member moved off gets
-  `movedOffAt` and `raid.standby.moved`, and is never moved back automatically for that raid.
-  Moving off a core member ends their hold (`OFFICER`).
+  someone off is one action: the officer or Raid Lead may choose a member on stand-by to take the
+  slot, or leave it open; the window defaults to **Leave the spot open** and still tags the next
+  raider Accept as **Next in line**. The member moved off gets `movedOffAt` and
+  `raid.standby.moved`, and is never moved back automatically for that raid. Moving off a core
+  member ends their hold (`OFFICER`).
 - **New (734):** **Officers or Raid Leads** may also remove anyone from a raid, from any list (roster, a core
   member who hasn't answered, stand-by, Absent), until it is marked done (`DONE`), so also after
   it starts or ends; a `DONE` or cancelled raid is refused (409 "This raid is over."). Officer or Raid Lead route,
@@ -1224,9 +1225,8 @@ https://github.com/robpaolella/bureaucracy-forever/issues/713.
   member, `200 { raidId, userId, removed }`). In one transaction, under the member's sign-up lock,
   the reserve tier lock and the raid slot lock, it deletes the member's sign-up on that raid, their
   reserves on it and their core entry on it, released or not (that raid only: the series' core list
-  and other raids are untouched). A slot they held, or held for them, fills by the rules above (the
-  next stand-by Accept gets `raid.slot.given`, before the start only); an occupying core hold gets
-  the officers' `core_slot` post with reason `removed`; the raid's post refreshes
+  and other raids are untouched). A slot they held, or held for them, stays open; an occupying core
+  hold gets the officers' `core_slot` post with reason `removed`; the raid's post refreshes
   (`raid.update`) when posted. Nobody is told about the removal itself: no DM and no new job. A
   member with no sign-up and no core entry there returns `removed: false` and changes nothing.
   The member may answer again like anyone not on the raid, or an officer or Raid Lead adds them back; since the
@@ -1314,7 +1314,7 @@ https://github.com/robpaolella/bureaucracy-forever/issues/713.
     hold ends at once, in the same transaction (`NO_ANSWER` when they haven't answered,
     `NOT_BROUGHT` or `DECLINED` for a pending hold), with no message to the member and no
     officers' post, since it never occupied a slot.
-  - Removing an unanswered core character frees its slot, which fills.
+  - Removing an unanswered core character frees its slot and leaves it open.
   - Removing a core member who accepted leaves them on the roster as an ordinary Accept.
   - Removing a Tentative core member moves them to stand-by, after a warning in the form (the
     one exception to "never moves anyone off by itself": a non-core Tentative never holds a
@@ -1340,9 +1340,9 @@ https://github.com/robpaolella/bureaucracy-forever/issues/713.
   roster summary (§6 step 3b). Sign-ups carry on as before until `locksAt`.
 - At lock-in, core members who haven't answered lose their held slot and get
   `raid.core.released`; their slots fill. Tentative core members keep theirs.
-- After lock-in, a slot freed by a late decline or an officer's change fills automatically
-  until the raid starts. When it can't (only Tentatives or socials wait), officers get a
-  `slot_free` post (§6).
+- After lock-in, a slot freed by a late member decline fills automatically until the raid starts;
+  an officer or Raid Lead change leaves it open. When it can't (only Tentatives or socials wait),
+  officers get a `slot_free` post (§6).
 
 **Chosen role** (new, 713; decisions 1–11, Q1 to Q3, critique findings 1–4 and 6–8)
 - **What can be chosen** (decisions 1–2). Tank, Healer or DPS, the three roles a raid's slots
@@ -2032,17 +2032,16 @@ are in §13 Rendering, so the contract reads in one place.
    `confirm: true`). With **Manage sign-ups** on, officers or Raid Leads get **Move to stand-by** on each slot row
    with an answer and **Move to roster** on each stand-by row (anyone, Tentatives and socials too, even
    past the role's number). **Move to stand-by** opens "Move <name> to stand-by?" listing that role's
-   stand-by in line order, the first raider Accept preselected and tagged "Next in line" (no tag when
-   only Tentatives or socials wait): **Move to stand-by** sends `PATCH /api/raids/:id/signups/:userId`
-   with `{ standing: 'BENCH', replacementUserId }` for the chosen member (§7), and with nobody waiting
-   in that role it sends no `replacementUserId` and the slot opens for the next who accepts. For a core
+   stand-by in line order, with **Leave the spot open** selected by default; the first raider Accept
+   is tagged "Next in line" (no tag when only Tentatives or socials wait): **Move to stand-by** sends
+   `PATCH /api/raids/:id/signups/:userId` with `{ standing: 'BENCH', replacementUserId }` for the
+   chosen member, or no `replacementUserId` to leave the slot open. For a core
    member the window adds that their core slot with that character ends. **Cancel**, Escape and the
    backdrop write nothing. The approved design
    (https://github.com/robpaolella/bureaucracy-forever/issues/613) decides the details.
    **New (734):** with **Manage sign-ups** on, officers or Raid Leads also get **Remove** (a × at the row's end) on
    every row: roster, core "Not answered", stand-by and Absent. It opens "Remove <name> from this
-   raid?" saying which list they come off, that they give up their slot (and, before the start, that
-   a raider who accepted and waits on stand-by moves up if that frees one), that a core member's core slot ends for this raid only, how many loot
+   raid?" saying which list they come off, that their slot stays open, that a core member's core slot ends for this raid only, how many loot
    reserves are deleted, and that they aren't told. **Remove** sends `DELETE
    /api/raids/:id/signups/:userId` (§7); a refusal shows inside the window. **Keep them**, Escape and
    the backdrop write nothing. Unlike Add someone and the moves, which end with the raid, Remove lasts
@@ -2544,6 +2543,12 @@ the rows that exist. **Changed (731):** the tick creates unanswered `ROSTER` row
 unchanged and the bot needs no change.
 
 ## Contract follow-ups
+
+- **Officer-managed roster slots stay open (867):** Consumer:
+  `bureaucracy-forever-discord-bot`. File an issue titled **"Copy site wording: officer roster
+  changes leave stand-by slots open"** after this merges. It copies this contract word for word
+  only; the bot does not call the site routes that move, remove, withdraw, change or alter core
+  sign-ups, so there is no bot behaviour change. The add-on and helper do not consume this rule.
 
 - **Restored linked-night ping (834):** consumer `bureaucracy-forever-discord-bot` copies
   this changed contract word for word and updates core-ping wording in

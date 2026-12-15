@@ -102,14 +102,14 @@ describe.skipIf(process.env.CORE_LIST_INTEGRATION !== '1')('core-list edits on P
     expect(await row(1)).toMatchObject({ response: 'ABSENT', standing: 'ROSTER' });
   });
 
-  it('removing an unanswered core character frees its slot, which fills', async () => {
+  it('removing an unanswered core character frees its slot and leaves it open', async () => {
     await edit({ core: ['c1'] });
     // The held Healer slot sends 2's Accept to stand-by.
     await answer(2, { response: 'ACCEPT', standing: 'BENCH', characterId: 'c2', queuedAt: new Date() });
     expect((await edit({ core: [] })).status).toBe(200);
     expect(await core()).toEqual([]);
-    expect(await row(2)).toMatchObject({ standing: 'ROSTER' });
-    expect(await given()).toEqual([{ raidId, discordId: id(2), characterName: 'Sample Nc', role: 'healer', byOfficer: false }]);
+    expect(await row(2)).toMatchObject({ standing: 'BENCH' });
+    expect(await given()).toEqual([]);
   });
 
   it('removing a core member who accepted leaves them on the roster as an ordinary Accept', async () => {
@@ -120,14 +120,14 @@ describe.skipIf(process.env.CORE_LIST_INTEGRATION !== '1')('core-list edits on P
     expect(await core()).toEqual([]);
   });
 
-  it('removing a Tentative core member moves them to stand-by, warns, and fills the slot', async () => {
+  it('removing a Tentative core member moves them to stand-by, warns, and leaves the slot open', async () => {
     await answer(1, { response: 'TENTATIVE', standing: 'ROSTER', characterId: 'c1', queuedAt: new Date() });
     await edit({ core: ['c1'] });
     await answer(2, { response: 'ACCEPT', standing: 'BENCH', characterId: 'c2', queuedAt: new Date() });
     expect((await edit({ core: [] })).body.warnings).toEqual([{ kind: 'tentative_removed', characterId: 'c1', message: 'Sample 1 is Tentative. Removing Sample Nb moved them to stand-by.' }]);
     expect(await row(1)).toMatchObject({ response: 'TENTATIVE', standing: 'BENCH' });
-    expect(await row(2)).toMatchObject({ standing: 'ROSTER' });
-    expect(await given()).toEqual([{ raidId, discordId: id(2), characterName: 'Sample Nc', role: 'healer', byOfficer: false }]);
+    expect(await row(2)).toMatchObject({ standing: 'BENCH' });
+    expect(await given()).toEqual([]);
   });
 
   it('a raised role number and a new core character in one edit fill against the new core list', async () => {
@@ -144,8 +144,8 @@ describe.skipIf(process.env.CORE_LIST_INTEGRATION !== '1')('core-list edits on P
     await answer(2, { response: 'ACCEPT', standing: 'BENCH', characterId: 'c2', queuedAt: new Date() });
     expect((await edit({ core: ['alt1'] })).status).toBe(200);
     expect(await core()).toEqual([{ characterId: 'alt1', releasedAt: null, releaseReason: null }]);
-    // The Healer slot c1 held opens and fills; the Tank alt now holds the Tank slot.
-    expect(await row(2)).toMatchObject({ standing: 'ROSTER' });
+    // The Healer slot c1 held stays open; the Tank alt now holds the Tank slot.
+    expect(await row(2)).toMatchObject({ standing: 'BENCH' });
   });
 
   it('keeps an ended hold as it is while its character stays listed', async () => {

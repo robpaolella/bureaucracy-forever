@@ -77,7 +77,7 @@ describe.skipIf(process.env.OFFICER_CHANGE_INTEGRATION !== '1')('officer changes
   const over = async () => { const rows = await slotRows(db, 'raid'); return overBy({ tank: 1, healer: 1, dps: 1 }, heldSlots(await coreHolds(db, 'raid'), rows), rows); };
   const dm = (n: number, fields: Record<string, unknown>) => ({ raidId: 'raid', discordId: id(n), removedReserves: [], slotGiven: false, ...fields });
 
-  it('moves a Shaman healer to DPS with DPS full: keeps the slot over the number, the Healer slot fills, one DM', async () => {
+  it('moves a Shaman healer to DPS with DPS full: keeps the slot over the number and leaves the Healer slot open', async () => {
     await seed(1, { standing: 'ROSTER', queuedAt: at(100) });
     await seed(3, { standing: 'ROSTER', queuedAt: at(90) });
     await seed(2, { standing: 'BENCH', queuedAt: at(80) });
@@ -86,19 +86,19 @@ describe.skipIf(process.env.OFFICER_CHANGE_INTEGRATION !== '1')('officer changes
     expect(await row(1)).toMatchObject({ standing: 'ROSTER', chosenRole: 'DPS', response: 'ACCEPT', source: 'WEB', movedOffAt: null });
     expect((await row(1)).queuedAt!.getTime()).toBeGreaterThan(at(1).getTime());
     expect(await over()).toEqual({ tank: 0, healer: 0, dps: 1 });
-    expect(await row(2)).toMatchObject({ standing: 'ROSTER' });
-    expect(await jobs('raid.slot.given')).toEqual([{ raidId: 'raid', discordId: id(2), characterName: 'Paper Trail', role: 'healer', byOfficer: false }]);
+    expect(await row(2)).toMatchObject({ standing: 'BENCH' });
+    expect(await jobs('raid.slot.given')).toEqual([]);
     expect(await jobs('raid.signup.changed')).toEqual([dm(1, { characterId: 'c1', characterName: 'Ink Well', role: 'dps', place: 'roster' })]);
     expect(await jobs('raid.update')).toHaveLength(1);
   });
 
-  it('moves a stand-by Accept to a role with a free slot: the fill gives it, and the one DM says so', async () => {
+  it('moves a stand-by Accept to a role with a free slot and leaves it on stand-by', async () => {
     await seed(2, { standing: 'ROSTER', queuedAt: at(100) });
     await seed(1, { standing: 'BENCH', queuedAt: at(90) });
     expect((await officer(1, { role: 'dps' })).status).toBe(200);
-    expect(await row(1)).toMatchObject({ standing: 'ROSTER', chosenRole: 'DPS' });
+    expect(await row(1)).toMatchObject({ standing: 'BENCH', chosenRole: 'DPS' });
     expect(await jobs('raid.slot.given')).toEqual([]);
-    expect(await jobs('raid.signup.changed')).toEqual([dm(1, { characterId: 'c1', characterName: 'Ink Well', role: 'dps', place: 'roster', slotGiven: true })]);
+    expect(await jobs('raid.signup.changed')).toEqual([dm(1, { characterId: 'c1', characterName: 'Ink Well', role: 'dps', place: 'standby' })]);
   });
 
   it('moves a stand-by Accept into a full role: the new line, place reset, still on stand-by', async () => {
@@ -134,7 +134,7 @@ describe.skipIf(process.env.OFFICER_CHANGE_INTEGRATION !== '1')('officer changes
     // A slot holder keeps the slot the same way.
     expect((await officer(2, { characterId: 'c2', role: 'dps' })).status).toBe(200);
     expect(await row(2)).toMatchObject({ standing: 'ROSTER', chosenRole: 'DPS' });
-    expect(await row(1)).toMatchObject({ standing: 'ROSTER' });
+    expect(await row(1)).toMatchObject({ standing: 'BENCH' });
   });
 
   it('queues nothing for a no-op or a refusal', async () => {
@@ -159,8 +159,8 @@ describe.skipIf(process.env.OFFICER_CHANGE_INTEGRATION !== '1')('officer changes
     expect((await officer(1, { characterId: 'q1' })).status).toBe(200);
     expect(await db.raidCore.findFirstOrThrow({ where: { userId: 'u1' } })).toMatchObject({ releasedAt: expect.any(Date), releaseReason: 'SWITCHED' });
     expect(await row(1)).toMatchObject({ standing: 'ROSTER', response: 'TENTATIVE', characterId: 'q1' });
-    expect(await row(2)).toMatchObject({ standing: 'ROSTER' });
-    expect(await jobs('raid.officers.post')).toEqual([expect.objectContaining({ kind: 'core_slot', character: 'Ink Well', role: 'healer', reason: 'switched', outcome: 'filled' })]);
+    expect(await row(2)).toMatchObject({ standing: 'BENCH' });
+    expect(await jobs('raid.officers.post')).toEqual([expect.objectContaining({ kind: 'core_slot', character: 'Ink Well', role: 'healer', reason: 'switched', outcome: 'open' })]);
     expect(await jobs('raid.signup.changed')).toEqual([dm(1, { characterId: 'q1', characterName: 'Ink Quill', role: 'dps', place: 'roster' })]);
   });
 

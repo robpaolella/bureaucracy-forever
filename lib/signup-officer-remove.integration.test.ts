@@ -102,7 +102,7 @@ describe.skipIf(process.env.OFFICER_REMOVE_INTEGRATION !== '1')('officer removal
     for (const type of MEMBER_MESSAGES) expect(await jobs(type)).toEqual([]);
   };
 
-  it('removes an accepted slot holder: the slot goes to the next Accept on stand-by, the post refreshes, nobody is told about the removal', async () => {
+  it('removes an accepted slot holder: the slot stays open, the post refreshes, nobody is told about the removal', async () => {
     await elsewhere();
     await seed(1, { standing: 'ROSTER', response: 'ACCEPT', queuedAt: at(100) });
     await reserve(1);
@@ -113,9 +113,9 @@ describe.skipIf(process.env.OFFICER_REMOVE_INTEGRATION !== '1')('officer removal
     expect(await res.json()).toEqual({ raidId: 'raid', userId: 'u1', removed: true });
     await expectGone(1);
     await expectUntouchedElsewhere();
-    expect(await row(2)).toMatchObject({ standing: 'ROSTER' });
+    expect(await row(2)).toMatchObject({ standing: 'BENCH' });
     expect(await row(3)).toMatchObject({ standing: 'BENCH' });
-    expect(await jobs('raid.slot.given')).toEqual([{ raidId: 'raid', discordId: id(2), characterName: 'Sample2', role: 'healer', byOfficer: false }]);
+    expect(await jobs('raid.slot.given')).toEqual([]);
     expect(await jobs('raid.update')).toEqual([{ raidId: 'raid' }]);
     await expectNobodyTold();
   });
@@ -128,8 +128,8 @@ describe.skipIf(process.env.OFFICER_REMOVE_INTEGRATION !== '1')('officer removal
     await reserve(2);
     for (const n of [1, 2, 3, 4]) expect(await (await remove(n)).json()).toMatchObject({ removed: true });
     for (const n of [1, 2, 3, 4]) await expectGone(n);
-    // Removing 1 gave the slot to 2, who was then removed too; 3 is a Tentative, never moved in.
-    expect((await jobs('raid.slot.given')).map((j) => (j as { discordId: string }).discordId)).toEqual([id(2)]);
+    // Every officer removal leaves the slot open.
+    expect((await jobs('raid.slot.given')).map((j) => (j as { discordId: string }).discordId)).toEqual([]);
     expect(await jobs('raid.update')).toHaveLength(4);
     expect(await db.signup.count({ where: { raidId: 'raid' } })).toBe(0);
     await expectNobodyTold();
@@ -142,8 +142,8 @@ describe.skipIf(process.env.OFFICER_REMOVE_INTEGRATION !== '1')('officer removal
     expect(await (await remove(1)).json()).toMatchObject({ removed: true });
     await expectGone(1);
     await expectUntouchedElsewhere();
-    expect(await row(2)).toMatchObject({ standing: 'ROSTER' });
-    expect(await jobs('raid.officers.post')).toEqual([expect.objectContaining({ kind: 'core_slot', character: 'Sample1', role: 'healer', reason: 'removed', outcome: 'filled', filledBy: { character: 'Sample2', name: 'Sample 2', byOfficer: false } })]);
+    expect(await row(2)).toMatchObject({ standing: 'BENCH' });
+    expect(await jobs('raid.officers.post')).toEqual([expect.objectContaining({ kind: 'core_slot', character: 'Sample1', role: 'healer', reason: 'removed', outcome: 'open' })]);
     await expectNobodyTold();
 
     // With the tick's unanswered row.
