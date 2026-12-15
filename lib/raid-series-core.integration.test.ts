@@ -152,7 +152,7 @@ describe.skipIf(process.env.RAID_SERIES_CORE_INTEGRATION !== '1')('series core l
     expect(await seriesList()).toEqual(['c2']);
   });
 
-  it('applies the core-list rules on each raid: an unanswered character removed frees its slot, a Tentative one goes to stand-by', async () => {
+  it('applies the core-list rules on each raid: removed holds leave slots open and a Tentative goes to stand-by', async () => {
     // r2: c1 holds the Healer slot unanswered and u2 waits. r4: u1 is Tentative with c1, in the slot, and u2 waits.
     await answer(raidIds[1], 2, { response: 'ACCEPT', standing: 'BENCH', characterId: 'c2', queuedAt: new Date() });
     await answer(raidIds[3], 1, { response: 'TENTATIVE', standing: 'ROSTER', characterId: 'c1', queuedAt: new Date() });
@@ -160,10 +160,10 @@ describe.skipIf(process.env.RAID_SERIES_CORE_INTEGRATION !== '1')('series core l
     const res = await editRaid(1, { core: [], coreScope: 'future' });
     expect(res.status).toBe(200);
     expect(res.body.warnings).toContainEqual(expect.objectContaining({ kind: 'tentative_removed', characterId: 'c1' }));
-    expect(await row(raidIds[1], 2)).toMatchObject({ standing: 'ROSTER' });
+    expect(await row(raidIds[1], 2)).toMatchObject({ standing: 'BENCH' });
     expect(await row(raidIds[3], 1)).toMatchObject({ response: 'TENTATIVE', standing: 'BENCH' });
-    expect(await row(raidIds[3], 2)).toMatchObject({ standing: 'ROSTER' });
-    expect(await db.outboxJob.count({ where: { type: 'raid.slot.given' } })).toBe(2);
+    expect(await row(raidIds[3], 2)).toMatchObject({ standing: 'BENCH' });
+    expect(await db.outboxJob.count({ where: { type: 'raid.slot.given' } })).toBe(0);
   });
 
   it('a raid cancelled while the edit runs is left alone', async () => {
