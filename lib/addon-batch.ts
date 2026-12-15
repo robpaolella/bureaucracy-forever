@@ -1,5 +1,5 @@
 import 'server-only';
-import { canStoredUserAccessOfficerArea } from '@/lib/raid-lead';
+import { storedUserHasOfficerAccess } from '@/lib/raid-lead';
 
 import { db } from '@/lib/db';
 import type { LootOperationType, Prisma } from '@/lib/generated/prisma/client';
@@ -233,9 +233,8 @@ async function loadNames(tx: Tx, templateId: string | null, operations: Operatio
     .flatMap((op) => (op.type === 'award' ? [op] : op.type === 'replace' ? [op.award] : []));
   const wanted = [...new Set(awards.flatMap((a) => (a.char ? [a.char, a.sender] : [a.sender])))];
   const bosses = templateId ? await tx.lootBoss.findMany({ where: { templateId }, select: { id: true, name: true } }) : [];
-  const found = await tx.character.findMany({ where: { name: { in: wanted } }, select: { id: true, name: true, userId: true, user: { select: { discordId: true } } } });
-  const access = new Map(await Promise.all([...new Set(found.map((c) => c.user.discordId))].map(async (id) => [id, await canStoredUserAccessOfficerArea(id)] as const)));
-  const characters = found.map(({ user, ...c }) => ({ ...c, officer: access.get(user.discordId) === true }));
+  const found = await tx.character.findMany({ where: { name: { in: wanted } }, select: { id: true, name: true, userId: true, user: { select: { role: true, rank: true, inGuild: true } } } });
+  const characters = found.map(({ user, ...c }) => ({ ...c, officer: storedUserHasOfficerAccess(user) }));
   const users = await tx.user.findMany({ where: { id: { in: awards.flatMap((a) => (a.user ? [a.user] : [])) } }, select: { id: true } });
   return { bosses: new Map(bosses.map((b) => [b.id, b.name])), characters: new Map(characters.map((c) => [c.name, c])), users: new Set(users.map((u) => u.id)) };
 }

@@ -18,9 +18,10 @@ messages (officers' sync and the loot session), boss attribution and copy-out te
 
 Words: **site** is this app; **add-on** runs inside the game; **helper** runs on an
 officer's computer and moves data between the two; **officer** is a member whose Discord
-roles give officer access (`lib/auth/roles.ts`), **or** an in-guild Raid Lead whose stored
-role is `MEMBER` and rank is `RAID_LEAD`, while `DISCORD_ROLE_RAID_LEAD` is configured
-(`lib/raid-lead.ts`). In this contract, "officer" includes those Raid Leads for loot access;
+roles give officer access (`lib/auth/roles.ts`), **or** an in-guild Raid Lead with member
+access and stored rank `RAID_LEAD`, while `DISCORD_ROLE_RAID_LEAD` is configured
+(`lib/raid-lead.ts`). Pages and key management use the session's member role;
+keys, uploaded senders and snapshots check the stored `MEMBER` role. In this contract, "officer" includes those Raid Leads for loot access;
 it does not promote their stored role or their Discord role. Times are UTC, written as Unix seconds
 in the add-on's data and in the helper API. The site shows guild time.
 
@@ -794,8 +795,7 @@ the failed-authentication limit (`429`), the body size (`413` `too-large`), the 
 
 ### 7.2 Authentication and trust
 
-- **Per-officer helper keys.** An officer or eligible Raid Lead creates a key on the site (a page for both,
-  built in a later task). It is shown once, is `bfh_` plus 32 random bytes in base64url,
+- **Per-officer helper keys.** An officer or eligible Raid Lead creates a key on the site (the In-game addon page at `/officers/addon`). It is shown once, is `bfh_` plus 32 random bytes in base64url,
   and the site stores only its SHA-256 hash with the officer's user id, a label, the
   creation time and the last use. An officer can have several and revoke any.
 - Sent as `Authorization: Bearer bfh_...`. Unlike the bot's bearer secret (shared by one

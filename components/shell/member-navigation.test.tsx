@@ -32,7 +32,7 @@ it.each([
     for (const path of ['applications', 'availability', 'needs', 'raids', 'roster', 'loot']) {
       expect(html.includes(`href="/officers/${path}"`)).toBe(shown);
     }
-    expect(html.includes('href="/officers/addon"')).toBe(role === 'officer');
+    expect(html.includes('href="/officers/addon"')).toBe(shown);
   }
 });
 

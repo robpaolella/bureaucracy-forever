@@ -16,11 +16,16 @@ export async function canAccessOfficerArea(session: Pick<Session, 'role' | 'disc
   return isRaidLead(user);
 }
 
+/** Apply stored authority to a freshly selected row, including one read within a transaction. */
+export function storedUserHasOfficerAccess(user: (RosterRank & { role: string }) | null): boolean {
+  if (user?.role === 'OFFICER') return true;
+  return user?.role === 'MEMBER' && isRaidLead(user);
+}
+
 /** For helper keys and bot callers: reread role and rank rather than trusting an earlier row. */
 export async function canStoredUserAccessOfficerArea(discordId: string): Promise<boolean> {
   const user = await db.user.findUnique({ where: { discordId }, select: { role: true, rank: true, inGuild: true } });
-  if (user?.role === 'OFFICER') return true;
-  return user?.role === 'MEMBER' && isRaidLead(user);
+  return storedUserHasOfficerAccess(user);
 }
 
 export const canScheduleRaids = canAccessOfficerArea;
