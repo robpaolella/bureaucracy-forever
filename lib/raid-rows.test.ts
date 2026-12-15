@@ -55,6 +55,34 @@ describe('buildRaidRows', () => {
   });
 });
 
+describe('row names', () => {
+  it("names a row by the signup's character, with the Discord name kept for the line under it", () => {
+    const alt = char('c20', 'Zed Alt', 'TANK');
+    const [row] = buildRaidRows({ signups: [signup('s20', 'zed', { character: alt, main: char('c21', 'Zed Main', 'MELEE') })], core: [] }, false, [], now);
+    expect(row).toMatchObject({ name: 'Zed Alt', character: 'Zed Alt', discordName: 'zed' });
+  });
+
+  it('names a core row by the core character', () => {
+    const [row] = buildRaidRows({ signups: [], core: [core('dee', char('c11', 'Dee Holt', 'HEALER', 'PRIEST'))] }, false, [], now);
+    expect(row).toMatchObject({ name: 'Dee Holt', discordName: 'dee', held: true });
+  });
+
+  it('names a member who has not answered by their main, and a deleted bringing character falls back to the main', () => {
+    const rows = buildRaidRows({ signups: [signup('s30', 'jo', { response: null, main: char('c9', 'Jo Reed', 'TANK') }), signup('s31', 'al', { character: null, main: char('c32', 'Al Main', 'TANK') })], core: [] }, false, [], now);
+    expect(rows.map((r) => [r.name, r.discordName])).toEqual([['Jo Reed', 'jo'], ['Al Main', 'al']]);
+  });
+
+  it('names a member with no character by their Discord name', () => {
+    const [row] = buildRaidRows({ signups: [signup('s40', 'ivy')], core: [] }, false, [], now);
+    expect(row).toMatchObject({ name: 'ivy', character: null });
+  });
+
+  it('names who set a row by their main, else their Discord name', () => {
+    const rows = buildRaidRows({ signups: [signup('s50', 'a', { setBy: { discordName: 'boss', characters: [{ name: 'Boss Main' }] } }), signup('s51', 'b', { setBy: { discordName: 'boss2', characters: [] } })], core: [] }, false, [], now);
+    expect(rows.map((r) => r.setBy)).toEqual(['Boss Main', 'boss2']);
+  });
+});
+
 describe('rosterLists', () => {
   it('lists exactly the roster and stand-by people, in the page’s order', () => {
     const { roster, standby } = rosterLists(buildRaidRows(raid, false, [], now));

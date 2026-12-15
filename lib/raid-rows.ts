@@ -26,7 +26,7 @@ export type RowSignup = {
   updatedAt: Date;
   character: RowCharacter | null;
   user: { discordName: string; rank: DetailRow['rank']; characters: readonly RowCharacter[] };
-  setBy: { discordName: string } | null;
+  setBy: { discordName: string; characters?: readonly { name: string }[] } | null;
 };
 
 export type RowCore = { userId: string; characterId: string; releasedAt: Date | null; character: RowCharacter; user: { discordName: string } };
@@ -47,7 +47,8 @@ export function buildRaidRows(raid: { signups: readonly RowSignup[]; core: reado
       signupId: s.id,
       characterId: main?.id ?? null,
       characters: rowCharacters(changeOpen, changeCharacters.filter((c) => c.userId === s.userId)),
-      name: s.user.discordName,
+      name: main?.name ?? s.user.discordName,
+      discordName: s.user.discordName,
       character: main?.name ?? null,
       wowClass: (main?.class.toLowerCase() as WowClass | undefined) ?? null,
       spec: main?.spec ?? null,
@@ -60,7 +61,7 @@ export function buildRaidRows(raid: { signups: readonly RowSignup[]; core: reado
       attended: s.attended,
       source: s.source.toLowerCase() as 'web' | 'discord',
       reason: s.reason,
-      setBy: s.setBy?.discordName ?? null,
+      setBy: s.setBy ? (s.setBy.characters?.[0]?.name ?? s.setBy.discordName) : null,
       updatedAt: s.updatedAt.toISOString(),
       rank: s.user.rank,
       queuedAt: s.queuedAt?.toISOString() ?? null,
@@ -75,7 +76,7 @@ export function buildRaidRows(raid: { signups: readonly RowSignup[]; core: reado
     if (signed.has(c.userId) || c.releasedAt !== null) continue;
     const { character: ch } = c;
     rows.push({
-      userId: c.userId, name: c.user.discordName, character: ch.name, wowClass: ch.class.toLowerCase() as WowClass, spec: ch.spec, role: characterSlotRole(ch.raidRole.toLowerCase() as Role),
+      userId: c.userId, name: ch.name, discordName: c.user.discordName, character: ch.name, wowClass: ch.class.toLowerCase() as WowClass, spec: ch.spec, role: characterSlotRole(ch.raidRole.toLowerCase() as Role),
       level: freshLevel(ch), standing: 'ROSTER', response: null, attended: null, source: 'web', reason: null, setBy: null, updatedAt: now.toISOString(), rank: null, queuedAt: null, core: true, held: true,
     });
   }

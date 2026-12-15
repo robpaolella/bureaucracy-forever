@@ -2,7 +2,7 @@
 
 import { useRouter } from 'next/navigation';
 import { useId, useState } from 'react';
-import { Button, ClassAvatar, FIELD_LABEL, Modal, Tag, useToast } from '@/components/ui';
+import { Button, ClassAvatar, DiscordName, FIELD_LABEL, Modal, Tag, useToast } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { CLASS_COLORS, COMPOSITION_LABELS, type CompositionRole } from '@/lib/design/class-colors';
 import type { DetailRow } from '@/lib/raid-detail';
@@ -86,7 +86,7 @@ export function MoveToStandbyButton({ raidId, row, role, choices, next }: Props)
         }
       >
         <div className="flex flex-col gap-4">
-          {row.core && row.character && <p>{MOVE_OFF.coreEnds(row.name, row.character)}</p>}
+          {row.core && row.character && <p>{MOVE_OFF.coreEnds(row.name)}</p>}
           {choices.length === 0 ? (
             <p>{MOVE_OFF.nobody(CORE_PICKER.roles[role].plural, label)}</p>
           ) : (
@@ -103,7 +103,8 @@ export function MoveToStandbyButton({ raidId, row, role, choices, next }: Props)
                   <span className="flex min-w-0 flex-1 flex-col">
                     <span className="text-[15px] font-semibold [overflow-wrap:anywhere]" style={{ color: c.wowClass ? CLASS_COLORS[c.wowClass].onInk : undefined }}>{c.name}</span>
                     <span className="text-small text-fg-3 [overflow-wrap:anywhere]">
-                      {[c.character, c.response ? ANSWER_LABEL[c.response] : '', c.rank === 'SOCIAL' ? MOVE_OFF.social : ''].filter(Boolean).join(' · ')}
+                      {c.character && <><DiscordName name={c.discordName} />{(c.response || c.rank === 'SOCIAL') && ' · '}</>}
+                      {[c.response ? ANSWER_LABEL[c.response] : '', c.rank === 'SOCIAL' ? MOVE_OFF.social : ''].filter(Boolean).join(' · ')}
                     </span>
                   </span>
                   {c.userId === next && <Tag>{MOVE_OFF.next}</Tag>}

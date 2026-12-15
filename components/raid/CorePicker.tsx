@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useId, useRef, useState } from 'react';
-import { Button, ClassAvatar, CONTROL, FIELD_LABEL, StatusPill } from '@/components/ui';
+import { Button, ClassAvatar, CONTROL, DiscordName, FIELD_LABEL, StatusPill } from '@/components/ui';
 import { CORE_PICKER } from '@/content/calendar';
 import type { CoreNote, CoreOption } from '@/lib/core-options';
 import { cn } from '@/lib/cn';
@@ -210,7 +210,7 @@ function RoleWindow({ role, options, picked, onChange, slots, onClose }: WindowP
                           {o.name}
                         </span>
                         <span className="text-small text-fg-3 [overflow-wrap:anywhere]">
-                          {o.member} · {CLASS_COLORS[o.wowClass].label} {o.spec}
+                          <DiscordName name={o.member} /> · {CLASS_COLORS[o.wowClass].label} {o.spec}
                           {o.rank !== 'raider' && ` · ${CORE_PICKER.ranks[o.rank]}`}
                           {other && ` · ${CORE_PICKER.otherPicked(other.name, CORE_PICKER.roles[compositionRole(other.role)].singular)}`}
                         </span>

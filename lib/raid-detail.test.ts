@@ -5,6 +5,7 @@ import { signupRole } from './signup-slots';
 const row = (over: Partial<DetailRow>): DetailRow => ({
   userId: over.name ?? 'u',
   name: 'Redtape',
+  discordName: 'redtape_dc',
   character: 'Redtape',
   wowClass: 'warrior',
   spec: 'Protection',
@@ -325,7 +326,16 @@ describe('addableMembers', () => {
 
   it('offers members on none of the lists by name with their rank, and leaves out anyone who answered or holds a core slot', () => {
     const rows = [{ userId: 'n', response: 'absent' as const, held: false }, { userId: 'h', response: null, held: true }];
-    expect(addableMembers(members, rows)).toEqual([{ id: 'a', name: 'Amy', rank: 'Raider' }, { id: 'q', name: 'Quiet', rank: 'Raider' }, { id: 'z', name: 'Zed', rank: 'Trial' }]);
+    expect(addableMembers(members, rows)).toEqual([{ id: 'a', name: 'Amy', discordName: null, rank: 'Raider' }, { id: 'q', name: 'Quiet', discordName: null, rank: 'Raider' }, { id: 'z', name: 'Zed', discordName: null, rank: 'Trial' }]);
+  });
+
+  it('names a member by their main, keeps the Discord name beside it, and sorts by the shown name', () => {
+    const withMains = [{ id: 'z', discordName: 'Aaron', rank: 'RAIDER', characters: [{ name: 'Zug Zug' }] }, { id: 'b', discordName: 'Beth', rank: 'RAIDER', characters: [] }, { id: 'm', discordName: 'Zed', rank: 'RAIDER', characters: [{ name: 'Mira Vale' }] }];
+    expect(addableMembers(withMains, [])).toEqual([
+      { id: 'b', name: 'Beth', discordName: null, rank: 'Raider' },
+      { id: 'm', name: 'Mira Vale', discordName: 'Zed', rank: 'Raider' },
+      { id: 'z', name: 'Zug Zug', discordName: 'Aaron', rank: 'Raider' },
+    ]);
   });
 
   it('still offers a member whose only row is unanswered and not held (a released core member)', () => {
