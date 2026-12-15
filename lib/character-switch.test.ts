@@ -5,7 +5,7 @@ const h = vi.hoisted(() => {
   const row = { id: 's', userId: 'member', standing: 'ROSTER', response: 'ABSENT', queuedAt: null, movedOffAt: null, character: { name: 'Alt', raidRole: 'HEALER' }, user: { discordId: 'member', rank: 'RAIDER', inGuild: true, characters: [] } };
   const tx = {
     $executeRaw: vi.fn(),
-    raid: { findUniqueOrThrow: vi.fn(async () => ({ id: 'raid', requirements: { tank: 0, healer: 1, dps: 0 }, startsAt: new Date('2099-01-01'), status: 'SCHEDULED', cancelledAt: null })) },
+    raid: { findUniqueOrThrow: vi.fn(async () => ({ id: 'raid', requirements: { tank: 0, healer: 1, dps: 0 }, startsAt: new Date('2099-01-01'), status: 'SCHEDULED', cancelledAt: null, standbyAllowed: true })) },
     signup: { findUnique: vi.fn(), upsert: vi.fn(), findMany: vi.fn(async () => [{ ...row, response: 'ACCEPT' }]), update: vi.fn() },
     user: { findUniqueOrThrow: vi.fn(), update: vi.fn() },
     character: { findFirst: vi.fn() },
