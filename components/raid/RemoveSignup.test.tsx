@@ -18,6 +18,11 @@ const row = (name: string, over: Partial<DetailRow> = {}): DetailRow => ({
   response: 'accept', attended: null, source: 'web', reason: null, setBy: null, updatedAt: '2030-01-01T00:00:00Z', rank: 'RAIDER', ...over,
 });
 const ahead: RemoveInfo = { started: false, reserves: {} };
+const linked = { id: 'other', name: 'Other', startsAt: '2030-01-03T04:00:00Z', durationMin: 180, cancelled: false, night: 'follow_up' as const };
+const bothResults = [
+  { name: 'First', startsAt: '2030-01-01T04:00:00Z', outcome: 'saved' as const, message: null, place: null, role: null },
+  { name: 'Second', startsAt: '2030-01-03T04:00:00Z', outcome: 'saved' as const, message: null, place: null, role: null },
+];
 const QUIET = "They aren't told. They can answer again, or you can add them back with Add someone.";
 // Conditional: a role over its number frees no slot, and Tentatives, socials and moved-off members never move up by themselves.
 const MOVES_UP = 'If that frees a Healer slot and a raider who accepted is waiting on stand-by, the first one moves up and gets a message.';
@@ -66,7 +71,7 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
 
 describe('RemoveSignup', () => {
-  const render = (r = row('notary')) => act(async () => root.render(<ToastHost><RemoveSignup raidId="r" row={r} info={ahead} /></ToastHost>));
+  const render = (r = row('notary'), info = ahead, partner = null as typeof linked | null) => act(async () => root.render(<ToastHost><RemoveSignup raidId="r" row={r} info={info} linked={partner} startsAt={partner ? '2030-01-01T04:00:00Z' : undefined} /></ToastHost>));
   const open = () => act(async () => removeButtons()[0].click());
 
   it('opens a window naming the member, and Remove sends the DELETE and refreshes', async () => {
@@ -85,6 +90,34 @@ describe('RemoveSignup', () => {
     expect(refresh).toHaveBeenCalled();
   });
 
+  it('defaults to both nights, can remove this night only, and reports a skipped partner', async () => {
+    fetchMock.mockResolvedValue({ ok: true, json: async () => ({ results: [bothResults[0], { ...bothResults[1], outcome: 'skipped', message: 'it was cancelled while this window was open.' }] }) });
+    await render(row('notary'), { ...ahead, otherNightMembers: { 'u-notary': true } }, linked);
+    await open();
+    expect(dialog().textContent).toContain('Remove them from');
+    expect(dialog().textContent).toContain('Both nights');
+    await act(async () => inDialog('Remove').click());
+    expect(fetchMock).toHaveBeenCalledWith('/api/raids/r/signups/u-notary?bothNights=true', { method: 'DELETE', credentials: 'same-origin' });
+    expect(host.textContent).toContain('notary removed from Monday');
+    expect(host.textContent).toContain("Wednesday wasn't changed: it was cancelled while this window was open.");
+
+    await render(row('notary'), { ...ahead, otherNightMembers: { 'u-notary': true } }, linked);
+    await open();
+    await act(async () => [...dialog().querySelectorAll<HTMLInputElement>('input')].find((input) => input.parentElement?.textContent?.includes('This night only'))!.click());
+    await act(async () => inDialog('Remove').click());
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/raids/r/signups/u-notary', { method: 'DELETE', credentials: 'same-origin' });
+  });
+
+  it('does not offer a choice when the member is not on the partner, or when the raid is unlinked', async () => {
+    await render(row('notary'), ahead, linked);
+    await open();
+    expect(dialog().textContent).toContain("They haven't signed up for Wednesday, Jan 2, so only this night changes.");
+    expect(dialog().textContent).not.toContain('Both nights');
+    await render();
+    await open();
+    expect(dialog().textContent).not.toContain('Remove them from');
+  });
+
   it("shows the server's refusal inside the window and keeps it open, changing nothing on the page", async () => {
     fetchMock.mockResolvedValue({ ok: false, json: async () => ({ error: 'This raid is over.' }) });
     await render();
@@ -93,6 +126,50 @@ describe('RemoveSignup', () => {
     expect(dialog().open).toBe(true);
     expect(dialog().querySelector('[role="alert"]')?.textContent).toBe('This raid is over.');
     expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['saved', 'saved', 'notary removed from both nights', null, 'bg-ok'],
+    ['saved', 'unchanged', 'notary removed from Monday', 'Wednesday: already off the list.', 'bg-ok'],
+    ['unchanged', 'skipped', 'notary was already removed from Monday', "Wednesday wasn't changed: it was cancelled.", 'bg-ok'],
+    ['skipped', 'unchanged', 'notary was already removed from Wednesday', "Monday wasn't changed: it was cancelled.", 'bg-ok'],
+  ] as const)('reports %s + %s accurately', async (first, second, title, detail, tone) => {
+    fetchMock.mockResolvedValue({ ok: true, json: async () => ({ results: bothResults.map((result, i) => ({ ...result, outcome: i === 0 ? first : second, message: 'it was cancelled.' })) }) });
+    await render(row('notary'), { ...ahead, otherNightMembers: { 'u-notary': true } }, linked);
+    await open();
+    expect(dialog().querySelector<HTMLInputElement>('input')?.checked).toBe(true);
+    await act(async () => inDialog('Remove').click());
+    const status = host.querySelector('[role="status"]')!;
+    expect(status.textContent).toBe(title + (detail ?? ''));
+    expect(status.querySelector('span[aria-hidden]')?.className).toContain(tone);
+  });
+
+  it.each([400, 404])('keeps the linked window open with the %s reply’s message', async (status) => {
+    const error = status === 400 ? 'This raid is no longer linked. Remove them from this night only.' : 'Member not found.';
+    fetchMock.mockResolvedValue({ ok: false, status, json: async () => ({ error }) });
+    await render(row('notary'), { ...ahead, otherNightMembers: { 'u-notary': true } }, linked);
+    await open();
+    await act(async () => inDialog('Remove').click());
+    expect(dialog().open).toBe(true);
+    expect(dialog().querySelector('[role="alert"]')?.textContent).toBe(error);
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it('calls unchanged a success and both skipped a stop', async () => {
+    fetchMock.mockResolvedValue({ ok: true, json: async () => ({ results: bothResults.map((result) => ({ ...result, outcome: 'unchanged' })) }) });
+    await render(row('notary'), { ...ahead, otherNightMembers: { 'u-notary': true } }, linked);
+    await open();
+    await act(async () => inDialog('Remove').click());
+    expect(host.textContent).toContain('notary was already removed');
+    expect(host.textContent).toContain('Monday: already off the list.');
+    expect(host.querySelector('[role="status"] span[aria-hidden]')?.className).toContain('bg-ok');
+
+    fetchMock.mockResolvedValue({ ok: true, json: async () => ({ results: bothResults.map((result) => ({ ...result, outcome: 'skipped', message: 'it was cancelled.' })) }) });
+    await render(row('notary'), { ...ahead, otherNightMembers: { 'u-notary': true } }, linked);
+    await open();
+    await act(async () => inDialog('Remove').click());
+    expect(host.textContent).toContain("Couldn't remove notary");
+    expect(host.querySelector('[role="status"] span[aria-hidden]')?.className).toContain('bg-stop');
   });
 
   it('says "Couldn\'t save that" when the request fails, and Keep them closes without sending', async () => {

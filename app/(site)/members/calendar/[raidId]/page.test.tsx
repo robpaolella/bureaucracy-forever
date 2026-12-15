@@ -1,13 +1,20 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ session: null as null | { discordId: string; role: string }, raid: vi.fn(), user: vi.fn(), characters: vi.fn(), reserves: vi.fn() }));
+const mocks = vi.hoisted(() => ({ session: null as null | { discordId: string; role: string }, raid: vi.fn(), user: vi.fn(), characters: vi.fn(), reserves: vi.fn(), roster: vi.fn() }));
 class NotFound extends Error {}
 vi.mock('next/navigation', () => ({ notFound: () => { throw new NotFound(); }, useRouter: () => ({ refresh: vi.fn(), replace: vi.fn() }) }));
 vi.mock('@/components/time/useViewerTimeZone', () => ({ useViewerTimeZone: () => null }));
 vi.mock('@/lib/session', () => ({ getSession: async () => mocks.session }));
 vi.mock('@/lib/db', () => ({ db: { raid: { findUnique: mocks.raid }, user: { findUnique: mocks.user, findMany: async () => [] }, character: { findMany: mocks.characters }, reserve: { groupBy: mocks.reserves } } }));
 vi.mock('@/lib/raid-cards', () => ({ loadActiveTemplates: async () => [] }));
+vi.mock('@/components/raid/RosterByRole', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@/components/raid/RosterByRole')>();
+  return { ...original, RosterByRole: (props: Parameters<typeof original.RosterByRole>[0]) => {
+    mocks.roster(props);
+    return <original.RosterByRole {...props} />;
+  } };
+});
 import RaidDetailPage, { generateMetadata } from './page';
 
 const params = () => Promise.resolve({ raidId: 'raid-1' });
@@ -262,6 +269,27 @@ it('has no No response list: a member with no answer and no core slot is not lis
 });
 
 describe('officers\' Remove lasts until the raid is marked done (#734)', () => {
+  it('loads a linked partner’s sign-ups and active core entries for Remove, but never for an unlinked raid', async () => {
+    viewer(9, 'officer');
+    const paired = pageRaid({ followUp: { id: 'raid-2', name: 'Onyxia — Wed Jan 2', startsAt: new Date('2099-01-03T04:00:00Z'), durationMin: 180, cancelledAt: null }, signups: [signup(1)] });
+    mocks.raid.mockResolvedValueOnce(paired).mockResolvedValueOnce({ signups: [{ userId: 'u1' }], core: [{ userId: 'u2' }] });
+    await render();
+    expect(mocks.raid).toHaveBeenLastCalledWith({
+      where: { id: 'raid-2' },
+      select: {
+        signups: { select: { userId: true } },
+        core: { where: { releasedAt: null }, select: { userId: true } },
+      },
+    });
+
+    expect(mocks.roster.mock.lastCall?.[0].remove.otherNightMembers).toEqual({ u1: true, u2: true });
+
+    mocks.raid.mockClear();
+    mocks.raid.mockResolvedValue(pageRaid({ signups: [signup(1)] }));
+    await render();
+    expect(mocks.raid).toHaveBeenCalledOnce();
+  });
+
   // Ended (start plus 180 minutes is past), not yet marked done by the tick.
   const started = { startsAt: new Date(Date.now() - 4 * 3_600_000), locksAt: new Date(Date.now() - 6 * 3_600_000), status: 'LOCKED' };
   it('offers Manage sign-ups after the raid ends and reads the reserve counts', async () => {
