@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { linkedNight, raidLinkError, raidWeekReset } from './raid-link';
+import { linkedNight, raidLinkError, raidLinkEditError, raidWeekReset } from './raid-link';
 import { GUILD_TIMEZONE } from './config';
 import { zonedParts, zonedTimeToUtc } from './time';
 
@@ -33,6 +33,19 @@ describe('linked raid week and order', () => {
   });
   it('formats an end after midnight on the guild clock', () => {
     expect(raidLinkError(first(guild(2026, 12, 15, 23)), { startsAt: guild(2026, 12, 16, 1) })).toMatch(/\(2:00 AM guild time\)/);
+  });
+});
+describe('linked edit wording', () => {
+  it('names the follow-up start when editing the first night, and its end when editing the follow-up', () => {
+    const a = first(guild(2026, 12, 17, 19), 120), b = { startsAt: guild(2026, 12, 17) };
+    expect(raidLinkEditError(a, b, false, false)).toBe('This night has to end before the follow-up night starts (Thursday, Dec 17, 8:00 PM guild time).');
+    expect(raidLinkEditError(a, b, true, false)).toBe('The follow-up night has to start after the first night ends (9:00 PM guild time).');
+  });
+  it('uses edit-only week wording and leaves a legacy week alone for a length edit', () => {
+    const a = first(guild(2026, 12, 21)), b = { startsAt: guild(2026, 12, 23) };
+    expect(raidLinkEditError(a, b, true, true)).toBe('Both nights have to be in the same raid week. Raids reset Tuesday, Dec 22 at 7:00 AM guild time.');
+    expect(raidLinkEditError(a, b, true, false)).toBeNull();
+    expect(raidLinkError(a, b)).toMatch(/^The follow-up night has to be in the same raid week/);
   });
 });
 describe('linked card/detail projection', () => {
