@@ -224,6 +224,68 @@ describe('RaidForm title addition', () => {
   });
 });
 
+describe('RaidForm follow-up night', () => {
+  const ready = { ...initial, templateId: 'mc' };
+  const add = () => [...host.querySelectorAll('button')].find((button) => button.textContent === 'Add a follow-up night')!;
+  const followFields = () => [...host.querySelectorAll<HTMLInputElement>('fieldset input[type=date], fieldset input[type=time]')].slice(-2);
+
+  it('defaults to two guild-calendar days later at the same time, sends it, and removes it again', async () => {
+    await render([mc], { initial: ready });
+    await act(async () => add().click());
+    const [date, time] = followFields();
+    expect([date.value, time.value]).toEqual(['2099-01-03', ready.time]);
+    await submit();
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ followUp: { date: '2099-01-03', time: ready.time } }));
+    await act(async () => [...host.querySelectorAll('button')].find((button) => button.textContent === 'Remove')!.click());
+    await submit();
+    expect((onSubmit.mock.calls as unknown[][]).at(-1)?.[0]).not.toHaveProperty('followUp');
+  });
+
+  it('does not show while editing an existing raid', async () => {
+    await render([mc], { initial: ready, raidId: 'r1' });
+    expect(host.textContent).not.toContain('Add a follow-up night');
+  });
+
+  it('refuses an early or another-week follow-up before sending and marks both fields invalid', async () => {
+    await render([mc], { initial: ready });
+    await act(async () => add().click());
+    const [date, time] = followFields();
+    await change(date, '2099-01-01');
+    await change(time, '19:00');
+    await submit();
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(host.textContent).toContain('The follow-up night has to start after the first night ends');
+    expect([date.getAttribute('aria-invalid'), time.getAttribute('aria-invalid')]).toEqual(['true', 'true']);
+    await change(date, '2099-01-06');
+    await change(time, '19:00');
+    await submit();
+    expect(host.textContent).toContain('The follow-up night has to be in the same raid week');
+  });
+
+  it('refuses a cleared follow-up date before sending', async () => {
+    await render([mc], { initial: ready });
+    await act(async () => add().click());
+    const [date, time] = followFields();
+    await change(date, '');
+    await submit();
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(host.textContent).toContain('Pick a date and a start time.');
+    expect([date.getAttribute('aria-invalid'), time.getAttribute('aria-invalid')]).toEqual(['true', 'true']);
+  });
+
+  it('keeps follow-up route refusals in its box and other route refusals in the form error', async () => {
+    onSubmit.mockResolvedValueOnce('The follow-up night has to be in the same raid week.' as never).mockResolvedValueOnce('Pick a raid template.' as never);
+    await render([mc], { initial: ready });
+    await act(async () => add().click());
+    await submit();
+    const [date] = followFields();
+    expect(date.getAttribute('aria-invalid')).toBe('true');
+    expect(host.querySelector('[role=alert]')).toBeNull();
+    await submit();
+    expect(host.querySelector('[role=alert]')?.textContent).toBe('Pick a raid template.');
+  });
+});
+
 describe('RaidForm core members and roster lock-in', () => {
   const ready = { ...initial, templateId: 'mc' };
   const lockIn = () => field('Roster lock-in') as HTMLInputElement;

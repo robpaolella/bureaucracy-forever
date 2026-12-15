@@ -32,6 +32,10 @@ export const SCHEDULE_FORM = {
   date: 'Date',
   time: 'Start',
   guildHint: 'Guild time. Members see it in their own zone too.',
+  addFollowUp: 'Add a follow-up night',
+  followUpHint: 'For a raid that carries on another night in the same raid week.',
+  followUpTitle: 'Follow-up night',
+  removeFollowUp: 'Remove',
   duration: 'Length',
   requirements: 'Needed',
   notes: 'Notes',
@@ -79,8 +83,8 @@ export const CORE_PICKER = {
   ranks: { officer: 'Officer', raid_lead: 'Raid Lead', raider: 'Raider', trial: 'Trial', social: 'Social' },
 };
 
-export function scheduledToast(name: string, weekday: string): string {
-  return `Scheduled ${weekday} — ${name}`;
+export function scheduledToast(name: string, weekday: string, followUpWeekday?: string): string {
+  return `Scheduled ${followUpWeekday ? `${weekday} and ${followUpWeekday}` : weekday} — ${name}`;
 }
 
 /** Heatmap window rows link here so a window becomes a raid in one step. */

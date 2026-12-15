@@ -132,6 +132,28 @@ describe('CalendarList place', () => {
   });
 });
 
+describe('CalendarList linked nights', () => {
+  const first: RaidCard = { ...raid, id: 'first', name: 'Molten Core — Tue Jan 1', startsAt: '2099-01-01T20:00:00Z', linked: { id: 'follow', name: 'Molten Core — Thu Jan 3', startsAt: '2099-01-03T20:00:00Z', durationMin: 180, cancelled: false, night: 'follow_up' } };
+  const follow: RaidCard = { ...raid, id: 'follow', name: 'Molten Core — Thu Jan 3', startsAt: '2099-01-03T20:00:00Z', linked: { id: 'first', name: 'Molten Core — Tue Jan 1', startsAt: '2099-01-01T20:00:00Z', durationMin: 180, cancelled: false, night: 'first' } };
+
+  it('groups both loaded nights under the base name and answers each night separately', async () => {
+    fetcher.mockResolvedValue({ ok: true, status: 200, json: async () => ({ response: 'accept', counts: raid.counts }) });
+    await render({ raids: [first, follow], defaultCharacterId: 'main' });
+    expect(host.textContent).toContain('Molten Core · 2 nights');
+    expect([...host.querySelectorAll('a[href^="/members/calendar/"]')].map((link) => link.textContent)).toEqual(['Thursday', 'Saturday']);
+    await click(button('Accept'));
+    expect(String(fetcher.mock.calls[0][0])).toContain('/first/signup');
+  });
+
+  it('keeps an unlisted partner as an ordinary card, and marks a cancelled loaded partner', async () => {
+    await render({ raids: [first] });
+    expect(host.textContent).not.toContain('2 nights');
+    await render({ raids: [first, { ...follow, cancelled: true }] });
+    expect(host.textContent).toContain('Cancelled');
+    expect(host.textContent).toContain('2 nights');
+  });
+});
+
 describe('CalendarList give-up warning', () => {
   const TENTATIVE = 'Switching to Tentative gives up your Healer slot. It may go to someone on stand-by.';
   const bodies = () => fetcher.mock.calls.map((call) => JSON.parse(call[1].body));

@@ -19,6 +19,7 @@ import { LocalTime } from '@/components/time/LocalTime';
 import { ToastHost } from '@/components/ui';
 import { db } from '@/lib/db';
 import { freshLevel } from '@/lib/character-level';
+import { GUILD_TIMEZONE } from '@/lib/config';
 import { buildRaidRows } from '@/lib/raid-rows';
 import { characterBrought, MAIN_CHARACTER } from '@/lib/signup-character';
 import type { Role, WowClass } from '@/lib/design/class-colors';
@@ -220,6 +221,21 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
               ← {BACK_TO_CALENDAR}
             </Link>
             <span className="font-eyebrow text-label font-semibold uppercase tracking-[0.28em] text-sand">{RAID_EYEBROW}</span>
+            {card.linked && (
+              <nav aria-label="Raid nights" className="flex flex-wrap gap-2">
+                {[{ id: card.id, startsAt: card.startsAt, durationMin: card.durationMin, cancelled: card.cancelled, current: true }, { ...card.linked, current: false }]
+                  .sort((a, b) => a.startsAt.localeCompare(b.startsAt))
+                  .map((night) => {
+                    const finished = !night.cancelled && new Date(night.startsAt).getTime() + night.durationMin * 60_000 < now.getTime();
+                    const label = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: GUILD_TIMEZONE }).format(new Date(night.startsAt));
+                    return (
+                      <Link key={night.id} href={`/members/calendar/${night.id}`} aria-current={night.current ? 'page' : undefined} className={night.current ? 'inline-flex min-h-11 items-center rounded-control border border-teal bg-teal-wash px-3 text-sm font-semibold text-fg' : 'inline-flex min-h-11 items-center rounded-control border border-line-strong px-3 text-sm text-fg-2 hover:border-teal'}>
+                        {label}{night.cancelled ? ' · Cancelled' : finished ? ' · Finished' : ''}
+                      </Link>
+                    );
+                  })}
+              </nav>
+            )}
             <h1 className="font-display text-[34px] font-medium leading-[1.05] tracking-[-0.02em] md:text-[44px]">
               {raid.name}
               {card.cancelled && <span className="ml-3 align-middle text-base font-normal text-stop">Cancelled</span>}
