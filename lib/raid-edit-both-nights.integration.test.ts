@@ -48,6 +48,7 @@ describe.skipIf(process.env.RAID_EDIT_BOTH_NIGHTS_INTEGRATION !== '1')('linked r
     ['requirements', { tank: 2, healer: 1, dps: 7 }, 'requirements', { tank: 2, healer: 1, dps: 7 }],
     ['notes', 'Bring flasks.', 'notes', 'Bring flasks.'],
     ['reservesAllowed', false, 'reservesAllowed', false],
+    ['standbyAllowed', false, 'standbyAllowed', false],
     ['closeBeforeStart', false, 'locksAt', second],
     ['lockInHours', 36, 'lockInHours', 36],
     ['core', ['member'], 'core', ['member']],
