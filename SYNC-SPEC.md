@@ -223,7 +223,8 @@ enum CoreRelease { DECLINED SWITCHED NO_ANSWER NOT_BROUGHT OFFICER LEFT_GUILD }
 /// New (808). Who a raid's first Discord post pings (§5 `raid.post`, §8): the Raider role, the
 /// raid's core members in its thread, or nobody. A new enum: no older code reads it. `postPing`
 /// is null on a raid not yet queued for posting, and on one queued before 808, which reads as
-/// RAIDER. NONE is for whichever linked night's post is queued second (§6 step 2), not
+/// RAIDER. NONE is for a linked night whose uncancelled partner already posted for the pair
+/// (postedAt set, postPingAlone false; §6 step 2), not
 /// necessarily the follow-up by date.
 enum PostPing { RAIDER CORE NONE }
 
@@ -579,7 +580,9 @@ officer action for another member, and carries no character or role choice.
 **Pair ping data.** `postPing` remains the immutable enqueue-time decision (§6 step 2).
 For a pair's `"core"` post, `postPingDiscordIds` is the union of both nights' active core
 members when read, each Discord id once (oldest core entry first, entry id breaks ties).
-With the other night cancelled or deleted it uses this night's active members only. The bot
+With `postPingAlone` true it uses this night's active members only, even after the other
+night is restored. With the other night cancelled or deleted it also uses this night's
+active members only. The bot
 still filters members who left the server (§5). No new outbox job type is needed.
 
 ### Chosen role (new 713)
@@ -892,14 +895,19 @@ Runs every 60 s, called by the bot. Each step is idempotent and bounded.
    leaves it as it is.
    **Changed (810), linked pairs:** take both raid slot locks in ascending id order and
    re-read both raids in this transaction, so overlapping ticks cannot each decide to ping.
-   If the other night's `postedAt` is already set and it is not cancelled, set this night's
-   `postPing = NONE`. Otherwise this post decides: with an uncancelled other night, `CORE`
-   only when **both** nights individually meet the full-active-core test above (neither
-   has zero slots); otherwise `RAIDER`. For `CORE`, the API supplies both lists, deduplicated
-   (§4). With the other night cancelled (or no longer linked), decide for this night alone
-   by 808's rule above. Thus whichever post is **queued first** decides, not necessarily the
-   first night by date; the other's post has `NONE`. Each night still posts on its own
-   schedule. Set `postedAt`, `postPing` and enqueue the job atomically, once; later core,
+   If the other night's `postedAt` is already set, it is not cancelled, and its
+   `postPingAlone` is false, set this night's `postPing = NONE`. Otherwise this post decides:
+   with an uncancelled, unposted other night, `CORE` only when **both** nights individually
+   meet the full-active-core test above (neither has zero slots); otherwise `RAIDER`.
+   For `CORE`, the API supplies both lists, deduplicated (§4). With the other night cancelled
+   or already posted alone, decide for this night alone by 808's rule above and set
+   `postPingAlone = true`. Its `CORE` recipients are this night's members only, even after
+   a restore. With no other night, decide as a single raid. `postPingAlone` is false for a
+   pair decision, `NONE`, or an unlinked raid (new additive boolean, default false).
+   Thus whichever post is **queued first** decides for the pair unless it decides alone;
+   a restored partner then gets its own decision, without re-pinging the earlier post.
+   Each night still posts on its own schedule. Set `postedAt`, `postPing`, `postPingAlone`
+   and enqueue the job atomically, once; later core,
    date, cancellation or link changes never recompute that stored decision.
 3. **Remind (removed, 609).** Before 609: raids posted, not locked, `startsAt − now ≤ 72h`
    and `remind72At null` → enqueue `raid.remind` with the ROSTER users whose response is null;
@@ -2522,6 +2530,13 @@ the rows that exist. **Changed (731):** the tick creates unanswered `ROSTER` row
 unchanged and the bot needs no change.
 
 ## Contract follow-ups
+
+- **Restored linked-night ping (834):** consumer `bureaucracy-forever-discord-bot` must copy
+  this changed contract word for word in its own copy-only follow-up, filed by the conductor
+  after the site merges (or included in its issue 540 if still open). No bot code changes:
+  the site decides `ping` and the recipient ids; the bot reads them as before. The site
+  may merge first. `postPingAlone` is site storage only, not a new API field. No add-on or
+  helper change: neither consumes raid-post ping decisions.
 
 - **Linked raid nights** (site https://github.com/robpaolella/bureaucracy-forever/issues/810,
   plan https://github.com/robpaolella/bureaucracy-forever/issues/804): §3 adds the two-night

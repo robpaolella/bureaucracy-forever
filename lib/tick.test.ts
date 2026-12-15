@@ -452,7 +452,7 @@ describe('tick posting step (step 2): who the first post pings (#808)', () => {
     mocks.raidCore.count.mockResolvedValue(active);
     expect((await runTick(now)).posted).toBe(1);
     expect(mocks.raidCore.count).toHaveBeenCalledWith({ where: { raidId: 'r', releasedAt: null } });
-    expect(recorded()).toEqual([{ where: { id: 'r', postedAt: null }, data: { postedAt: now, postPing } }]);
+    expect(recorded()).toEqual([{ where: { id: 'r', postedAt: null }, data: { postedAt: now, postPing, postPingAlone: false } }]);
     expect(posts()).toEqual([['raid.post', { raidId: 'r', late: true }, mocks]]);
   });
 
@@ -464,7 +464,7 @@ describe('tick posting step (step 2): who the first post pings (#808)', () => {
     expect(mocks.lockSlots).toHaveBeenCalledWith(mocks, 'r');
     // The discovery read precedes locks; the decision read must follow them.
     expect(mocks.lockSlots.mock.invocationCallOrder[0]).toBeLessThan(mocks.raid.findUnique.mock.invocationCallOrder[1]);
-    expect(recorded()).toEqual([{ where: { id: 'r', postedAt: null }, data: { postedAt: now, postPing: 'RAIDER' } }]);
+    expect(recorded()).toEqual([{ where: { id: 'r', postedAt: null }, data: { postedAt: now, postPing: 'RAIDER', postPingAlone: false } }]);
   });
 
   it.each([
@@ -483,7 +483,7 @@ describe('tick posting step (step 2): who the first post pings (#808)', () => {
     mocks.raid.findMany.mockImplementation(async (args) => (args.select?.lockInHours ? [{ ...due, series: { postAheadDays: 7 } }] : []));
     mocks.raidCore.count.mockResolvedValue(20);
     expect((await runTick(now)).posted).toBe(1);
-    expect(recorded()).toEqual([{ where: { id: 'r', postedAt: null }, data: { postedAt: now, postPing: 'CORE' } }]);
+    expect(recorded()).toEqual([{ where: { id: 'r', postedAt: null }, data: { postedAt: now, postPing: 'CORE', postPingAlone: false } }]);
   });
 
   it('records the decision once: a tick that loses the conditional update queues nothing', async () => {
