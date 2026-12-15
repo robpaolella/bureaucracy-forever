@@ -3,6 +3,7 @@ import { cn } from '@/lib/cn';
 import { CLASS_COLORS, COMPOSITION_LABELS, COMPOSITION_ROLES, type CompositionRole } from '@/lib/design/class-colors';
 import { canChangeBringing, chosenRole, groupByRole, replacementChoices, splitStanding, type DetailRow } from '@/lib/raid-detail';
 import type { Composition } from '@/lib/raids';
+import type { LinkedNight } from '@/lib/raid-link';
 import { relativeDate } from '@/lib/time';
 import { ANSWER_LABEL, OVER, ROSTER, SET_BY, UNKNOWN_MAIN } from '@/content/raid';
 import { CORE_PICKER } from '@/content/calendar';
@@ -47,6 +48,8 @@ type Props = {
   over?: Composition | null;
   /** Officers get "Remove" on every row once Manage sign-ups is on, until the raid is marked done (also after it ends). Null otherwise. */
   remove?: RemoveInfo | null;
+  linked?: LinkedNight | null;
+  startsAt?: string;
 };
 
 /**
@@ -76,7 +79,7 @@ const ANSWER_TONE: Record<string, string> = { accept: 'text-ok', tentative: 'tex
  * and core characters holding a slot with no answer yet ("Not answered"). An answered member without a main
  * lands in "No main set". Members who declined are in the Absent list below.
  */
-export function RosterByRole({ raidId, rows, now, canAnswerFor, showAttendance, officer, posted, open, requirements, coreUnanswered, lockedIn, live, me, standby = [], canMove = false, addable = null, over = null, remove = null }: Props) {
+export function RosterByRole({ raidId, rows, now, canAnswerFor, showAttendance, officer, posted, open, requirements, coreUnanswered, lockedIn, live, me, standby = [], canMove = false, addable = null, over = null, remove = null, linked = null, startsAt }: Props) {
   const at = new Date(now);
   const groups = groupByRole(rows);
   const { absent } = splitStanding(rows);
@@ -100,7 +103,7 @@ export function RosterByRole({ raidId, rows, now, canAnswerFor, showAttendance, 
         </h2>
         <div className="flex flex-wrap items-center gap-2 empty:hidden">
           {officer && open && pending && <Nudge raidId={raidId} count={coreUnanswered} posted={posted} />}
-          {officer && addable && <AddSomeone raidId={raidId} members={addable} />}
+          {officer && addable && <AddSomeone raidId={raidId} members={addable} linked={linked} startsAt={startsAt} />}
         </div>
       </div>
       {rows.length === 0 ? (
@@ -143,21 +146,21 @@ export function RosterByRole({ raidId, rows, now, canAnswerFor, showAttendance, 
                       {remove && <ManageGate managing={<span className="w-11" />} viewing={null} />}
                     </li>
                     {group.rows.map((row) => (
-                      <Row key={row.userId} raidId={raidId} row={row} at={at} canAnswerFor={canAnswerFor} showAttendance={showAttendance} mine={row.userId === me} canMove={canMove} remove={remove} load={load} move={canMove && group.role !== 'none' && (row.response === 'accept' || row.response === 'tentative' || row.held) ? { role: group.role, ...replacementChoices(standby, group.role) } : null} />
+                      <Row key={row.userId} raidId={raidId} row={row} at={at} canAnswerFor={canAnswerFor} showAttendance={showAttendance} mine={row.userId === me} canMove={canMove} remove={remove} linked={linked} startsAt={startsAt} load={load} move={canMove && group.role !== 'none' && (row.response === 'accept' || row.response === 'tentative' || row.held) ? { role: group.role, ...replacementChoices(standby, group.role) } : null} />
                     ))}
                   </ul>
                 )}
               </div>
             );
           })}
-          <RosterLists raidId={raidId} absent={absent} canAnswerFor={canAnswerFor} remove={remove} />
+          <RosterLists raidId={raidId} absent={absent} canAnswerFor={canAnswerFor} remove={remove} linked={linked} startsAt={startsAt} />
         </>
       )}
     </section>
   );
 }
 
-function Row({ raidId, row, at, canAnswerFor, showAttendance, mine, canMove, remove, load, move }: { raidId: string; row: DetailRow; at: Date; canAnswerFor: boolean; showAttendance: boolean; mine: boolean; canMove: boolean; remove: RemoveInfo | null; load: { taken: Composition; slots: Composition }; move: { role: CompositionRole; rows: DetailRow[]; next: string | null } | null }) {
+function Row({ raidId, row, at, canAnswerFor, showAttendance, mine, canMove, remove, linked, startsAt, load, move }: { raidId: string; row: DetailRow; at: Date; canAnswerFor: boolean; showAttendance: boolean; mine: boolean; canMove: boolean; remove: RemoveInfo | null; linked: LinkedNight | null; startsAt?: string; load: { taken: Composition; slots: Composition }; move: { role: CompositionRole; rows: DetailRow[]; next: string | null } | null }) {
   const color = row.wowClass ? CLASS_COLORS[row.wowClass].onInk : undefined;
   const answer = <span className={cn('text-sm font-semibold', row.response ? ANSWER_TONE[row.response] : 'text-fg-3')}>{row.response ? ANSWER_LABEL[row.response] : row.held ? ROSTER.notAnswered : ROSTER.noAnswer}</span>;
   return (
@@ -183,7 +186,7 @@ function Row({ raidId, row, at, canAnswerFor, showAttendance, mine, canMove, rem
       {/* Phones: the answer details wrap under the name, indented past the avatar. */}
       <div className="ml-9 flex w-[calc(100%-36px)] flex-wrap items-center gap-x-3 gap-y-1 md:ml-0 md:w-auto md:flex-nowrap">
         <div className="md:w-[132px]">
-          {canAnswerFor ? <ManageGate managing={<AnswerFor raidId={raidId} userId={row.userId} name={row.name} current={row.response} />} viewing={answer} /> : answer}
+          {canAnswerFor ? <ManageGate managing={<AnswerFor raidId={raidId} userId={row.userId} name={row.name} current={row.response} linked={linked} startsAt={startsAt} />} viewing={answer} /> : answer}
           {showAttendance && row.attended !== null && <span className={cn('block text-small', row.attended ? 'text-ok' : 'text-fg-3')}>{row.attended ? ROSTER.attended : ROSTER.missed}</span>}
         </div>
         <div className="empty:hidden md:w-28 md:empty:block">
