@@ -1,12 +1,13 @@
 # Hyjal Summit Wowhead Forever inventory
 
-Evidence captured 2026-12-15 from Wowhead Forever search `sourcemore`, using WoW Forever tooltip data for item identity and quality. All 187 entries below are epic Forever items attributed to zone 16597 or, where Wowhead omitted that zone, to a named Hyjal boss. The site fixture records 102 already present; this file adds the remaining 85.
+Evidence captured 2026-12-15 from Wowhead Forever search `sourcemore`, using WoW Forever tooltip data for item identity and quality. All 187 entries below are epic Forever items attributed to zone 16597 or, where Wowhead omitted that zone, to a named Hyjal boss. Of the fixture's 106 unique item ids, 102 have a Wowhead Hyjal attribution below; this file adds the remaining 85.
 
 ## Mapping decisions
 
 - `Bandalar, Summit Guardian` → **Bandalar** and `Kathris` → **Kathris the Haunted**: their Foreverchanges rows use the shorter/expanded site names.
-- **Vaelorian** → **Time-Lost Battalion**: six existing Hyjal entries in that row name Vaelorian as their Wowhead source; its additions follow that established primary row. (The existing shared `278259` also appears on Council of Thorns; no existing placement is changed.)
-- **Lady Starsong**, **Mave Whisperwind**, and **Valdrus Blackthorne** → **Council of Thorns**: they are individual named sources rather than site rows, so their drops belong to the multi-NPC council row; no new boss is created.
+- **Vaelorian** → **Time-Lost Battalion**: Wowhead names him “The Sightless” and places him around 47,44, away from the Thorns pair around 35,44. Six existing Hyjal entries in the Time-Lost Battalion row name Vaelorian as their source; its additions follow that primary row. The existing Council of Thorns row also has Vaelorian’s `278259` and `278269`; no existing placement is changed.
+- **Lady Starsong** → **Council of Thorns**: Wowhead names her “Augur of Thorns”; **Mave Whisperwind** → **Council of Thorns**: Wowhead names her “Priestess of Thorns”.
+- **Valdrus Blackthorne** → **The Wild King**: Wowhead names his NPC’s subtitle “The Wild King”, so his drops belong on that existing encounter row, not Council of Thorns. No new boss is created.
 - `Gharalis the Abyssal` and `The Wild King` were checked by boss name because several Wowhead records omit zone 16597; the named source maps to their existing site row.
 - The six zone-only, boss-less additions (`278520`, `279513`, `279515`, `279517`, `279518`, `279519`) → **Trash**, as recorded on issue #857. This keeps them visible for officers to move later.
 
@@ -118,7 +119,7 @@ Evidence captured 2026-12-15 from Wowhead Forever search `sourcemore`, using WoW
 | 278424 | Girdle of the Drowned | Old Gloomlurker | added | Wowhead source Old Gloomlurker |
 | 278425 | Patient Terror Pauldrons | Old Gloomlurker | present | Wowhead source Old Gloomlurker |
 | 278426 | Gloomrunner's Ring | Old Gloomlurker | present | Wowhead source Old Gloomlurker |
-| 278427 | Worldspine Maul | Council of Thorns | added | Wowhead source Valdrus Blackthorne; mapped as above |
+| 278427 | Worldspine Maul | The Wild King | added | Wowhead source Valdrus Blackthorne; mapped as above |
 | 278428 | Cincture of Possession | Gharalis the Abyssal | added | Wowhead source Gharalis the Abyssal; name check (zone omitted) |
 | 278429 | Dreambound Husk | Nythus the Dreambound | present | Wowhead source Nythus the Dreambound |
 | 278430 | Rothide Handguards | Gharalis the Abyssal | added | Wowhead source Gharalis the Abyssal; name check (zone omitted) |
@@ -147,7 +148,7 @@ Evidence captured 2026-12-15 from Wowhead Forever search `sourcemore`, using WoW
 | 278475 | Gorget of Remorse | Nythus the Dreambound | present | Wowhead source Nythus the Dreambound |
 | 278477 | Sorlandris, Branch of a Thousand Shapes | The Wild King | present | Wowhead source The Wild King; name check (zone omitted) |
 | 278480 | Foreststalker Treads | Elder Minderel | present | Wowhead source Elder Minderel |
-| 278481 | Final Bloom Spaulders | Council of Thorns | added | Wowhead source Valdrus Blackthorne; mapped as above |
+| 278481 | Final Bloom Spaulders | The Wild King | added | Wowhead source Valdrus Blackthorne; mapped as above |
 | 278496 | Starbreaker Gauntlets | Bandalar | present | Wowhead source Bandalar, Summit Guardian |
 | 278497 | Cord of Ancient Burden | Ancient of Decay | added | Wowhead source Ancient of Decay |
 | 278501 | Blackthorne Boots | Elder Minderel | added | Wowhead source Elder Minderel |
@@ -182,7 +183,7 @@ Evidence captured 2026-12-15 from Wowhead Forever search `sourcemore`, using WoW
 | 279040 | Corrupted Boots of the Warden | Tracker Stillwind | present | Wowhead source Tracker Stillwind |
 | 279041 | Corrupted Boots of the Sentinel | Tracker Stillwind | present | Wowhead source Tracker Stillwind |
 | 279042 | Corrupted Boots of the Harbinger | Tracker Stillwind | present | Wowhead source Tracker Stillwind |
-| 279482 | Mantle of Malignant Ascension | Council of Thorns | added | Wowhead source Valdrus Blackthorne; mapped as above |
+| 279482 | Mantle of Malignant Ascension | The Wild King | added | Wowhead source Valdrus Blackthorne; mapped as above |
 | 279484 | Shawl of the Seventh Vision | Ancient of Decay | present | Wowhead source Ancient of Decay |
 | 279485 | Gloves of Unbound Thought | Ancient of Decay | present | Wowhead source Ancient of Decay |
 | 279486 | Dynastic Breastplate | Ancient of Decay | present | Wowhead source Ancient of Decay |
@@ -199,5 +200,5 @@ Evidence captured 2026-12-15 from Wowhead Forever search `sourcemore`, using WoW
 | 279518 | Nordrassil's Ward | Trash | added | zone 16597; no boss named; mapped to Trash (issue decision) |
 | 279519 | Gift of Cenarius | Trash | added | zone 16597; no boss named; mapped to Trash (issue decision) |
 | 280206 | Abysswalker Greathammer | Gharalis the Abyssal | present | Wowhead source Gharalis the Abyssal; name check (zone omitted) |
-| 280207 | Amalgamation Splitter | Council of Thorns | added | Wowhead source Valdrus Blackthorne; mapped as above |
+| 280207 | Amalgamation Splitter | The Wild King | added | Wowhead source Valdrus Blackthorne; mapped as above |
 | 280213 | Darkened Apotheosis Signet | The Wild King | present | Wowhead source The Wild King; name check (zone omitted) |

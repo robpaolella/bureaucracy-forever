@@ -37,7 +37,8 @@ describe('Hyjal Summit Wowhead additions', () => {
     expect(ids.some((id) => allItemIds(current).includes(id))).toBe(false);
   });
 
-  it('places Prism of Duality under Anara Chillwind', () => {
+  it('places Prism of Duality and Wild King drops under their existing bosses', () => {
     expect(additions.bosses.find((boss) => boss.name === 'Anara Chillwind')?.itemIds).toContain(278304);
+    expect(additions.bosses.find((boss) => boss.name === 'The Wild King')?.itemIds).toContain(278427);
   });
 });
