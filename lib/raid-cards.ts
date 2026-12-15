@@ -1,5 +1,6 @@
 import 'server-only';
 import { db } from '@/lib/db';
+import { LINKED_NIGHTS, linkedNight } from '@/lib/raid-link';
 import { characterBrought, MAIN_CHARACTER } from '@/lib/signup-character';
 import type { Role } from '@/lib/design/class-colors';
 import { heldSlots, holdState } from '@/lib/core-hold';
@@ -16,6 +17,7 @@ export async function loadRaidCards(since: Date, viewerDiscordId: string | null)
     where: { startsAt: { gte: since } },
     orderBy: { startsAt: 'asc' },
     select: {
+      ...LINKED_NIGHTS,
       id: true,
       name: true,
       startsAt: true,
@@ -61,6 +63,7 @@ export async function loadRaidCards(since: Date, viewerDiscordId: string | null)
     return {
       id: r.id,
       name: r.name,
+      linked: linkedNight(r),
       startsAt: card.startsAt,
       durationMin: r.durationMin,
       notes: r.notes,

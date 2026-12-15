@@ -28,6 +28,7 @@ import { lootEnabled, openUntilStart } from '@/lib/flags';
 import { loadActiveReserves, loadAwards, loadLootLogContext, loadLootTable, loadReserveTargets } from '@/lib/loot-data';
 import { reservesLockAt, reservesLocked } from '@/lib/loot-rules';
 import { loadActiveTemplates } from '@/lib/raid-cards';
+import { LINKED_NIGHTS, linkedNight } from '@/lib/raid-link';
 import { heldSlots, holdState } from '@/lib/core-hold';
 import { acceptedSlots, addableMembers, classCounts, overByRole, signupsClosed, splitStanding, tentativeSlots, viewerPlace } from '@/lib/raid-detail';
 import { countAccepted, isUpcoming, linkOpensReserves, parseRequirements, RESERVES_PARAM, sourceSplit, type RaidCard, type RaidResponse } from '@/lib/raids';
@@ -71,6 +72,7 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
     db.raid.findUnique({
       where: { id: raidId },
       select: {
+        ...LINKED_NIGHTS,
         id: true,
         name: true,
         startsAt: true,
@@ -148,6 +150,7 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
   const coreUnanswered = rows.filter((r) => r.held).length;
   const activeHold = raid.core.find((c) => c.user.discordId === session.discordId && c.releasedAt === null);
   const card: RaidCard = {
+    linked: linkedNight(raid),
     id: raid.id,
     name: raid.name,
     startsAt: raid.startsAt.toISOString(),
