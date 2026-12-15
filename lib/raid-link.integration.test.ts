@@ -6,7 +6,7 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '@/lib/generated/prisma/client';
 import { startTestDatabase } from '@/lib/test-db';
 
-const state = vi.hoisted(() => ({ db: null as unknown as PrismaClient, session: { discordId: '100000000000000001', role: 'officer' } }));
+const state = vi.hoisted(() => ({ db: null as unknown as PrismaClient, session: { discordId: '100000000000000001', name: 'Sample', role: 'officer' } }));
 vi.mock('server-only', () => ({}));
 vi.mock('@/lib/db', () => ({ get db() { return state.db; } }));
 vi.mock('@/lib/session', () => ({ getSession: async () => state.session }));
@@ -14,6 +14,7 @@ vi.mock('next/server', async (orig) => ({ ...(await orig<typeof import('next/ser
 vi.mock('@/lib/character-level-refresh', () => ({ refreshCharacterLevels: async () => 0 }));
 vi.mock('@/lib/flags', () => ({ lootEnabled: () => false, openUntilStart: () => false }));
 import { GET, POST } from '@/app/api/raids/route';
+import { PUT as SIGNUP_PUT } from '@/app/api/raids/[id]/signup/route';
 import { loadRaidCards } from '@/lib/raid-cards';
 import { LINKED_NIGHTS, linkedNight } from '@/lib/raid-link';
 import { PATCH, DELETE } from '@/app/api/raids/[id]/route';
@@ -72,6 +73,40 @@ describe.skipIf(process.env.RAID_LINK_INTEGRATION !== '1')('linked nights on Pos
     expect(first.core[0].id).not.toBe(second.core[0].id);
     expect(first.signups[0].id).not.toBe(second.signups[0].id);
     expect(reply).toEqual({ id: first.id, name: first.name, startsAt: first.startsAt.toISOString(), warnings: [], followUp: { id: second.id, name: second.name, startsAt: second.startsAt.toISOString(), warnings: [] } });
+  });
+
+  it('lets a Raid Lead save both locked nights for another member without replacing their stored character', async () => {
+    vi.stubEnv('DISCORD_ROLE_RAID_LEAD', 'sample-raid-lead-role');
+    state.session.role = 'member';
+    await schedule();
+    const [first, second] = await nights();
+    await db.user.create({ data: {
+      id: 'u2', discordId: '200000000000000002', discordName: 'Other member', role: 'MEMBER', rank: 'RAIDER', inGuild: true,
+      characters: { create: [
+        { id: 'c2', name: 'Other Default', class: 'PRIEST', spec: 'Holy', raidRole: 'HEALER', isMain: true, rank: 'RAIDER' },
+        { id: 'c3', name: 'Other Stored', class: 'PRIEST', spec: 'Shadow', raidRole: 'RANGED', isMain: false, rank: 'RAIDER' },
+      ] },
+    } });
+    await db.user.update({ where: { id: 'u2' }, data: { defaultCharacterId: 'c2' } });
+    await db.signup.createMany({ data: [
+      { raidId: first.id, userId: 'u2', characterId: 'c3', response: 'TENTATIVE', source: 'WEB' },
+      { raidId: second.id, userId: 'u2', characterId: 'c3', response: 'TENTATIVE', source: 'WEB' },
+    ] });
+    await db.raid.updateMany({ where: { id: { in: [first.id, second.id] } }, data: { status: 'LOCKED' } });
+
+    const response = await SIGNUP_PUT(new Request('http://localhost/api/raids/' + first.id + '/signup', {
+      method: 'PUT', body: JSON.stringify({ response: 'accept', bothNights: true, forUserId: 'u2' }),
+    }), { params: Promise.resolve({ id: first.id }) });
+
+    expect(response.status).toBe(200);
+    expect((await response.json()).results).toEqual(expect.arrayContaining([
+      expect.objectContaining({ raidId: first.id, outcome: 'saved', characterId: 'c3' }),
+      expect.objectContaining({ raidId: second.id, outcome: 'saved', characterId: 'c3' }),
+    ]));
+    expect(await db.signup.findMany({ where: { userId: 'u2' }, select: { response: true, characterId: true, setByUserId: true } })).toEqual([
+      { response: 'ACCEPT', characterId: 'c3', setByUserId: 'u1' },
+      { response: 'ACCEPT', characterId: 'c3', setByUserId: 'u1' },
+    ]);
   });
 
   it('keeps single scheduling unchanged and the close-before-start offset on both nights', async () => {
