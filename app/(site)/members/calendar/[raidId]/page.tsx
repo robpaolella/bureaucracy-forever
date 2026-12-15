@@ -220,7 +220,6 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
             <Link href="/members/calendar" className="inline-flex min-h-11 items-center self-start text-small text-fg-3 underline-offset-4 hover:underline">
               ← {BACK_TO_CALENDAR}
             </Link>
-            <span className="font-eyebrow text-label font-semibold uppercase tracking-[0.28em] text-sand">{RAID_EYEBROW}</span>
             {card.linked && (
               <nav aria-label="Raid nights" className="flex flex-wrap gap-2">
                 {[{ id: card.id, startsAt: card.startsAt, durationMin: card.durationMin, cancelled: card.cancelled, current: true }, { ...card.linked, current: false }]
@@ -236,6 +235,7 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
                   })}
               </nav>
             )}
+            <span className="font-eyebrow text-label font-semibold uppercase tracking-[0.28em] text-sand">{RAID_EYEBROW}</span>
             <h1 className="font-display text-[34px] font-medium leading-[1.05] tracking-[-0.02em] md:text-[44px]">
               {raid.name}
               {card.cancelled && <span className="ml-3 align-middle text-base font-normal text-stop">Cancelled</span>}

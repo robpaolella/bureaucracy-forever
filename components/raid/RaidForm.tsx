@@ -234,27 +234,30 @@ export function RaidForm({ initial, templates, templateLocked = false, lootOn = 
       )}
 
       {!raidId && followUp && (
-        <fieldset className="flex flex-col gap-3 rounded-card border border-line bg-ink-900 p-3.5">
-          <legend className="px-1 text-sm font-semibold text-fg">{SCHEDULE_FORM.followUpTitle}</legend>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <Field label={SCHEDULE_FORM.date} error={followUpError}>
-              <Input type="date" value={followUp.date} onChange={(e) => { setFollowUp((v) => v && { ...v, date: e.target.value }); setFollowUpError(null); }} />
-            </Field>
-            <Field label={SCHEDULE_FORM.time} hint={followUpError ? undefined : SCHEDULE_FORM.guildHint} error={followUpError && <span className="sr-only">{followUpError}</span>}>
-              <Input type="time" step={1800} value={followUp.time} onChange={(e) => { setFollowUp((v) => v && { ...v, time: e.target.value }); setFollowUpError(null); }} />
-            </Field>
-          </div>
+        <fieldset aria-labelledby={`${reqId}-follow-up`} className="flex flex-col gap-3 rounded-card border border-line bg-ink-900 p-3.5">
           <div className="flex items-center justify-between gap-3">
-            <p className="tabular text-xs text-fg-3" aria-live="polite">
-              {followUpPreview?.ok && (
-                <>
-                  {formatRange(followUpPreview.startsAt, new Date(followUpPreview.startsAt.getTime() + input.durationMin * 60_000), GUILD_TIMEZONE)} guild ({zoneAbbreviation(followUpPreview.startsAt, GUILD_TIMEZONE)})
-                  {viewer && viewer.zone !== GUILD_TIMEZONE && <span className="text-teal-text"> · {formatRange(followUpPreview.startsAt, new Date(followUpPreview.startsAt.getTime() + input.durationMin * 60_000), viewer.zone)} yours</span>}
-                </>
-              )}
-            </p>
-            <Button type="button" variant="ghost" onClick={() => { setFollowUp(null); setFollowUpError(null); }}>{SCHEDULE_FORM.removeFollowUp}</Button>
+            <span id={`${reqId}-follow-up`} className={FIELD_LABEL}>{SCHEDULE_FORM.followUpTitle}</span>
+            <Button type="button" variant="ghost" size="sm" className="-my-1 -mr-2" aria-label="Remove the follow-up night" onClick={() => { setFollowUp(null); setFollowUpError(null); }}>{SCHEDULE_FORM.removeFollowUp}</Button>
           </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="flex flex-col gap-2">
+              <label htmlFor={`${reqId}-follow-date`} className={FIELD_LABEL}>{SCHEDULE_FORM.date}</label>
+              <Input id={`${reqId}-follow-date`} type="date" value={followUp.date} aria-invalid={!!followUpError} aria-describedby={`${reqId}-follow-note`} onChange={(e) => { setFollowUp((v) => v && { ...v, date: e.target.value }); setFollowUpError(null); }} />
+            </div>
+            <div className="flex flex-col gap-2">
+              <label htmlFor={`${reqId}-follow-time`} className={FIELD_LABEL}>{SCHEDULE_FORM.time}</label>
+              <Input id={`${reqId}-follow-time`} type="time" step={1800} value={followUp.time} aria-invalid={!!followUpError} aria-describedby={`${reqId}-follow-note`} onChange={(e) => { setFollowUp((v) => v && { ...v, time: e.target.value }); setFollowUpError(null); }} />
+            </div>
+          </div>
+          <p id={`${reqId}-follow-note`} className={cn('text-xs', followUpError ? 'text-stop' : 'text-fg-3')} aria-live="polite">
+            {followUpError ?? SCHEDULE_FORM.followUpNote}
+          </p>
+          {viewer && viewer.zone !== GUILD_TIMEZONE && followUpPreview?.ok && (
+            <p className="tabular text-xs text-fg-3">
+              {formatRange(followUpPreview.startsAt, new Date(followUpPreview.startsAt.getTime() + input.durationMin * 60_000), GUILD_TIMEZONE)} guild ({zoneAbbreviation(followUpPreview.startsAt, GUILD_TIMEZONE)})
+              <span className="text-teal-text"> · {formatRange(followUpPreview.startsAt, new Date(followUpPreview.startsAt.getTime() + input.durationMin * 60_000), viewer.zone)} yours</span>
+            </p>
+          )}
         </fieldset>
       )}
 

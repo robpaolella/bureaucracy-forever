@@ -4,6 +4,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RaidCard } from '@/lib/raids';
 import { CalendarList } from './CalendarList';
+import { scheduledToast } from '@/content/calendar';
+import { instanceTitle } from '@/lib/series';
 
 const { refresh } = vi.hoisted(() => ({ refresh: vi.fn() }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh, replace: vi.fn() }) }));
@@ -143,6 +145,10 @@ describe('CalendarList linked nights', () => {
     expect([...host.querySelectorAll('a[href^="/members/calendar/"]')].map((link) => link.textContent)).toEqual(['Thursday', 'Saturday']);
     await click(button('Accept'));
     expect(String(fetcher.mock.calls[0][0])).toContain('/first/signup');
+    const followRow = host.querySelector('a[href="/members/calendar/follow"]')!.closest('li')!;
+    await click(button('Accept', followRow));
+    expect(String(fetcher.mock.calls[1][0])).toContain('/follow/signup');
+    expect(scheduledToast(instanceTitle(first.name), 'Tuesday', 'Thursday')).toBe('Scheduled Tuesday and Thursday — Molten Core');
   });
 
   it('keeps Past cards newest-first after grouping', async () => {
@@ -155,6 +161,19 @@ describe('CalendarList linked nights', () => {
       await render({ raids: [older, olderFollow, newer] });
       await click(button('Past'));
       expect([...host.querySelectorAll('a[href^="/members/calendar/"]')].map((link) => link.textContent)).toEqual(['Blackwing Lair', 'Thursday', 'Saturday']);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('does not group partners on different tabs', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2099-01-02T12:00:00Z'));
+      await render({ raids: [first, follow] });
+      expect(host.textContent).not.toContain('2 nights');
+      expect(host.querySelector('a[href="/members/calendar/follow"]')?.textContent).toBe(follow.name);
+      await click(button('Past'));
+      expect(host.textContent).not.toContain('2 nights');
+      expect(host.querySelector('a[href="/members/calendar/first"]')?.textContent).toBe(first.name);
     } finally { vi.useRealTimers(); }
   });
 

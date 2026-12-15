@@ -241,6 +241,17 @@ describe('RaidForm follow-up night', () => {
     expect((onSubmit.mock.calls as unknown[][]).at(-1)?.[0]).not.toHaveProperty('followUp');
   });
 
+  it('keeps the follow-up unchanged when the first night changes, and describes both fields with the shared note', async () => {
+    await render([mc], { initial: ready });
+    await act(async () => add().click());
+    const [date, time] = followFields();
+    await change(field('Date'), '2099-01-02');
+    await change(field('Start'), '21:00');
+    expect([date.value, time.value]).toEqual(['2099-01-03', ready.time]);
+    expect(date.getAttribute('aria-describedby')).toBe(time.getAttribute('aria-describedby'));
+    expect(document.getElementById(date.getAttribute('aria-describedby')!)?.textContent).toContain('Members answer each night.');
+  });
+
   it('does not show while editing an existing raid', async () => {
     await render([mc], { initial: ready, raidId: 'r1' });
     expect(host.textContent).not.toContain('Add a follow-up night');
@@ -274,13 +285,18 @@ describe('RaidForm follow-up night', () => {
   });
 
   it('keeps follow-up route refusals in its box and other route refusals in the form error', async () => {
-    onSubmit.mockResolvedValueOnce('The follow-up night has to be in the same raid week.' as never).mockResolvedValueOnce('Pick a raid template.' as never);
+    onSubmit.mockResolvedValueOnce('The follow-up night has to be in the same raid week.' as never)
+      .mockResolvedValueOnce('The follow-up night has to start after the first night ends.' as never)
+      .mockResolvedValueOnce('Pick a raid template.' as never);
     await render([mc], { initial: ready });
     await act(async () => add().click());
     await submit();
     const [date] = followFields();
     expect(date.getAttribute('aria-invalid')).toBe('true');
     expect(host.querySelector('[role=alert]')).toBeNull();
+    await submit();
+    expect(host.querySelector('fieldset[aria-labelledby]')?.textContent).toContain('The follow-up night has to start after the first night ends.');
+    expect(followFields().every((input) => input.getAttribute('aria-invalid') === 'true')).toBe(true);
     await submit();
     expect(host.querySelector('[role=alert]')?.textContent).toBe('Pick a raid template.');
   });
