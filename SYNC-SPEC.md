@@ -352,7 +352,7 @@ Raider** and an **Extend trial** menu (1 to 7 days), both answered through
 Trial role comes off through `member.roles.sync`); extend sets `trialCheckInAt = now + days` and
 clears `trialNudgedAt`, so the check-in comes back then. Leaving Trial by any route clears
 `trialStartedAt`, `trialNudgedAt` and `trialCheckInAt`. This is the only trial reminder;
-officers may still end a trial on the roster editor. The trial DM text is a placeholder until
+officers and Raid Leads may still end a trial on the roster editor (a Raid Lead only by promoting a Trial to Raider). The trial DM text is a placeholder until
 Robert writes the real one.
 
 ### Stand-by data and compatibility (new 609)
@@ -2089,7 +2089,7 @@ are in §13 Rendering, so the contract reads in one place.
    DPS), and shows whenever there is more than one choice; after sign-ups close it reads as
    text, naming the role when it isn't the character's own. Picking another character follows
    §7's switching rule (Chosen role, Switching character). With **Manage sign-ups** on, officers
-   get a **Change** button (not a menu) on every other member's Accept or Tentative row, on the
+   and Raid Leads get a **Change** button (not a menu) on every other member's Accept or Tentative row, on the
    roster and on stand-by, until the raid starts (§7, Chosen role); it opens a window with the
    same character lines and Role choice, where picking a character preselects its own role.
    Their own row follows the member's rules. A row whose role isn't its character's own names
@@ -2100,8 +2100,10 @@ are in §13 Rendering, so the contract reads in one place.
    revision 1) decides the look and the page's wording.
 6. **Roster editor** — lists everyone in the guild on Discord; a rank change (on a main, or the
    rank select on a member without one) enqueues `member.roles.sync` for the Raider, Raid Lead,
-   Trial and Social roles; Raid Lead is offered only while `DISCORD_ROLE_RAID_LEAD` is set. Officer rank is read-only, it comes from the Discord Officer role. Class changes made here
-   (an officer editing a member's characters) enqueue `member.classes.sync` (§5).
+   Trial and Social roles; Raid Lead is offered only while `DISCORD_ROLE_RAID_LEAD` is set. Officer rank is read-only, it comes from the Discord Officer role. Officers and Raid Leads edit
+   characters here; a Raid Lead's rank change is limited to Trial → Raider (anything else is refused:
+   "Raid Leads may only promote a Trial to Raider."). Class changes made here
+   (an officer or Raid Lead editing a member's characters) enqueue `member.classes.sync` (§5).
 7. **Set my main (Discord)** — the panel's "Set my main" button asks class, then spec (from
    `/classes`), then the raid role only when the spec fills two (Feral: tank or melee), then a
    modal for the first and second name (WoW Forever names are two parts, 12 letters each), and
@@ -2115,7 +2117,7 @@ are in §13 Rendering, so the contract reads in one place.
    and raid role it has are marked "your current pick" (marked, not pre-selected: Discord sends
    nothing when a pre-selected option is picked again) and the name modal opens filled in, from
    `GET /members/:discordId`. That look-up is best effort; without it the flow runs unmarked.
-8. **/recruitment (Discord)** — officers run it in the recruitment channel
+8. **/recruitment (Discord)** — officers and Raid Leads run it in the recruitment channel
    (`RECRUITMENT_NEEDS_CHANNEL_ID`): class, then spec (each spec shows its current status), then
    High / Medium / Closed. The bot writes it through `PUT /needs`.
 
@@ -2579,6 +2581,13 @@ the rows that exist. **Changed (731):** the tick creates unanswered `ROSTER` row
 unchanged and the bot needs no change.
 
 ## Contract follow-ups
+
+- **Raid Leads named in §3, §9.5, §9.6 and §9.8 (865):** site
+  https://github.com/robpaolella/bureaucracy-forever/issues/865. Wording only, finishing 831 below. Consumer:
+  `bureaucracy-forever-discord-bot` (its `/recruitment` access is
+  https://github.com/robpaolella/bureaucracy-forever-discord-bot/issues/544, closed): copy this contract
+  word for word. No bot behaviour, route or payload change; trial check-ins stay officer-only. No other
+  consumer repo reads these sections.
 
 - **Stand-by off (868):** site https://github.com/robpaolella/bureaucracy-forever/issues/868.
   §3 adds `Raid.standbyAllowed`; §4 adds the optional `standbyAllowed` to `GET /raids/:id` and the
