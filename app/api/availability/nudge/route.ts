@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { enqueue } from '@/lib/outbox';
 import { loadNotSubmitted } from '@/lib/roster-availability';
 import { getSession } from '@/lib/session';
+import { canAccessOfficerArea } from '@/lib/raid-lead';
 
 const NO_STORE = { 'Cache-Control': 'private, no-store' };
 
@@ -13,7 +14,7 @@ const NO_STORE = { 'Cache-Control': 'private, no-store' };
 export async function POST() {
   const session = await getSession();
   if (!session) return NextResponse.json({ error: 'Log in first.' }, { status: 401, headers: NO_STORE });
-  if (session.role !== 'officer') return NextResponse.json({ error: 'Officers only.' }, { status: 403, headers: NO_STORE });
+  if (!(await canAccessOfficerArea(session))) return NextResponse.json({ error: 'Officers only.' }, { status: 403, headers: NO_STORE });
   const members = await loadNotSubmitted();
   if (members.length === 0) return NextResponse.json({ nudged: 0 }, { headers: NO_STORE });
 

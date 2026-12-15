@@ -1,3 +1,4 @@
+import { storedUserHasOfficerAccess } from '@/lib/raid-lead';
 import { NextResponse } from 'next/server';
 import { needsForBot, parseNeedInput } from '@/lib/class-needs';
 import { readNeedRowsUncached, setClassNeed } from '@/lib/class-needs-data';
@@ -17,7 +18,7 @@ export async function GET(request: Request) {
 
 /**
  * PUT /api/bot/needs — `{ wowClass, spec, status, byDiscordId }` from /recruitment. The same
- * write as the web needs editor. 403 unless `byDiscordId` is an officer; 400 for an unknown
+ * write as the web needs editor. 403 unless `byDiscordId` is an officer or Raid Lead; 400 for an unknown
  * class, spec or status.
  */
 export async function PUT(request: Request) {
@@ -31,7 +32,7 @@ export async function PUT(request: Request) {
     const parsed = parseNeedInput(read.body);
     if (!parsed.ok) return reply(400, { error: parsed.error });
     const by = await userByDiscordId(byDiscordId);
-    if (!by || by.role !== 'OFFICER') return reply(403, { error: 'Only officers set recruitment needs.' });
+    if (!by || !storedUserHasOfficerAccess(by)) return reply(403, { error: 'Only officers set recruitment needs.' });
     await setClassNeed(parsed.value);
     const { wowClass, spec, status } = parsed.value;
     return reply(200, { wowClass, spec, status });

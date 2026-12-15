@@ -162,6 +162,9 @@ model Raid {
   template          RaidTemplate? @relation(fields: [templateId], references: [id])
   seriesId          String?
   series            RaidSeries?   @relation(fields: [seriesId], references: [id], onDelete: SetNull)
+  firstNightId      String?   @unique          // new (810): only the follow-up points to the first night
+  firstNight        Raid?     @relation("LinkedNights", fields: [firstNightId], references: [id], onDelete: SetNull)
+  followUp          Raid?     @relation("LinkedNights")
   detached          Boolean   @default(false)  // edited individually; series edits skip it
   status            RaidStatus @default(SCHEDULED)
   locksAt           DateTime
@@ -170,6 +173,7 @@ model Raid {
   discordMessageId  String?
   postedAt          DateTime?
   postPing          PostPing?                  // new (808): who the first post pings, set with postedAt (§6 step 2); never recomputed
+  postPingAlone     Boolean @default(false)    // new (834): linked post decided for this night only (§6 step 2)
   remind72At        DateTime?                  // set when sent; no longer set from 609 (§6 step 3), kept for older code
   remind24At        DateTime?
   lockInHours       Int       @default(24)     // new (609): roster lock-in, hours before startsAt (§7, Roster lock-in)
@@ -220,7 +224,8 @@ enum CoreRelease { DECLINED SWITCHED NO_ANSWER NOT_BROUGHT OFFICER LEFT_GUILD }
 /// New (808). Who a raid's first Discord post pings (§5 `raid.post`, §8): the Raider role, the
 /// raid's core members in its thread, or nobody. A new enum: no older code reads it. `postPing`
 /// is null on a raid not yet queued for posting, and on one queued before 808, which reads as
-/// RAIDER. NONE is for the follow-up night of a linked pair (#814); nothing sets it before then.
+/// RAIDER. NONE is for a linked night whose uncancelled partner already posted for the pair
+/// (postedAt set, postPingAlone false; §6 step 2), not necessarily the follow-up by date.
 enum PostPing { RAIDER CORE NONE }
 
 /// New (609). A series' core list, copied to each raid the series makes (§6 step 1).
@@ -391,6 +396,33 @@ row that is `null` or `ABSENT` becomes `ROSTER`. `queuedAt` is set from each ans
 `updatedAt`. The migration that adds the core and lock-in columns sets `lockedInAt` on every
 raid already past its lock-in time, with no messages.
 
+### Linked raid nights (new 810)
+
+- A pair contains exactly two raids. Only scheduling (`POST /api/raids`) creates a link,
+  making both nights in one transaction; existing raids cannot be linked. The follow-up's
+  nullable, unique `firstNightId` points to the first night. Neither night may belong to a
+  series, be its own other night, or belong to another pair (no chains or third night).
+  A database check rejects a self-link; the site enforces the remaining pair rules.
+- Deleting the first night sets the follow-up's link to null; deleting the follow-up removes
+  its link. Either way the survivor is an ordinary raid, with its answers untouched.
+  Cancelling either night keeps the link and does not cancel the other night.
+- The follow-up must start **strictly after** the first night's end (`startsAt + durationMin`),
+  and both starts must be in the same **raid week**: Tuesday 7:00 AM guild time, inclusive,
+  to the next Tuesday 7:00 AM, exclusive (`GUILD_TZ`). Each night is judged by its start;
+  exactly 7:00 AM Tuesday belongs to the new week. Reset follows daylight saving: 7:00 AM on
+  the guild's clock all year, not a fixed UTC offset or a fixed 168-hour interval.
+- Scheduling or editing a pair refuses a result outside that shape, before writing either
+  night. Date and start-time edits affect only the selected night but validate the resulting
+  pair; duration edits also recheck its order. Order failure takes precedence over week
+  failure. The site uses the same check for scheduling and editing; the bot checks nothing.
+  Example (2026, guild time, evening starts): Tue Dec 15 and Thu Dec 17 are valid; Mon Dec 21
+  and Wed Dec 23 are refused because reset is Tue Dec 22 at 7:00 AM.
+- Compatibility: the link is additive and nullable, every existing raid is unlinked, and
+  older site code ignores it. The API additions below are optional for older bots; missing
+  `linked` means no both-nights control. This contract precedes the site's implementation
+  (https://github.com/robpaolella/bureaucracy-forever/issues/811 through
+  https://github.com/robpaolella/bureaucracy-forever/issues/814).
+
 ### Chosen role data and compatibility (new 713)
 
 Plan: https://github.com/robpaolella/bureaucracy-forever/issues/713 (decisions and critique
@@ -431,23 +463,32 @@ character routes below: their `reason` is a stable code and `error` is the messa
 Any route that takes `Idempotency-Key` may also answer `409 { reason: "in_progress", error }`
 (§1.6): retry with backoff under the same key rather than showing it.
 
+**Actor authority (831).** The routes below marked **Officer or Raid Lead** use the site's
+shared rule: stored `role = OFFICER`, or stored `role = MEMBER`, `rank = RAID_LEAD` and
+`inGuild = true` while `DISCORD_ROLE_RAID_LEAD` is configured. The current row is read for
+each action. With the setting missing, only officers pass. Other actors receive 403.
+Application decisions, reopening and trial check-ins remain **officer-only**. Bearer-only
+reads (including application/log lookups and upcoming interviews) remain bearer-only; the
+bot checks command access for `/broadcast`, `/interviews`, `/reschedule`, `/logs`,
+`/recruitment`, `/interview` and `/message` (bot follow-up 544).
+
 | Method | Route | Purpose |
 |---|---|---|
 | GET | `/outbox?limit=20` | Next pending jobs whose `runAfter` has passed. Marks them RUNNING with `lockedAt`. Jobs locked > 5 min are returned again. |
 | POST | `/outbox/:id/ack` | `{ ok: true, result? }` → DONE, store result, apply it (see §5). `{ ok: false, error }` → attempts+1, PENDING with `runAfter = now + 2^attempts min`, FAILED after 5. |
 | POST | `/tick` | Runs everything due (§6). Idempotent. Returns counts of what it did. |
 | GET | `/applications/:id` | Full application + notes, for rendering, plus `interview`: the latest attempt in the `GET /interviews/:id` shape without `slots`, or `null` if there is none, `reminder`: `{ pending, live }` (§6 step 14, Fresh check), `switched`: boolean (true once `switchedAt` is set), and `declineMessage`: the standard decline message for this applicant (text below), for the Discord preview. It is built by the same function the decision uses, so the preview is what a standard decline sends. |
-| POST | `/applications/:id/decision` | `{ status: ACCEPTED\|DECLINED, byDiscordId, reason?, message?, acceptAs? }`. `message` (Decline only) and `acceptAs` (Accept only) are described under [Decision request](#decision-request), with every 400 and 409. 409 if not PENDING. The unused `reason` field is unchanged. |
-| POST | `/applications/:id/reopen` | `{ byDiscordId }`. 409 if PENDING. Clears the decision message fields and `decisionId`; `switchedAt` stays. |
-| POST | `/applications/:id/notes` | `{ discordMessageId, authorDiscordId, body, createdAt, mentions? }` ([Mentions](#mentions)). Author must resolve to an OFFICER; otherwise 403 and the bot ignores the message. |
+| POST | `/applications/:id/decision` | `{ status: ACCEPTED\|DECLINED, byDiscordId, reason?, message?, acceptAs? }`. `message` (Decline only) and `acceptAs` (Accept only) are described under [Decision request](#decision-request), with every 400 and 409. Officer-only (`byDiscordId` must resolve to an OFFICER, else 403). 409 if not PENDING. The unused `reason` field is unchanged. |
+| POST | `/applications/:id/reopen` | `{ byDiscordId }`. Officer-only (403 for a Raid Lead). 409 if PENDING. Clears the decision message fields and `decisionId`; `switchedAt` stays. |
+| POST | `/applications/:id/notes` | `{ discordMessageId, authorDiscordId, body, createdAt, mentions? }` ([Mentions](#mentions)). Officer or Raid Lead author; otherwise 403 and the bot ignores the message. |
 | PATCH | `/notes/by-message/:discordMessageId` | `{ body, mentions? }` ([Mentions](#mentions)): replaces the stored `mentions`; omitted, it clears them. |
 | DELETE | `/notes/by-message/:discordMessageId` | soft delete |
 | GET | `/raids/:id` | Raid + template + counts + `requirements` and `bars` + `viewer` block when `?discordId=` is given. `requirements` (needed) and `bars` (roster acceptances) are `{ tank, healer, dps }`; `bars` counts ROSTER + ACCEPT by the brought character's role, with melee and ranged counted as DPS (**changed (713):** by the role the sign-up counts in, §3). A site from before this change sends `{ tank, healer, melee, ranged }` instead, and the bot must accept both: it draws three lines (Tanks, Healers, DPS) when `requirements` has a `dps` key, otherwise four. A missing `bars` key counts as 0. Stored values in the older shape are read by the site as DPS = melee + ranged. A character's `raidRole` stays tank, healer, melee or ranged. The `viewer` block is `{ standing, response, character, characters?, lootTable, reservesLocked, reservesComplete, reservesUrl }`, or `null` when that member has no sign-up (so cannot reserve). `lootTable` is true when loot is on, the raid allows reserves (officers can switch reserves off for one raid), the raid's template has at least one loot-table item and the member can reserve; it is false for a member on the Trial rank, who can't set reserves, so the bot shows them no reserve prompt; `reservesLocked` is true from `startsAt − 120 min` (the reserve lock, not the sign-up lock; with `OPEN_UNTIL_START` on, which only staging sets, the reserve lock is the start, and the bot keeps using the lock times and flags the site sends); `reservesComplete` is true only when the member has both a hard and a soft reserve on the raid, as for `raid.reserves.remind`; `reservesUrl` is `<site>/members/calendar/<raidId>?reserves=1`, which opens that member's own reserves window after sign-in when they are Accept or Tentative with a character, the raid is not cancelled and reserves aren't locked, and otherwise just shows the raid page. `character` is the brought character `{ id, name, wowClass, spec, raidRole, level, underRaidLevel }` (the sign-up's saved character, otherwise the main), or `null`; `level` is the character's level from Blizzard's WoW Forever profile, or `null` when unknown (never looked up, not found, or last confirmed over 30 days ago), and `underRaidLevel` is true only when `level` is known and under 60 (the site decides the threshold; the bot shows it, never compares levels itself); the bot must tolerate both fields missing on older sites; a first Accept or Tentative saves the member's default character when they have set one (see `/respond`); `wowClass` and `raidRole` are lowercase. `characters` is the member's list in the `/members/:discordId` format, main first then alts by name, sent only when the member has alts (**changed (713):** whenever the member has more than one choice, each character with its `roles`; see [Chosen role](#chosen-role-new-713)). `POST /raids/:id/respond` answers with the same `viewer` block. The bot must tolerate a missing `character` on older sites and show no character menu without `characters`. Character names are private to this viewer block, never added to the embed (§8). **New (609)**, all of which a site from before 609 doesn't send (the bot then keeps today's behaviour, §8): `counts.standby`, the stand-by count (`BENCH` rows, §3), with `counts.bench` kept as a copy of it; `slotsLeft`, true while at least one role has a free slot for a member who isn't core (§3), which the post uses for the invite line (§8); `lockInAt` (ISO, `startsAt − lockInHours`) and `lockedInAt` (ISO or `null`); `officerThreadId` (`null` until the officers' thread exists, §8); and in the `viewer` block `place` (`"roster"` when the sign-up holds a slot, `"standby"` when it is on stand-by, `null` when unanswered or declined), `core` (`{ characterId, characterName, held }` when one of the viewer's characters is on this raid's core list, `held` true while the hold is active; otherwise `null`) and `placement` (the placement sentence, §8, or `null` when unanswered or declined, except a held core slot, which has its own sentence). The bot shows `placement` as the site sends it and never builds one. **New (713):** the `viewer` block adds `role` and `roleChosen` ([Chosen role](#chosen-role-new-713)). **New (808):** `postPing`, who the raid's first post pings: `"raider"`, `"core"` or `"none"` as tick recorded it (§6 step 2), or `null` while the raid hasn't been queued for posting and for a raid queued before 808 (the bot reads `null`, a missing field or a value it doesn't know as `"raider"`); and `postPingDiscordIds`, for `"core"` the Discord ids of the raid's active core members (`RaidCore` rows with `releasedAt` null) as they are when the bot asks, oldest core entry first, so someone taken off the core list before the job runs isn't pinged; `[]` for any other value. A site from before 808 sends neither. |
-| GET | `/raids?byDiscordId=` | For `/broadcast` (§14). Officers only. `{ raids: [{ id, name, startsAt, status }] }`: every raid whose `startsAt` is at or after now minus 7 days, any `status` (including `CANCELLED` and `DONE`), earliest first, at most 25 (the furthest-future drop off). `name` is the stored raid name (`Template — Ddd Mon D`, or `Template: <addition> — Ddd Mon D` when officers added words to the title, such as "Upper Blackrock Spire: Key Run — Tue Nov 24"; at most 100 characters); `startsAt` is ISO; `status` is the `RaidStatus`. None: `{ raids: [] }`. Read-only. |
-| GET | `/raids/:id/signups?byDiscordId=` | For `/broadcast` (§14). Officers only. `{ raid: { id, name, startsAt, status }, signups: [{ discordId, response, standing }] }`, one entry per sign-up row: `response` is `ACCEPT`, `TENTATIVE`, `ABSENT` or `null`; `standing` is `ROSTER` or `BENCH`. From 609 `BENCH` means on stand-by (§3), so the shape is unchanged and `/broadcast` reads stand-by from it (§14). Checks run in this order: bad bearer 401; missing or malformed `byDiscordId` 400 `{ reason: "invalid", error }`; not an officer (or unknown id) 403 `{ reason: "forbidden", error: "Only officers can send broadcasts." }`; unknown raid 404 `{ error }`. Both routes share the 400 and 403 rules. Read-only. |
+| GET | `/raids?byDiscordId=` | For `/broadcast` (§14). Officer or Raid Lead. `{ raids: [{ id, name, startsAt, status }] }`: every raid whose `startsAt` is at or after now minus 7 days, any `status` (including `CANCELLED` and `DONE`), earliest first, at most 25 (the furthest-future drop off). `name` is the stored raid name (`Template — Ddd Mon D`, or `Template: <addition> — Ddd Mon D` when officers added words to the title, such as "Upper Blackrock Spire: Key Run — Tue Nov 24"; at most 100 characters); `startsAt` is ISO; `status` is the `RaidStatus`. None: `{ raids: [] }`. Read-only. |
+| GET | `/raids/:id/signups?byDiscordId=` | For `/broadcast` (§14). Officer or Raid Lead. `{ raid: { id, name, startsAt, status }, signups: [{ discordId, response, standing }] }`, one entry per sign-up row: `response` is `ACCEPT`, `TENTATIVE`, `ABSENT` or `null`; `standing` is `ROSTER` or `BENCH`. From 609 `BENCH` means on stand-by (§3), so the shape is unchanged and `/broadcast` reads stand-by from it (§14). Checks run in this order: bad bearer 401; missing or malformed `byDiscordId` 400 `{ reason: "invalid", error }`; not an officer or Raid Lead (or unknown id) 403 `{ reason: "forbidden", error: "Only officers can send broadcasts." }`; unknown raid 404 `{ error }`. Both routes share the 400 and 403 rules. Read-only. |
 | POST | `/raids/:id/respond` | `{ discordId, response: ACCEPT\|TENTATIVE\|ABSENT, reason?, characterId? }`. Optional `characterId` must belong to the member; invalid/not theirs, or any character with ABSENT, returns 400. Omitted: on a first Accept or Tentative (the sign-up had no answer, was withdrawn, or was ABSENT) bring the member's default character, which they set on the site; without a default, or on any other answer, preserve the saved choice, or use the main for a new sign-up. Changing the default later never changes existing sign-ups, and a deleted default means none. `/bench` follows the same rule. A new sign-up can choose an alt directly. For a chosen or default character that differs from the saved one, write the answer then switch character in the same transaction using the shared reserve rule; a switch refusal rolls back the entire answer and returns its status and `{ reason }`. Success includes `removedReserves: [{ kind, itemName, reason }]` (no item ids; `[]` when none or no switch), so the bot can explain reserves the new character cannot take. Uses `Idempotency-Key`, replaying the original status and body except `viewer.character.level` and `viewer.character.underRaidLevel`, which are omitted (**changed (728):** and the same two fields on each `viewer.characters` item). Rules in §7, including the sign-up lock. `/bench` does not accept character choice. **New (609):** an optional `confirm` (boolean; anything else is 400) is the member's go-ahead. A change that would give up the member's slot or core slot (§7, Go-ahead) is refused unless `confirm` is `true`, with `409 { reason, needsConfirm: true }` where `reason` is the warning text (§8) the bot shows above **Confirm** / **Keep my slot**; nothing is changed. **New (736):** an overlap warning (§7, Go-ahead) is the same 409 with `overlap: true` added, `{ reason, needsConfirm: true, overlap: true }`; a bot that ignores `overlap` still works with the old labels, and one that reads it labels the buttons **Answer anyway** / **Go back**. Confirm sends the same request again with `confirm: true` under the Confirm click's own `Idempotency-Key`. A `confirm` on a change that needs none is ignored. Success echoes the `viewer` block with its new `place`, `core` and `placement`. With no `characterId`, an answer from a member with an active core hold brings the core character, ahead of the default (§7). **New (713):** an answer keeps a chosen role unless it changes the character ([Chosen role](#chosen-role-new-713)); `/respond` takes no `role`. |
 | POST | `/raids/:id/bench` | `{ discordId }`. Before 609: opt onto the bench, 409 if already on roster. **Changed (609):** kept only for a click on an old **Join bench** button; it answers exactly as `/respond` with `response: ACCEPT` and no `characterId`, including its reply body (`removedReserves` too). An Accept never needs the go-ahead, so it is never refused for one. |
-| POST | `/raids/:id/attendance` | `{ byDiscordId, attended: [discordId], absent: [discordId] }`. Officers only, after `startsAt + durationMin`. |
+| POST | `/raids/:id/attendance` | `{ byDiscordId, attended: [discordId], absent: [discordId] }`. Officer or Raid Lead, after `startsAt + durationMin`. |
 | PUT | `/raids/:id/character` | `{ discordId, characterId }` changes the character on an Accept/Tentative sign-up using the shared switch/reserve rule. 200 `{ character: { id, name, wowClass, spec, raidRole, level, underRaidLevel }, removedReserves: [{ kind, itemName, reason }] }`; class and role are lowercase, removed reserves omit item ids; `level` and `underRaidLevel` are as in the `GET /raids/:id` viewer block, and the bot must tolerate both missing. Choosing the character already brought returns 200 with `removedReserves: []`, even after the sign-up lock. Otherwise `locksAt` governs (not the reserve lock); no officer override. 400 `{ reason: "invalid", error }` for a malformed body or a character not owned by the member; 409 `{ reason: "no_signup"\|"cancelled"\|"done"\|"locked", error }` for no Accept/Tentative sign-up or a closed raid; 403 `{ reason: "forbidden", error }` for a social member. `error` is the site's refusal message, including the sign-up lock message for `locked`. Unknown member or raid: 404 `{ error }`; oversized body: 413 `{ error }`. Uses `Idempotency-Key`, replaying the original status and body (including removed reserves) except `character.level` and `character.underRaidLevel`, which are omitted. **New (609):** the same optional `confirm` as `/respond`. A switch that gives up the slot or core slot without it is `409 { reason: "needs_confirm", error, needsConfirm: true }`, `error` being the warning text (§8), and changes nothing; the "Which character?" menu then shows **Confirm** / **Keep my slot**. The 200 reply adds `place` and `placement`, as in the viewer block. **New (713):** an optional `role`, and the reply adds `role` and `roleChosen` ([Chosen role](#chosen-role-new-713)). |
 | GET | `/members/:discordId` | role, rank, guild membership, main character (existing fields unchanged), plus `characters: [{ id, name, wowClass, spec, raidRole, isMain }]`, main first then alts by name. `wowClass` and `raidRole` are lowercase. 404 if unknown. |
 | POST | `/members/:discordId/characters` | `{ name, wowClass, spec, raidRole }` adds an alt; `name` must be two parts, a first and a second name ("Red Tape"), 2–12 letters each, else 400 `invalid`; using the site's character rules; `raidRole` maps to the rules' `role`. 201 `{ character: { id, name, wowClass, spec, raidRole, isMain } }`; same-name alt for this member returns 200 with the existing character, without changing it. 404 unknown member; 400 `{ reason: "invalid", error }`; 413 `{ error }` for an oversized body; 409 `{ reason: "name_taken"\|"limit"\|"no_main"\|"busy", error }` (`busy` means retries lost a race; retry with a new interaction/key, since the same key replays the same failure). Maximum eight characters including main. Uses `Idempotency-Key`; a replay preserves the original status and body. Queues `member.classes.sync` (§5) when a character was added or removed. |
@@ -456,22 +497,22 @@ Any route that takes `Idempotency-Key` may also answer `409 { reason: "in_progre
 | GET | `/classes` | Classes, specs and the raid roles each spec fills, for the bot's menus. |
 | POST | `/members/:discordId/trial` | `{ action: promote\|extend, days?, byDiscordId }` from the trial check-in (§3). `byDiscordId` must be an OFFICER, else 403. `days` is 1–7 for extend. 404 unknown member; 409 with `reason` when they are not a trial any more. Answers `{ action, rank, checkInAt? }`. |
 | GET | `/needs` | Recruitment needs for `/recruitment` (§9.8): `{ statuses: [high, medium, closed], classes: [{ key, label, specs: [{ name, status }] }] }`, every spec listed, closed unless an officer set it. A spec that fills two raid roles is listed once per role, each with its own status: Feral is `Feral Tank` and `Feral Melee DPS`. |
-| PUT | `/needs` | `{ wowClass, spec, status, byDiscordId }` from `/recruitment`; `spec` is a name from `GET /needs`. `byDiscordId` must be an OFFICER, else 403; 400 for an unknown class, spec or status. The same write as the web needs editor, so the recruitment page, the home teaser and the officer editor show it within a minute. Anything but high also takes the spec's home-page star away. Answers `{ wowClass, spec, status }`. |
+| PUT | `/needs` | `{ wowClass, spec, status, byDiscordId }` from `/recruitment`; `spec` is a name from `GET /needs`. Officer or Raid Lead `byDiscordId`, else 403; 400 for an unknown class, spec or status. The same write as the web needs editor, so the recruitment page, the home teaser and the officer editor show it within a minute. Anything but high also takes the spec's home-page star away. Answers `{ wowClass, spec, status }`. |
 | POST | `/members/sync` | `{ members: [{ discordId, name, avatarUrl, roles }], full }`. Upserts every member's name, avatar, site role, `inGuild` and rank from their Discord roles (§3). With `full`, anyone not listed gets `inGuild = false`. Idempotent; no Idempotency-Key needed. |
-| POST | `/applications/:id/messages` | Officer → applicant relay (§13). `{ byDiscordId, body }`, key = the popup's interaction id. 201 `{ message }` with status `QUEUED`; enqueues `application.message.send`. |
+| POST | `/applications/:id/messages` | Officer or Raid Lead → applicant relay (§13). `{ byDiscordId, body }`, key = the popup's interaction id. 201 `{ message }` with status `QUEUED`; enqueues `application.message.send`. |
 | POST | `/applicant-messages` | An applicant's DM to the bot (§13). `{ discordId, dmChannelId, dmMessageId, body, createdAt, attachments, mentions? }` ([Mentions](#mentions)), key = the DM message id. `{ stored: true, applicationId, messageId }` and enqueues `application.message.copy`, or `{ stored: false }`. |
 | PATCH | `/applicant-messages/:dmMessageId` | `{ body, mentions? }` ([Mentions](#mentions)). Edit of a stored DM (§13). `{ changed, … }`. |
 | DELETE | `/applicant-messages/:dmMessageId` | Delete of a stored DM (§13): marks it deleted, keeps the text. `{ changed, … }`. |
 | GET | `/applicant-messages/open` | For the bot's catch-up (§13): one entry per `PENDING` application. |
 | GET | `/messages/:id` | One relay message for rendering (§13), with `ping`. |
-| POST | `/applications/:id/interview` | Start an interview (§12). `{ byDiscordId, confirmSecond? }`. 201 `{ interview }` (the read shape below). Enqueues `interview.request`. |
+| POST | `/applications/:id/interview` | Start an interview (§12). Officer or Raid Lead. `{ byDiscordId, confirmSecond? }`. 201 `{ interview }` (the read shape below). Enqueues `interview.request`. |
 | GET | `/interviews/upcoming` | Every `BOOKED` interview whose `bookedStart` is after now, for the bot's `/interviews` command (§8): `{ interviews: [{ interviewId, applicationId, startsAt (ISO), characterName, bookedBy: { discordId, name } \| null, threadId \| null }] }`, in start order; the same item shape as the `interview.digest` payload (§5). Interviews still arranging a time are not listed. Matched before `/interviews/:id`. |
 | GET | `/interviews/:id` | Read an interview for rendering (§12): `{ id, applicationId, attempt, status, endReason, applicant: { discordId, characterName }, threadId, timeZone, timesRevision, slots: [ISO], requestedAt, timesUpdatedAt, requestedBy, proposedStart, proposedBy, bookedStart, bookedAt, bookedBy, endedAt, pageUrl, requestDmId, timesMessageId, proposalMessageId, proposalDmId, bookedMessageId }`. `bookedAt` is the booking token (§12, Lifecycle), ISO or `null`. `requestedBy`, `proposedBy` and `bookedBy` are `{ discordId, name }` or `null`; `pageUrl` is `<site>/apply/interview`. 404 `{ error }` if unknown. |
-| POST | `/interviews/:id/book` | `{ startsAt, timesRevision, byDiscordId }`. 200 read shape. |
-| POST | `/interviews/:id/reschedule` | `{ startsAt, bookedAt, byDiscordId }`: move a `BOOKED` interview to another of the applicant's bookable starts (§12, Reschedule). `bookedAt` is the booking token read when the officer's `/reschedule` ran. 200 read shape. Enqueues `interview.moved`. |
-| POST | `/interviews/:id/propose` | `{ startsAt, byDiscordId }`. 200 read shape. |
+| POST | `/interviews/:id/book` | `{ startsAt, timesRevision, byDiscordId }`. Officer or Raid Lead. 200 read shape. |
+| POST | `/interviews/:id/reschedule` | `{ startsAt, bookedAt, byDiscordId }`: Officer or Raid Lead; move a `BOOKED` interview to another of the applicant's bookable starts (§12, Reschedule). `bookedAt` is the booking token read when the officer's `/reschedule` ran. 200 read shape. Enqueues `interview.moved`. |
+| POST | `/interviews/:id/propose` | `{ startsAt, byDiscordId }`. Officer or Raid Lead. 200 read shape. |
 | POST | `/interviews/:id/answer` | `{ discordId, answer: accept\|decline }`. 200 read shape. |
-| POST | `/interviews/:id/cancel` | `{ byDiscordId }`. 200 read shape. |
+| POST | `/interviews/:id/cancel` | `{ byDiscordId }`. Officer or Raid Lead. 200 read shape. |
 | POST | `/interviews/voice-join` | `{ discordId, channelId }`. 200 `{ notified: boolean, interviewId? }`. |
 | GET | `/health` | `{ ok: true, version }` |
 
@@ -480,6 +521,82 @@ Every write here that changes something Discord shows **also enqueues the matchi
 posts the response, the site stores it and enqueues `raid.update`, the bot picks that up on
 its next poll and re-renders from `GET /raids/:id`. The bot must not update the embed
 directly from the click; it may reply ephemerally ("You're set to Accept") immediately.
+
+### Linked nights API (new 810)
+
+**`GET /raids/:id`** adds `linked`, null for an unlinked raid, otherwise:
+
+```json
+{
+  "linked": {
+    "id": "other-night-id",
+    "name": "Onyxia's Lair — Thu Dec 17",
+    "startsAt": "2026-12-18T04:00:00.000Z",
+    "night": "first",
+    "bothOpen": true
+  }
+}
+```
+
+`id`, `name` and ISO `startsAt` describe the **other** night. `night` describes the
+**requested** night: `"first"` or `"follow_up"`. `bothOpen` is true only while both raids
+accept a member's answer under the site's actual single-night write rule: neither cancelled
+nor done, and neither past its effective sign-up closing time, including the site's
+`OPEN_UNTIL_START` setting. It is not an officer override or a prediction from the bot's clock.
+The site computes it even without `?discordId=`. A bot from before 810 ignores `linked`;
+a new bot treats a missing or null block as unlinked and never guesses a pair.
+
+**`POST /raids/:id/respond`** adds optional `bothNights` (boolean; other types are 400).
+Omitted or false leaves today's request, reply and rules unchanged. True is allowed only with
+`response: ACCEPT`, from the member themselves (`discordId` is the clicking member), without
+`characterId`; invalid combinations are 400 `{ reason: "invalid", error }`. This is not an
+officer action for another member, and carries no character or role choice.
+
+- The link is resolved and both nights are locked by id in ascending order and re-read in one
+  database transaction (§7, Both nights). If the requested raid is gone, 404 `{ error }`;
+  if it exists but is no longer linked, 409
+  `{ reason: "These raids are no longer linked. Answer for this night on its raid post." }`,
+  with nothing changed. As for the other `/respond` 409s, the bot shows `reason` verbatim.
+- Each night independently gets Accept by today's member rules. An existing answer keeps that
+  night's saved character and chosen role; an already accepted night is unchanged. A night
+  with no answer yet uses the ordinary first-Accept character rule (active core character,
+  then default, then saved choice/main as applicable), and its ordinary role rule. No choice
+  is copied between nights. All ordinary reserve checks and effects still apply per night.
+- Before writing **either** night, gather every go-ahead required by either single-night
+  action (in practice, the core-overlap warning). Return one 409
+  `{ reason, needsConfirm: true, overlap: true }` for overlap, with `reason` combining the
+  site's warning for each affected night, prefixed by that night's name, in start order.
+  Nothing changes, including on a night needing no warning. A confirm click sends the same
+  pair request with `confirm: true` under that click's own idempotency key. Go back writes
+  nothing. Confirmation rechecks both nights' current rules; it does not force a closed night.
+- Otherwise return 200 `{ results: [...] }`, exactly one result per night in start order
+  (id breaks ties). Each has `raidId`, `name`, ISO `startsAt`, `outcome`
+  (`"saved"`, `"unchanged"` or `"skipped"`), `reason` (null, `"closed"` or `"refused"`),
+  `message` (the site's plain refusal sentence for a skipped night, otherwise null), `place`
+  and `placement` (as in `viewer`), and `removedReserves` (as for a single answer).
+  `closed` includes locked, cancelled and done; `refused` is any other refusal under the
+  single-night rules. A skipped result describes the unchanged place, or null if none,
+  and has `removedReserves: []`. A repeated Accept is `unchanged`, never a new place in line.
+  Even when both nights are skipped the reply is 200 with two results; request/authentication,
+  missing-raid and missing-link failures above are not per-night results.
+- Save each permitted answer, its normal side effects and outbox jobs, and the complete
+  idempotency status/body in **the same database transaction**. A refused night is skipped,
+  not a rollback of the other night's permitted action. Unexpected database errors roll back
+  everything and store no success. A retry of the interaction id replays the original two
+  results, never applies either night twice, including after the bot or site restarts (§1.6).
+  Go-ahead replies are replayed too; a confirmed request always has its own key.
+
+**Pair ping data.** `postPing` remains the immutable enqueue-time decision (§6 step 2).
+For a pair's `"core"` post, `postPingDiscordIds` is the union of both nights' active core
+members when read, each Discord id once (oldest core entry first, entry id breaks ties).
+With `postPingAlone` true it uses this night's active members only, even after the other
+night is restored. With the other night cancelled or deleted it also uses this night's
+active members only. **New (834):** `GET /raids/:id` also sends `postPingPair`, a boolean
+true only when this post's `"core"` decision supplies both nights' members (the other night
+exists, is not cancelled, and this post did not decide alone). It is false for a single-night
+list, `"raider"`, `"none"`, or null. The bot uses pair wording (§8) only when this field is
+true; absent means single-night wording for compatibility with older sites. The bot
+still filters members who left the server (§5). No new outbox job type is needed.
 
 ### Chosen role (new 713)
 
@@ -540,8 +657,8 @@ site's.
   roles now gets a one-item `characters`, so that bot shows a one-option "Which character?" menu whose only option changes nothing. It fails the new
   `raid.signup.changed` job (§5) as "unknown type", which is why the bot goes first.
 
-Officers change someone else's character or role on the site's raid page only (§9.5); the
-bot's API has no officer route for it.
+Officers or Raid Leads change someone else's character or role on the site's raid page only (§9.5); the
+bot's API has no officer or Raid Lead route for it.
 
 ### Decision request
 
@@ -678,13 +795,13 @@ mentions: {
 | `raid.update` | Re-render the embed (title prefix and colour carry the state) from `GET /raids/:id`. **Changed (808):** every re-render (`raid.update`, `raid.lock`, an edit, a restore) keeps the line `postPing` gives (`"raider"`, `null`, missing or unknown: the Raider line; `"core"` or `"none"`: none), so a post that went out without the Raider line never shows it later, and no re-render pings anyone. | — | — |
 | `raid.remind` | DM each member in `payload.discordIds` (`{ raidId, discordIds, hours }`) once: "**<raid title>** is in about <hours> hours and you haven't answered yet. Answer on the raid post: <link to the raid message in `RAID_SIGNUPS_CHANNEL_ID`>, or on the web: <raid page URL>". That wording is for a positive-number `hours` (the scheduled reminders). When `hours` is `null` (the manual **Nudge in Discord**), missing, or not a positive number, there is no default: the line reads "**<raid title>** starts <t:START:R> and you haven't answered yet. …", START being the raid's `startsAt` as a Discord relative timestamp. A member whose DM Discord refuses (closed, blocked) is pinged in the raid's thread instead, in one message with the old reminder wording ("The raid is in about <hours> hours …", or "The raid starts <t:START:R> …" under the same null-hours rule) that mentions only them. Then one thread line that pings nobody counts both ("Sign-up reminder sent by DM to 5 members; 1 pinged here instead."). Skip members who left the server; post nothing when none are reachable. A retried job never DMs or pings anyone twice (the bot keeps a per-job record in its own SQLite file under `/data`, so this also holds across a restart). **Changed (609):** the new site no longer queues it, neither the 72 and 24 hour reminders nor Nudge, which become `raid.core.remind`; the bot keeps handling it for jobs already in the queue and for a site from before 609. | — | — |
 | `raid.reserves.remind` | DM each member in `payload.discordIds` once: "You haven't picked both loot reserves for **<raid title>**. Choose them before <t:lock:F>: <link to the raid page's Loot reserves section>". Fallback ping, thread line ("Loot reserve reminder sent by DM to 4 members.") and retry rule as for `raid.remind`. Skip members the bot cannot reach. Payload: `{ raidId, discordIds: string[], reservesLockAt: ISO timestamp }`. Ordered with other jobs for this raid. | — | — |
-| `raid.lock` | Re-render as 🔒 Locked, post "Sign-ups are locked. Officers can still change answers on the web." in the thread. | — | — |
+| `raid.lock` | Re-render as 🔒 Locked, post "Sign-ups are locked. Officers or Raid Leads can still change answers on the web." in the thread. | — | — |
 | `raid.cancel` | Edit the message to the compact ❌ line with `payload.reason`, remove buttons, DM everyone who ACCEPTed, archive the thread. **New (609):** the site queues the officers' closing post (`raid.officers.post`, kind `closed`) in the same transaction. | — | — |
 | `raid.close` | Edit the message to the compact ✅ line with the attended count, remove buttons, archive the thread. **New (609):** as for `raid.cancel`, with the closing post. | — | — |
 | `raid.delete` | `{ raidId, threadId, messageId }`: the raid row is already gone, so nothing is fetched. Delete the thread (archive it when the bot lacks Manage Threads), then the message. Quiet: no thread notice, no DMs. Missing objects count as done. **New (609):** the payload adds `officerThreadId` (or `null`); the bot archives that thread too, quietly. A bot from before 609 ignores it, and the thread archives itself after a week. | — | — |
-| `raid.slot.given` | **New (609).** "You're in" (§8, Raid DMs). `{ raidId, discordId, characterName, role, byOfficer }`; `role` is `tank`, `healer` or `dps`, and `characterName` and `role` are `null` only for an officer's move of a sign-up with no character (§8); `byOfficer` is true when an officer moved them in, false for an automatic fill (§7). First re-read `GET /raids/:id?discordId=`: unless `viewer.place` is `"roster"`, send nothing and ack `{ skipped: "not on the roster" }`. Otherwise DM the member; a refused DM pings them in the raid's thread instead, in one message that mentions only them. | `{ dmDelivered: true\|false }` (false: pinged in the thread), or `{ skipped }` | — |
+| `raid.slot.given` | **New (609).** "You're in" (§8, Raid DMs). `{ raidId, discordId, characterName, role, byOfficer }`; `role` is `tank`, `healer` or `dps`, and `characterName` and `role` are `null` only for an officer or Raid Lead's move of a sign-up with no character (§8); `byOfficer` is true when an officer or Raid Lead moved them in, false for an automatic fill (§7). First re-read `GET /raids/:id?discordId=`: unless `viewer.place` is `"roster"`, send nothing and ack `{ skipped: "not on the roster" }`. Otherwise DM the member; a refused DM pings them in the raid's thread instead, in one message that mentions only them. | `{ dmDelivered: true\|false }` (false: pinged in the thread), or `{ skipped }` | — |
 | `raid.standby.moved` | **New (609).** "Moved to stand-by" (§8, Raid DMs). `{ raidId, discordId, characterName, role }`, both nullable as for `raid.slot.given`. Re-read as for `raid.slot.given`; unless `viewer.place` is `"standby"`, ack `{ skipped: "not on stand-by" }`. DM, with the same thread fallback. | as `raid.slot.given` | — |
-| `raid.signup.changed` | **New (713).** "An officer changed your sign-up" (§8, Raid DMs). `{ raidId, discordId, characterId, characterName, role, place, slotGiven, removedReserves }`: `role` is the role the sign-up now counts in (`tank`, `healer` or `dps`); `place` is `"roster"` or `"standby"` after the change; `slotGiven` is true when the change moved them from stand-by onto the roster; `removedReserves` is `[{ kind, itemName, reason }]` as in the `PUT /raids/:id/character` reply, `[]` for a role-only change. First re-read `GET /raids/:id?discordId=`: unless `viewer.character.id` equals `characterId`, `viewer.role` equals `role` and `viewer.place` equals `place`, send nothing and ack `{ skipped: "changed since" }` (a later change or move sends its own message). Otherwise DM the member, with the same thread fallback. | as `raid.slot.given` | — |
+| `raid.signup.changed` | **New (713).** "An officer or Raid Lead changed your sign-up" (§8, Raid DMs). `{ raidId, discordId, characterId, characterName, role, place, slotGiven, removedReserves }`: `role` is the role the sign-up now counts in (`tank`, `healer` or `dps`); `place` is `"roster"` or `"standby"` after the change; `slotGiven` is true when the change moved them from stand-by onto the roster; `removedReserves` is `[{ kind, itemName, reason }]` as in the `PUT /raids/:id/character` reply, `[]` for a role-only change. First re-read `GET /raids/:id?discordId=`: unless `viewer.character.id` equals `characterId`, `viewer.role` equals `role` and `viewer.place` equals `place`, send nothing and ack `{ skipped: "changed since" }` (a later change or move sends its own message). Otherwise DM the member, with the same thread fallback. | as `raid.slot.given` | — |
 | `raid.core.released` | **New (609).** "Core slot released" at lock-in (§8, Raid DMs). `{ raidId, discordId, characterName, role }`. Re-read as for `raid.slot.given`; when `viewer.response` is no longer `null` (they answered meanwhile), ack `{ skipped: "answered" }`. DM, with the same thread fallback. | as `raid.slot.given` | — |
 | `raid.core.remind` | **New (609).** Core members' sign-up reminder (§8, Raid DMs), scheduled (§6 step 3a) or from **Nudge in Discord**. `{ raidId, members: [{ discordId, characterName }], hours, lockInAt }`: `hours` is 48 or 24 for a scheduled reminder and `null` for Nudge (the wording is the same; `hours` is only for the bot's log); `lockInAt` is ISO. DM each member once, naming their character; refused DMs are pinged in the raid's thread, then one thread line that pings nobody counts both, skip members who left the server, post nothing when none are reachable, and never DM or ping twice, all as for `raid.remind`. | — | — |
 | `raid.officers.post` | **New (609).** A post in the officers' raid thread (§8, Officers' raid threads). `{ raidId, kind, … }`, `kind` one of `core_slot`, `lockin`, `slot_free`, `closed`, with the fields §8 lists for each, and `mentionOfficers` (boolean). The bot reads `officerThreadId` from `GET /raids/:id` when the job runs, never from the payload, so a thread made by an earlier job is reused. No thread yet (or it was deleted): post the message in `OFFICERS_CHANNEL_ID` and open a thread on it, named after the raid, set to auto-archive after a week; otherwise unarchive the thread if needed, rename it if the raid's name changed, and post there. Kind `closed` with no thread posts nothing and acks `{ skipped: "no thread" }`; otherwise it posts the closing line, then archives the thread. Missing permission to make or post in the thread: post in the channel itself, log a warning, and ack `threadId: null`. | `{ threadId, messageId, replacesThreadId? }` (`threadId` `null` for the channel fallback), or `{ skipped }`. **New (652):** `replacesThreadId` is the thread id the bot read from `GET /raids/:id` and found gone, sent only when it then opened a new thread. | store a non-null `threadId` as `Raid.officerThreadId` while it is empty, and never overwrite a stored one. **New (652):** with `replacesThreadId`, replace `Raid.officerThreadId` with `threadId` only when it still equals `replacesThreadId`; otherwise (a stale or repeated ack, a `threadId` of `null` or missing, or a `replacesThreadId` equal to `threadId`) change nothing. The next officers' post for that raid then reads the new thread. The field is additive: a bot from before this change never sends it, and a site from before it ignores it, so each keeps working with the other. |
@@ -710,6 +827,17 @@ message plus a thread instead of a forum post, and state is the embed's title pr
 colour instead of tags. The site-facing contract is identical: payloads, the ack result
 `{ threadId, messageId }`, and what the site stores (`Raid.discordMessageId` is the channel
 message, `Raid.discordThreadId` the thread).
+
+**Keeping linked posts current (new, 810).** Whenever a night's open state or date changes,
+queue exactly one `raid.update` for the other night in the **same transaction** as that change
+(reuse its update if a both-nights edit already queues it, rather than adding a duplicate):
+when tick locks it (or closes it), an edit moves or reopens it, it is cancelled, restored or
+deleted. Unlinked raids queue none. On deletion, capture the other id before removing the
+link, then queue its update so its post becomes an ordinary raid post. The changed night
+still gets its normal job (`raid.lock`, `raid.cancel`, `raid.delete`, or `raid.update`). Every
+re-render reads `linked.bothOpen` afresh and adds or removes the fifth button (§8), without
+pinging. Between closure and delivery the old button may still show: a click runs the same
+per-night rules and replies that the closed night was skipped (§4), rather than trusting it.
 
 The bot processes jobs **in order per entity** (same `applicationId`/`raidId` never in
 parallel) and up to 4 entities concurrently. The 609 jobs are raid jobs (entity the
@@ -778,6 +906,22 @@ Runs every 60 s, called by the bot. Each step is idempotent and bounded.
    `RAIDER`. An empty core list, or a raid with no slots, is `RAIDER`. Series raids alike, from
    the core list copied onto them. Decided once and never recomputed: a later core list change
    leaves it as it is.
+   **Changed (810), linked pairs:** take both raid slot locks in ascending id order and
+   re-read both raids in this transaction, so overlapping ticks cannot each decide to ping.
+   If the other night's `postedAt` is already set, it is not cancelled, and its
+   `postPingAlone` is false, set this night's `postPing = NONE`. Otherwise this post decides:
+   with an uncancelled, unposted other night, `CORE` only when **both** nights individually
+   meet the full-active-core test above (neither has zero slots); otherwise `RAIDER`.
+   For `CORE`, the API supplies both lists, deduplicated (§4). With the other night cancelled
+   or already posted alone, decide for this night alone by 808's rule above and set
+   `postPingAlone = true`. Its `CORE` recipients are this night's members only, even after
+   a restore. With no other night, decide as a single raid. `postPingAlone` is false for a
+   pair decision, `NONE`, or an unlinked raid (new additive boolean, default false).
+   Thus whichever post is **queued first** decides for the pair unless it decides alone;
+   a restored partner then gets its own decision, without re-pinging the earlier post.
+   Each night still posts on its own schedule. Set `postedAt`, `postPing`, `postPingAlone`
+   and enqueue the job atomically, once; later core,
+   date, cancellation or link changes never recompute that stored decision.
 3. **Remind (removed, 609).** Before 609: raids posted, not locked, `startsAt − now ≤ 72h`
    and `remind72At null` → enqueue `raid.remind` with the ROSTER users whose response is null;
    set `remind72At`; same at 24h. From 609 this step is gone and nothing sets `remind72At` or
@@ -995,6 +1139,22 @@ https://github.com/robpaolella/bureaucracy-forever/issues/713.
   go-ahead. A slot it gives up fills; for a core member, see Core characters.
 - Every response records `source` (WEB or DISCORD). Shown on every row on the web.
 
+**Both nights (new, 810; plan 804, critique finding 7)**
+- Every Both nights action, on the site or from Discord, applies its existing single-night
+  action separately to each raid, under that action's existing permissions, closing rules,
+  core, character, chosen-role, reserve, placement and fill rules. It grants no extra officer
+  override. Discord offers only the member's own Accept both nights; the site's edit and
+  officer-answer flows keep their own permitted actions.
+- Lock both raids in fixed ascending id order in one transaction, using the same locks as
+  the single-night operations. Gather all required go-aheads before any write. After any
+  required confirmation, a night the ordinary rules refuse is skipped, the other still
+  changes, and the reply names each skipped night and why. Both permitted changes and their
+  side effects commit together; unexpected failures roll back the transaction. Never call
+  two independent single-night requests from the bot or the browser.
+- Accept both nights changes only the answer. Each night keeps its own character and role;
+  a night with no answer yet gets what its first Accept normally brings (§4). Neither a
+  shared character picker nor copying one night's choices to the other is part of this action.
+
 **Slots and stand-by** (decisions 2–5, finding 3)
 - A raid's roster has slots for each role, from its Tank, Healer and DPS numbers. A slot
   counts in the role of the character the member brings now (melee and ranged both count as
@@ -1050,17 +1210,17 @@ https://github.com/robpaolella/bureaucracy-forever/issues/713.
   the last slot: one gets it, the other goes on stand-by).
 - An answer that takes a free slot at once (a raider's Accept) gets no "You're in" message:
   the reply's placement sentence says it.
-- **Officers** may move anyone onto the roster, even past the role's number
+- **Officers or Raid Leads** may move anyone onto the roster, even past the role's number
   (`raid.slot.given` with `byOfficer: true`; `movedOffAt` cleared), or onto stand-by. Moving
-  someone off and giving the slot to another member is one action: the officer chooses who gets
+  someone off and giving the slot to another member is one action: the officer or Raid Lead chooses who gets
   the slot, with the next in line already picked; there is no "leave the slot open" choice (an
-  officer who wants fewer people lowers the role's number). The member moved off gets
+  officer or Raid Lead who wants fewer people lowers the role's number). The member moved off gets
   `movedOffAt` and `raid.standby.moved`, and is never moved back automatically for that raid.
   Moving off a core member ends their hold (`OFFICER`).
-- **New (734):** **Officers** may also remove anyone from a raid, from any list (roster, a core
+- **New (734):** **Officers or Raid Leads** may also remove anyone from a raid, from any list (roster, a core
   member who hasn't answered, stand-by, Absent), until it is marked done (`DONE`), so also after
-  it starts or ends; a `DONE` or cancelled raid is refused (409 "This raid is over."). Officer route only,
-  `DELETE /api/raids/:id/signups/:userId` (401 signed out, 403 not an officer, 404 unknown raid or
+  it starts or ends; a `DONE` or cancelled raid is refused (409 "This raid is over."). Officer or Raid Lead route,
+  `DELETE /api/raids/:id/signups/:userId` (401 signed out, 403 not an officer or Raid Lead, 404 unknown raid or
   member, `200 { raidId, userId, removed }`). In one transaction, under the member's sign-up lock,
   the reserve tier lock and the raid slot lock, it deletes the member's sign-up on that raid, their
   reserves on it and their core entry on it, released or not (that raid only: the series' core list
@@ -1069,9 +1229,9 @@ https://github.com/robpaolella/bureaucracy-forever/issues/713.
   the officers' `core_slot` post with reason `removed`; the raid's post refreshes
   (`raid.update`) when posted. Nobody is told about the removal itself: no DM and no new job. A
   member with no sign-up and no core entry there returns `removed: false` and changes nothing.
-  The member may answer again like anyone not on the raid, or an officer adds them back; since the
+  The member may answer again like anyone not on the raid, or an officer or Raid Lead adds them back; since the
   core entry is gone they answer as an ordinary member and the tick gives them no unanswered row
-  (§6 step 1b). A later officer save of the series' core list for future raids (Core-list edits
+  (§6 step 1b). A later officer or Raid Lead save of the series' core list for future raids (Core-list edits
   below) can put the core entry back on this raid, since that list is its source.
 - Changing role numbers or the core list never moves anyone off by itself, with one
   exception below (removing a Tentative core member). A role over its number shows "over by N"
@@ -1286,7 +1446,7 @@ https://github.com/robpaolella/bureaucracy-forever/issues/713.
 | Back to the default | Red Tape on a Tank slot by choice | Chooses Healer, the Druid's own role | No choice stored; a switch into Healers, by the rules above (the slot moves if one is free, otherwise the warning). |
 | A core Paladin, a free slot | Rubber Stamp (Paladin, Tank) is core and Accepted, holding a Tank slot; Healers 2/3 | Chooses Healer | No warning. The hold stays, now in a Healer slot; the Tank slot fills from the Tank line. |
 | A core Paladin, role full | The same, Healers 3/3 | The same pick | Warning: "Switching to Healer gives up your core slot with Rubber Stamp. Healers are full, so you'll go on stand-by for Healers, and the core slot won't come back if you change your mind." **Confirm**: the hold ends (`SWITCHED`), Rubber Stamp goes on the Healer line, the Tank slot fills, and officers get "Core slot given up: Rubber Stamp (Tank) chose to play Healer instead. …". Picking Tank again later is an ordinary change. |
-| An officer moves a Shaman healer to DPS, DPS full | Ink Well (Shaman, Healer) holds a Healer slot; DPS 15/15; Paper Trail, a raider's Accept, is first on the Healer line | An officer chooses DPS for Ink Well in the row's Change window | No warning. Ink Well keeps a slot, now DPS: 16/15, "Over by 1" for officers. Paper Trail gets the Healer slot (`raid.slot.given`). Ink Well gets `raid.signup.changed`: "An officer changed your sign-up for **Hyjal Summit — Tue Nov 24**: you're bringing Ink Well as DPS. You're on the roster. …" |
+| An officer moves a Shaman healer to DPS, DPS full | Ink Well (Shaman, Healer) holds a Healer slot; DPS 15/15; Paper Trail, a raider's Accept, is first on the Healer line | An officer chooses DPS for Ink Well in the row's Change window | No warning. Ink Well keeps a slot, now DPS: 16/15, "Over by 1" for officers. Paper Trail gets the Healer slot (`raid.slot.given`). Ink Well gets `raid.signup.changed`: "An officer or Raid Lead changed your sign-up for **Hyjal Summit — Tue Nov 24**: you're bringing Ink Well as DPS. You're on the roster. …" |
 | The same, Ink Well on stand-by | Ink Well on the Healer line | The same change | Ink Well moves to the DPS line, `queuedAt` now. DPS is full, so they stay on stand-by: "… You're on stand-by; we'll message you if you get a slot. …". With a DPS slot free and Ink Well a raider's Accept, the fill gives them the slot and the one DM says "That gave you a slot on the roster." |
 | Switching character, its own role full | Wax Seal (Warrior, Tank) holds a Tank slot; DPS 15/15 | The member brings their alt Quill Case (Druid, own role DPS) | No warning. Quill Case comes as a Tank by choice and keeps the Tank slot. Choosing DPS afterwards is a change into a full role, with its warning. |
 | The same, the new character can't play the held role | The same; Healers 3/3 | Brings Ink Tray (Shaman, own role Healer) | Warning: "Healers are full. Bringing Ink Tray gives up your Tank slot, and you'll go on stand-by for Healers." **Confirm**: Ink Tray goes on the Healer line in its own role; the Tank slot fills. |
@@ -1418,6 +1578,14 @@ accepted, roster or stand-by).
   mentions is "You're on the core roster for this raid. Answer on the post above." When the
   mentions are split over several messages, the sentence goes at the end of the first and the
   rest carry mentions only. With `"none"` there is no line and no thread message.
+  **Changed (810, 834), pair core ping:** only when `postPingPair` is true,
+  mention the deduplicated union the site sends, then "You're on the core roster for
+  <first night's name> and <follow-up night's name>. Answer for each night on its raid post."
+  Names include their dates, so both nights are named even if this is the follow-up's thread.
+  This replaces the single-night sentence (and its single deadline); each post still shows
+  its own lock-in time. When `postPingPair` is false or absent, use the single-night
+  wording, including a post that decided alone even after its partner is restored. Splitting, allowed mentions and retry records stay as in §5; a pair is not a
+  reason to ping again on the second post.
 - State lives in the embed, not tags: title prefix 🟢 Open / 🔒 Locked / ✅ Done /
   ❌ Cancelled, and embed colour teal / sand / green / red. Store nothing about state
   in the message itself; always re-render from `GET /raids/:id`.
@@ -1436,6 +1604,33 @@ accepted, roster or stand-by).
   gets an ephemeral reply stating the user's new state. **Changed (609)**, with the new
   fields: no **Join bench** button (re-rendering an old post removes it; a click on one still
   works, §4), and the ephemeral reply adds the site's `placement` sentence on its own line.
+- **Accept both nights (new, 810).** While `linked.bothOpen` is true, the row is **Accept** /
+  **Tentative** / **Decline** / **Accept both nights** / **View roster** (link): five controls.
+  The new button's custom id is `sync:raid:accept_both:<raidId>`, following
+  `sync:raid:<action>:<raidId>`. It carries the id of the post clicked, not a cached other id,
+  survives a restart, and sends `{ discordId, response: "ACCEPT", bothNights: true }` to that
+  raid's `/respond`, keyed by the interaction id. Every re-render uses the latest API block;
+  false, null or missing means no button. A stale click still goes to the site, which may
+  return a partial save or the missing-link refusal (§4). For the latter, show `reason`
+  verbatim: "These raids are no longer linked. Answer for this night on its raid post."
+  - Reply ephemerally, one line per `results` item in the site's order. Saved:
+    "<name>: You're set to Accept. <placement>"; unchanged:
+    "<name>: You're already set to Accept. <placement>". Omit a null placement, otherwise
+    show it verbatim. Skipped: "<name>: Nothing changed. <message>". The site supplies the
+    refusal text, e.g. "Sign-ups are locked. Officers can still change answers on the web."
+    Explain any removed reserves for that night as for Accept. Do not imply both saved
+    when one did not.
+  - Worked partial-save reply (sample raids):
+    > Onyxia's Lair — Tue Dec 15: Nothing changed. Sign-ups are locked. Officers can still change answers on the web.
+    >
+    > Onyxia's Lair — Thu Dec 17: You're set to Accept. You're on the roster as a Healer.
+  - A combined overlap go-ahead shows the site's full `reason`, then **Answer anyway** /
+    **Go back**, as for Accept. Answer anyway retains `bothNights: true` and sends
+    `confirm: true` under its own interaction id; the confirmation control carries the
+    pair-request flag and requested raid id so it also survives a restart. Go back replies
+    "Nothing changed." No night changes before confirmation.
+  - No character menu or role buttons in this reply or its confirmation. Changing character
+    or role remains per night through that night's ordinary Accept/Tentative reply.
 - **Confirm / Keep my slot (new, 609).** When `/respond` or `PUT /raids/:id/character`
   answers `needsConfirm: true`, the bot replies ephemerally with the warning text the site sent
   (`reason` for `/respond`, `error` for the character route) and two buttons: **Confirm**
@@ -1547,21 +1742,21 @@ in names is escaped. Plain, no exclamation marks.
 
 - `raid.slot.given`: "You're in for <raid title> with <character> as <a role>. A slot opened
   and it's yours. If you can't make it any more, change your answer on the raid post: <post>,
-  or on the web: <web>". With `byOfficer`, the second sentence reads "An officer gave you a
-  slot." `characterName` and `role` are `null` only when an officer moved in a sign-up with no
+  or on the web: <web>". With `byOfficer`, the second sentence reads "An officer or Raid Lead gave you a
+  slot." `characterName` and `role` are `null` only when an officer or Raid Lead moved in a sign-up with no
   character (§7); the first sentence is then "You're in for <raid title>." and a sentence
-  "Add a character on the site so officers know what you're bringing." follows the officer
+  "Add a character on the site so officers or Raid Leads know what you're bringing." follows the officer or Raid Lead
   sentence.
   Example: "You're in for **Molten Core — Thu Nov 19** with Red Tape as a Healer. A slot opened
   and it's yours. If you can't make it any more, change your answer on the raid post:
   https://discord.com/channels/…, or on the web: https://www.bureauguild.com/members/calendar/…"
-- `raid.standby.moved`: "An officer moved you to stand-by for <raid title>. You're still
-  signed up with <character>; we'll message you if an officer gives you a slot. Raid post:
+- `raid.standby.moved`: "An officer or Raid Lead moved you to stand-by for <raid title>. You're still
+  signed up with <character>; we'll message you if an officer or Raid Lead gives you a slot. Raid post:
   <post> · Web: <web>" `characterName` and `role` may be `null` as for `raid.slot.given`; the
-  second sentence then reads "You're still signed up; we'll message you if an officer gives you
+  second sentence then reads "You're still signed up; we'll message you if an officer or Raid Lead gives you
   a slot."
-  Example: "An officer moved you to stand-by for **Onyxia's Lair — Sat Nov 21**. You're still
-  signed up with Paper Trail; we'll message you if an officer gives you a slot. Raid post: … ·
+  Example: "An officer or Raid Lead moved you to stand-by for **Onyxia's Lair — Sat Nov 21**. You're still
+  signed up with Paper Trail; we'll message you if an officer or Raid Lead gives you a slot. Raid post: … ·
   Web: …"
 - `raid.core.released`: "You didn't answer for <raid title> by roster lock-in, so your core
   slot with <character> was released. You can still accept, but if <role>s are full you'll go
@@ -1576,7 +1771,7 @@ in names is escaped. Plain, no exclamation marks.
   Example: "You're core for **Molten Core — Thu Nov 19** with Red Tape, and you haven't answered
   yet. Answer by Wednesday, November 18, 2026 8:00 PM or your slot may go to someone else.
   Answer on the raid post: …, or on the web: …"
-- `raid.signup.changed` (**new, 713**): "An officer changed your sign-up for <raid title>:
+- `raid.signup.changed` (**new, 713**): "An officer or Raid Lead changed your sign-up for <raid title>:
   you're bringing <character> as <a role>. <place sentence> <reserves sentence> Raid post:
   <post> · Web: <web>". `<a role>` is "a Tank", "a Healer" or "DPS". The place sentence:
   "You're on the roster." for `place` `roster`; "That gave you a slot on the roster." when
@@ -1585,16 +1780,16 @@ in names is escaped. Plain, no exclamation marks.
   your loot reserves, so they were removed: <item> (hard reserve), <item> (soft reserve)."
   (`HR` is a hard reserve, `SR` a soft one). There is no DM when members change their own
   sign-up.
-  Example: "An officer changed your sign-up for **Hyjal Summit — Tue Nov 24**: you're bringing
+  Example: "An officer or Raid Lead changed your sign-up for **Hyjal Summit — Tue Nov 24**: you're bringing
   Ink Well as DPS. You're on the roster. Raid post: https://discord.com/channels/… · Web:
   https://www.bureauguild.com/members/calendar/…"
-  Example, a character change that removed a reserve and gave a slot: "An officer changed your
+  Example, a character change that removed a reserve and gave a slot: "An officer or Raid Lead changed your
   sign-up for **Onyxia's Lair — Sat Nov 21**: you're bringing Red Tape as a Tank. That gave you
   a slot on the roster. Red Tape can't take some of your loot reserves, so they were removed:
   … (hard reserve). Raid post: … · Web: …" (the … before "(hard reserve)" is the item's
   name).
   When Discord refuses the DM, the raid's thread gets one message mentioning only the member,
-  then the same text: "@Inky An officer changed your sign-up for **Hyjal Summit — Tue Nov
+  then the same text: "@Inky An officer or Raid Lead changed your sign-up for **Hyjal Summit — Tue Nov
   24**: you're bringing Ink Well as DPS. You're on the roster. Raid post: … · Web: …"
 
 ### Officers' raid threads (new, 609)
@@ -1633,7 +1828,7 @@ Payloads and wording, by `kind` (all carry `raidId`, `kind` and `mentionOfficers
   lock-in", "was taken off the core list", "was moved to stand-by by an officer", "was
   deleted", "left the guild", and for `role_changed` "chose to play <ToRole> instead" (new,
   713). Outcome words:
-  - `filled`: "<filledBy> got the slot from stand-by." (with `byOfficer`, "An officer gave the
+  - `filled`: "<filledBy> got the slot from stand-by." (with `byOfficer`, "An officer or Raid Lead gave the
     slot to <filledBy>.");
   - `open`: "Nobody on stand-by could take it, so the slot is open.";
   - `kept`: "They keep their place on the roster as an ordinary slot." (an accepted member
@@ -1707,13 +1902,13 @@ Payloads and wording, by `kind` (all carry `raidId`, `kind` and `mentionOfficers
   has passed posts nothing; that is accepted.
 - The reminder and joined notice ping `bookedBy`, the officer who booked or proposed, not the
   Officer role. **Move to Raider Interviews** (on the joined notice) is answered by the bot
-  alone: the clicker must be an officer (`GET /members/:discordId`), the applicant must still be in
+  alone: the clicker must be an officer or Raid Lead under §4's shared actor rule (`GET /members/:discordId`), the applicant must still be in
   voice, then the bot moves them to `INTERVIEW_VOICE_CHANNEL_ID`.
 - Buttons and menus in DMs and threads carry the interview id (custom ids `interview:<id>:…`)
   and survive restarts. A click on a stale control gets the 409 `error` ephemerally and the
   bot removes the controls from that message.
-- **`/reschedule`** (officers only, in an applicant's #applications thread, private replies):
-  - Elsewhere: "Run this in an applicant's thread." Not an officer: "Only officers can reschedule
+- **`/reschedule`** (officers or Raid Leads, in an applicant's #applications thread, private replies):
+  - Elsewhere: "Run this in an applicant's thread." Not an officer or Raid Lead: "Only officers or Raid Leads can reschedule
     interviews." Application not found: the same reply as `/interview`.
   - The application's latest interview is not `BOOKED`: "Only a booked interview can be moved."
     followed by the status line `/interview` shows. No interview at all: "<name> has no
@@ -1738,7 +1933,7 @@ Payloads and wording, by `kind` (all carry `raidId`, `kind` and `mentionOfficers
     newest line sits below it. No reconciliation is built for this.
   - The bot's in-process reminder record is keyed by interview, start and `bookedAt`, so a
     booking moved back to a start already reminded still gets its reminder.
-- **`/interviews`** (officers only, any channel; others get "Only officers can see interviews."): a
+- **`/interviews`** (officers or Raid Leads, any channel; others get "Only officers or Raid Leads can see interviews."): a
   private reply, no mentions, from `GET /interviews/upcoming`. One embed titled "Upcoming interviews":
   the interviews grouped by Pacific day, each day a bold heading line ("Mon Nov 2") above its lines,
   each line exactly the `interview.digest` line (§5). Past the embed description limit the last line
@@ -1781,7 +1976,7 @@ are in §13 Rendering, so the contract reads in one place.
      server), "Delivery not confirmed", or Queued while the bot hasn't reported. Nothing stored
      (a decision from before this change) shows no message line. After a reopen the line is gone
      until the next decision.
-3. **Templates & series (officers)** — `/officers/raids`: template table (editable), series
+3. **Templates & series (officers or Raid Leads)** — `/officers/raids`: template table (editable), series
    list, "New series" form (template, weekday, time in guild zone, length, notes). Editing a
    series asks "This raid only" (detaches the instance) or "This and future raids".
    **New (609):** Schedule a raid, Edit raid and the series form gain an optional **Core
@@ -1805,14 +2000,14 @@ are in §13 Rendering, so the contract reads in one place.
    by role (Tanks, Healers, DPS, plus "No main set") listing only members who accepted or are
    tentative, with Answer and Via columns; below them one collapsible list, closed by
    default, **Absent** (with reasons); Bench card with "Move to
-   roster"; "Answer for them" per member and "Move to roster" (officers, behind a **Manage sign-ups** switch that is off whenever the page opens; **changed (731):** core members who haven't answered show in the roster as "Not answered" and "Answer for them" works on them; with the switch on, the roster heading also has **Add someone**, a window where an officer picks a Raider, Trial or Officer who is on none of the raid's lists (no answer and no core slot) and sets their answer — Accept, Tentative or Absent — through `PUT /api/raids/:id/signup` with `forUserId`, under the same rules as "Answer for them"; with nobody left to add it says so, and it isn't shown on a past or cancelled raid); "Mark attendance" after the raid ends; Cancel with reason (officers).
+   roster"; "Answer for them" per member and "Move to roster" (officers or Raid Leads, behind a **Manage sign-ups** switch that is off whenever the page opens; **changed (731):** core members who haven't answered show in the roster as "Not answered" and "Answer for them" works on them; with the switch on, the roster heading also has **Add someone**, a window where an officer or Raid Lead picks a Raider, Trial or Officer who is on none of the raid's lists (no answer and no core slot) and sets their answer — Accept, Tentative or Absent — through `PUT /api/raids/:id/signup` with `forUserId`, under the same rules as "Answer for them"; with nobody left to add it says so, and it isn't shown on a past or cancelled raid); "Mark attendance" after the raid ends; Cancel with reason (officers or Raid Leads).
    **Changed (609):** the viewer's control shows their place: a status pill and the placement
    sentence (§8), and for a member who hasn't answered while every slot is taken, "Accept to join
    stand-by; we'll message you if a slot opens." (site only: Discord has no line before an answer).
    The role groups show each role's slots, filled and open ("Healer 12 of 12 slots", "· 2 open"),
    with core characters tagged **Core** for everyone and core slots that haven't answered shown as
    "Not answered", and members who haven't answered and aren't core not listed at all (**changed (731):** there is no No response
-   list); officers also see a role holding more members than slots as "Healer 13 of 12 slots"
+   list); officers or Raid Leads also see a role holding more members than slots as "Healer 13 of 12 slots"
    with an **Over by N** pill and a warning line ("13 Healers hold 12 slots, so Healers are over by 1.
    Move someone to stand-by, or add a Healer slot in Edit raid."), and the same pill and a
    warning-coloured meter in the summary card when Accepts alone exceed the slots; members never see it. The summary card counts roster
@@ -1820,9 +2015,9 @@ are in §13 Rendering, so the contract reads in one place.
    out at zero; the core part only before lock-in), with a meter per role counting Accepts too, "N on stand-by", a **Roster lock-in** block (only
    on a raid with core members, shown to everyone; after lock-in it says "Core slots nobody answered
    for have opened up.") and **Sign-ups close**, which replaces "Sign-ups lock". The roster heading reads "N of M accepted · T tentative · C core not answered" on the same rules. A **Stand-by** card
-   replaces the Bench card, grouped by role: officers see each role's line in order with "Place N",
+   replaces the Bench card, grouped by role: officers or Raid Leads see each role's line in order with "Place N",
    members see the names alphabetically and no order. Nudge moves from the No response list to the
-   roster heading as **Nudge core members**: officers only, on an open raid before lock-in, only
+   roster heading as **Nudge core members**: officers or Raid Leads only, on an open raid before lock-in, only
    while core members haven't answered; it reaches only them (enqueuing `raid.core.remind`). Before a
    change that gives up a slot (an answer, or a character change on the raid page), the page and the
    calendar list send it without `confirm`; on `409 { error, needsConfirm: true }` they open "Give up
@@ -1834,7 +2029,7 @@ are in §13 Rendering, so the contract reads in one place.
    window opens titled "Answer for an overlapping raid?" with the server's text (and the raid line on
    the calendar list), its buttons **Go back** (focused; Escape and the backdrop write nothing) and
    **Answer anyway** (sends the answer again with `confirm: true`). An answer needing no go-ahead saves at once, and Undo never asks (it sends
-   `confirm: true`). With **Manage sign-ups** on, officers get **Move to stand-by** on each slot row
+   `confirm: true`). With **Manage sign-ups** on, officers or Raid Leads get **Move to stand-by** on each slot row
    with an answer and **Move to roster** on each stand-by row (anyone, Tentatives and socials too, even
    past the role's number). **Move to stand-by** opens "Move <name> to stand-by?" listing that role's
    stand-by in line order, the first raider Accept preselected and tagged "Next in line" (no tag when
@@ -1844,7 +2039,7 @@ are in §13 Rendering, so the contract reads in one place.
    member the window adds that their core slot with that character ends. **Cancel**, Escape and the
    backdrop write nothing. The approved design
    (https://github.com/robpaolella/bureaucracy-forever/issues/613) decides the details.
-   **New (734):** with **Manage sign-ups** on, officers also get **Remove** (a × at the row's end) on
+   **New (734):** with **Manage sign-ups** on, officers or Raid Leads also get **Remove** (a × at the row's end) on
    every row: roster, core "Not answered", stand-by and Absent. It opens "Remove <name> from this
    raid?" saying which list they come off, that they give up their slot (and, before the start, that
    a raider who accepted and waits on stand-by moves up if that frees one), that a core member's core slot ends for this raid only, how many loot
@@ -2039,7 +2234,8 @@ unique, so the database refuses a second active attempt. `attempt` counts from 1
   Accept control early. The same `too_soon` refuses booking a slot less than 15 minutes away.
 
 ### Bot API rules
-All routes are in §4, officer-checked like the others: `byDiscordId` must be an OFFICER, else
+All routes are in §4. For start, book, reschedule, propose and cancel, `byDiscordId`
+must be an officer or Raid Lead under §4's shared actor rule, else
 403 `{ reason: "forbidden", error }`; unknown interview or application 404 `{ error }`. Every
 write takes `Idempotency-Key`, except voice-join (idempotent by `joinedNotifiedAt`, like
 `/members/sync`). Refusals are `{ reason, error }`, with `reason` a stable code and `error` the
@@ -2147,7 +2343,7 @@ lines are plain, neutral in pronouns and have no exclamation marks.
 
 ## 13. Officer–applicant relay
 
-Officers talk to a pending applicant through the bot, and the applicant answers by DMing the
+Officers and Raid Leads talk to a pending applicant through the bot, and the applicant answers by DMing the
 bot. The site owns every rule below; the bot relays and renders. Decided with Robert on
 robpaolella/bureaucracy-forever-discord-bot#98; not open for re-litigation. A relay message is an
 `ApplicantMessage` (§3), a separate table from `OfficerNote`: notes stay officers-only, and
@@ -2155,7 +2351,7 @@ nothing in the relay is ever a note. "Thrall" below stands for the applicant's c
 (§12).
 
 ### Rules
-- **Who and when.** Officers send; `byDiscordId` must resolve to an OFFICER, else 403
+- **Who and when.** Officers or Raid Leads send; `byDiscordId` must pass §4's shared actor rule, else 403
   `{ reason: "forbidden", error }`. The relay works only while the application is `PENDING`,
   both ways. Sending to a decided application is 409 `{ reason: "not_pending", error }` with
   `error` "This application has been decided, so I can't pass messages on. DM them yourself if
@@ -2210,7 +2406,7 @@ All under §4's conventions; each write takes `Idempotency-Key`.
   - `null` when the message is `TO_APPLICANT`, when a copy already exists (`copyMessageId` set,
     so edits and deletes never re-ping), or when `relayPingAt` is less than 10 minutes old;
   - otherwise the Discord id of the officer who most recently messaged this applicant through
-    the relay, if they are still an OFFICER, else `"role"` (the Officer role). With no officer
+    the relay, if they still pass §4's officer-or-Raid-Lead rule, else `"role"` (the Officer role). With no officer
     message yet it is `"role"`.
   404 `{ error }` if unknown.
 
@@ -2317,12 +2513,12 @@ Thrall's application was created Mon 3:30 PM. "Stored" means `POST /applicant-me
 | Lost ack, copy job | Copy posted, ack lost | The retry posts a second copy and `relayPingAt` was not set: one rare duplicate, accepted |
 | Lost reply, `POST /applicant-messages` | Site stored it, reply lost | The bot retries under the same key and gets the same reply; nothing is stored or enqueued twice. Same for PATCH and DELETE |
 | Applicant DM with only a file | No text, one attachment | Valid; stored with `body: ""` and the file copied |
-| Not an officer | Someone without the role runs `/message` | 403 `forbidden`; nothing queued |
+| Not an officer or Raid Lead | Someone without either role runs `/message` | 403 `forbidden`; nothing queued |
 
 ## 14. Broadcasts
 
-An officer's `/broadcast` can pick **By raid**. The bot lists raids with `GET /raids` and reads one raid's
-answers with `GET /raids/:id/signups` (§4). Both are read-only, need `byDiscordId` to be an officer, and
+An officer or Raid Lead's `/broadcast` can pick **By raid**. The bot lists raids with `GET /raids` and reads one raid's
+answers with `GET /raids/:id/signups` (§4). Both are read-only, need `byDiscordId` to be an officer or Raid Lead under §4's shared actor rule, and
 write and enqueue nothing. The bot builds the recipient list from the rows; the site never sees the
 statuses the officer ticks.
 
@@ -2348,6 +2544,43 @@ the rows that exist. **Changed (731):** the tick creates unanswered `ROSTER` row
 unchanged and the bot needs no change.
 
 ## Contract follow-ups
+
+- **Restored linked-night ping (834):** consumer `bureaucracy-forever-discord-bot` copies
+  this changed contract word for word and updates core-ping wording in
+  https://github.com/robpaolella/bureaucracy-forever-discord-bot/issues/540 (in progress).
+  The bot uses pair wording only when the new `postPingPair` field is true, and single-night
+  wording otherwise (including absent). The site still decides `ping` and recipient ids;
+  the bot reads them as before. The site may merge first; the bot's wording change follows
+  in 540. `postPingAlone` remains site storage only, not a new API field. No add-on or
+  helper change: neither consumes raid-post ping decisions.
+
+- **Linked raid nights** (site https://github.com/robpaolella/bureaucracy-forever/issues/810,
+  plan https://github.com/robpaolella/bureaucracy-forever/issues/804): §3 adds the two-night
+  link and same-raid-week shape; §4 adds `linked`, the `bothNights` request, atomic per-night
+  results and combined go-ahead, and the pair's deduplicated ping recipients; §5 and §6 keep
+  both posts current and decide the pair's ping once; §7 applies each existing action per
+  night in one transaction; §8 adds the fifth button, its replies and pair core-ping wording.
+  Consumer: `bureaucracy-forever-discord-bot` copies this contract word for word and builds
+  the restart-safe control, per-night replies, combined confirmation and pair ping in
+  https://github.com/robpaolella/bureaucracy-forever-discord-bot/issues/540 (after
+  https://github.com/robpaolella/bureaucracy-forever-discord-bot/issues/539). That issue is
+  the explicit cross-repo copy follow-up; this contract-only PR changes the site's file only.
+  The new bot can go first: no `linked` on an older site means no fifth button. An older bot
+  ignores `linked` and never sends `bothNights`; its single-night answers still work, but
+  it does not offer both nights or the pair-specific ping wording. The site builds this in
+  https://github.com/robpaolella/bureaucracy-forever/issues/811 through
+  https://github.com/robpaolella/bureaucracy-forever/issues/814. The add-on and helper
+  (`bureaucracy-forever-addon`, `bureaucracy-forever-helper`; `ADDON-SPEC.md`) do not consume
+  these link, bot-control or post-ping fields; no change there.
+
+- **831 — Raid Lead bot command access.** Consumer: `bureaucracy-forever-discord-bot`,
+  https://github.com/robpaolella/bureaucracy-forever-discord-bot/issues/544 (already filed).
+  Mirror this contract and allow officers or Raid Leads for `/broadcast`, `/interviews`,
+  `/reschedule`, `/logs`, `/recruitment`, `/interview` and `/message`, including their
+  related buttons and note relay. Keep decisions, reopen and trial check-ins officer-only.
+  The site returns the last messaging Raid Lead's id for reply pings while their current
+  authority holds. No payload shape changes; other actors and missing-setting behaviour
+  stay as described in §4. No other consumer repo uses SYNC-SPEC.
 
 - **Raid Lead rank** (site https://github.com/robpaolella/bureaucracy-forever/issues/802): a new rank
   `RAID_LEAD` from the Discord Raid Lead role, between Officer and Trial in §3's derivation, and a
@@ -2502,9 +2735,9 @@ unchanged and the bot needs no change.
   into its `package/713-signup-role` copy, with no code change, in
   https://github.com/robpaolella/bureaucracy-forever-discord-bot/issues/523. The add-on and helper
   (`ADDON-SPEC.md`) do not read it.
-- **Officers remove someone from a raid** (site https://github.com/robpaolella/bureaucracy-forever/issues/734):
-  §7 gains the officers' removal rule and its route, `DELETE /api/raids/:id/signups/:userId` (site
-  officers only, not the bot's API), and §9.5 gains the **Remove** control beside **Add someone** and the
+- **Officers or Raid Leads remove someone from a raid** (site https://github.com/robpaolella/bureaucracy-forever/issues/734):
+  §7 gains the officers' or Raid Leads' removal rule and its route, `DELETE /api/raids/:id/signups/:userId` (site
+  officers or Raid Leads only, not the bot's API), and §9.5 gains the **Remove** control beside **Add someone** and the
   moves. No bot endpoint, field, job type or status changes: a removal queues only existing jobs
   (`raid.update`, `raid.slot.given` for whoever moves up, and the officers' `core_slot` post with reason
   `removed`), and `GET /raids/:id/signups` and the bot's raid post simply stop showing the member.

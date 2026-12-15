@@ -1,0 +1,764 @@
+{
+  "images": [
+    {
+      "image": "approved-schedule-single-default-390.png",
+      "version": "approved",
+      "state": "schedule-single",
+      "theme": "default",
+      "width": 390,
+      "height": 844,
+      "pixelWidth": 390,
+      "pixelHeight": 844
+    },
+    {
+      "image": "approved-schedule-single-default-1440.png",
+      "version": "approved",
+      "state": "schedule-single",
+      "theme": "default",
+      "width": 1440,
+      "height": 900,
+      "pixelWidth": 1440,
+      "pixelHeight": 900
+    },
+    {
+      "image": "approved-schedule-pair-default-390.png",
+      "version": "approved",
+      "state": "schedule-pair",
+      "theme": "default",
+      "width": 390,
+      "height": 844,
+      "pixelWidth": 390,
+      "pixelHeight": 844
+    },
+    {
+      "image": "approved-schedule-pair-default-1440.png",
+      "version": "approved",
+      "state": "schedule-pair",
+      "theme": "default",
+      "width": 1440,
+      "height": 900,
+      "pixelWidth": 1440,
+      "pixelHeight": 900
+    },
+    {
+      "image": "approved-schedule-early-default-390.png",
+      "version": "approved",
+      "state": "schedule-early",
+      "theme": "default",
+      "width": 390,
+      "height": 844,
+      "pixelWidth": 390,
+      "pixelHeight": 844
+    },
+    {
+      "image": "approved-schedule-early-default-1440.png",
+      "version": "approved",
+      "state": "schedule-early",
+      "theme": "default",
+      "width": 1440,
+      "height": 900,
+      "pixelWidth": 1440,
+      "pixelHeight": 900
+    },
+    {
+      "image": "approved-schedule-week-default-390.png",
+      "version": "approved",
+      "state": "schedule-week",
+      "theme": "default",
+      "width": 390,
+      "height": 844,
+      "pixelWidth": 390,
+      "pixelHeight": 844
+    },
+    {
+      "image": "approved-schedule-week-default-1440.png",
+      "version": "approved",
+      "state": "schedule-week",
+      "theme": "default",
+      "width": 1440,
+      "height": 900,
+      "pixelWidth": 1440,
+      "pixelHeight": 900
+    },
+    {
+      "image": "approved-schedule-done-default-390.png",
+      "version": "approved",
+      "state": "schedule-done",
+      "theme": "default",
+      "width": 390,
+      "height": 844,
+      "pixelWidth": 390,
+      "pixelHeight": 844
+    },
+    {
+      "image": "approved-schedule-done-default-1440.png",
+      "version": "approved",
+      "state": "schedule-done",
+      "theme": "default",
+      "width": 1440,
+      "height": 900,
+      "pixelWidth": 1440,
+      "pixelHeight": 900
+    },
+    {
+      "image": "approved-cal-none-default-390.png",
+      "version": "approved",
+      "state": "cal-none",
+      "theme": "default",
+      "width": 390,
+      "height": 844,
+      "pixelWidth": 390,
+      "pixelHeight": 1951
+    },
+    {
+      "image": "approved-cal-none-default-1440.png",
+      "version": "approved",
+      "state": "cal-none",
+      "theme": "default",
+      "width": 1440,
+      "height": 900,
+      "pixelWidth": 1440,
+      "pixelHeight": 1240
+    },
+    {
+      "image": "approved-cal-one-default-390.png",
+      "version": "approved",
+      "state": "cal-one",
+      "theme": "default",
+      "width": 390,
+      "height": 844,
+      "pixelWidth": 390,
+      "pixelHeight": 1968
+    },
+    {
+      "image": "approved-cal-one-default-1440.png",
+      "version": "approved",
+      "state": "cal-one",
+      "theme": "default",
+      "width": 1440,
+      "height": 900,
+      "pixelWidth": 1440,
+      "pixelHeight": 1240
+    },
+    {
+      "image": "approved-cal-both-default-390.png",
+      "version": "approved",
+      "state": "cal-both",
+      "theme": "default",
+      "width": 390,
+      "height": 844,
+      "pixelWidth": 390,
+      "pixelHeight": 1912
+    },
+    {
+      "image": "approved-cal-both-default-1440.png",
+      "version": "approved",
+      "state": "cal-both",
+      "theme": "default",
+      "width": 1440,
+      "height": 900,
+      "pixelWidth": 1440,
+      "pixelHeight": 1221
+    },
+    {
+      "image": "approved-cal-locked-default-390.png",
+      "version": "approved",
+      "state": "cal-locked",
+      "theme": "default",
+      "width": 390,
+      "height": 844,
+      "pixelWidth": 390,
+      "pixelHeight": 1891
+    },
+    {
+      "image": "approved-cal-locked-default-1440.png",
+      "version": "approved",
+      "state": "cal-locked",
+      "theme": "default",
+      "width": 1440,
+      "height": 900,
+      "pixelWidth": 1440,
+      "pixelHeight": 1221
+    },
+    {
+      "image": "approved-cal-cancelled-default-390.png",
+      "version": "approved",
+      "state": "cal-cancelled",
+      "theme": "default",
+      "width": 390,
+      "height": 844,
+      "pixelWidth": 390,
+      "pixelHeight": 1871
+    },
+    {
+      "image": "approved-cal-cancelled-default-1440.png",
+      "version": "approved",
+      "state": "cal-cancelled",
+      "theme": "default",
+      "width": 1440,
+      "height": 900,
+      "pixelWidth": 1440,
+      "pixelHeight": 1221
+    },
+    {
+      "image": "approved-cal-result-default-390.png",
+      "version": "approved",
+      "state": "cal-result",
+      "theme": "default",
+      "width": 390,
+      "height": 844,
+      "pixelWidth": 390,
+      "pixelHeight": 844
+    },
+    {
+      "image": "approved-cal-result-default-1440.png",
+      "version": "approved",
+      "state": "cal-result",
+      "theme": "default",
+      "width": 1440,
+      "height": 900,
+      "pixelWidth": 1440,
+      "pixelHeight": 900
+    },
+    {
+      "image": "approved-cal-partial-default-390.png",
+      "version": "approved",
+      "state": "cal-partial",
+      "theme": "default",
+      "width": 390,
+      "height": 844,
+      "pixelWidth": 390,
+      "pixelHeight": 844
+    },
+    {
+      "image": "approved-cal-partial-default-1440.png",
+      "version": "approved",
+      "state": "cal-partial",
+      "theme": "default",
+      "width": 1440,
+      "height": 900,
+      "pixelWidth": 1440,
+      "pixelHeight": 900
+    },
+    {
+      "image": "approved-cal-overlap-default-390.png",
+      "version": "approved",
+      "state": "cal-overlap",
+      "theme": "default",
+      "width": 390,
+      "height": 844,
+      "pixelWidth": 390,
+      "pixelHeight": 844
+    },
+    {
+      "image": "approved-cal-overlap-default-1440.png",
+      "version": "approved",
+      "state": "cal-overlap",
+      "theme": "default",
+      "width": 1440,
+      "height": 900,
+      "pixelWidth": 1440,
+      "pixelHeight": 900
+    },
+    {
+      "image": "approved-cal-undo-default-390.png",
+      "version": "approved",
+      "state": "cal-undo",
+      "theme": "default",
+      "width": 390,
+      "height": 844,
+      "pixelWidth": 390,
+      "pixelHeight": 844
+    },
+    {
+      "image": "approved-cal-undo-default-1440.png",
+      "version": "approved",
+      "state": "cal-undo",
+      "theme": "default",
+      "width": 1440,
+      "height": 900,
+      "pixelWidth": 1440,
+      "pixelHeight": 900
+    },
+    {
+      "image": "approved-cal-undo-partial-default-390.png",
+      "version": "approved",
+      "state": "cal-undo-partial",
+      "theme": "default",
+      "width": 390,
+      "height": 844,
+      "pixelWidth": 390,
+      "pixelHeight": 844
+    },
+    {
+      "image": "approved-cal-undo-partial-default-1440.png",
+      "version": "approved",
+      "state": "cal-undo-partial",
+      "theme": "default",
+      "width": 1440,
+      "height": 900,
+      "pixelWidth": 1440,
+      "pixelHeight": 900
+    },
+    {
+      "image": "approved-cal-officer-default-390.png",
+      "version": "approved",
+      "state": "cal-officer",
+      "theme": "default",
+      "width": 390,
+      "height": 844,
+      "pixelWidth": 390,
+      "pixelHeight": 1995
+    },
+    {
+      "image": "approved-cal-officer-default-1440.png",
+      "version": "approved",
+      "state": "cal-officer",
+      "theme": "default",
+      "width": 1440,
+      "height": 900,
+      "pixelWidth": 1440,
+      "pixelHeight": 1240
+    },
+    {
+      "image": "approved-raid-first-default-390.png",
+      "version": "approved",
+      "state": "raid-first",
+      "theme": "default",
+      "width": 390,
+      "height": 844,
+      "pixelWidth": 390,
+      "pixelHeight": 5240
+    },
+    {
+      "image": "approved-raid-first-default-1440.png",
+      "version": "approved",
+      "state": "raid-first",
+      "theme": "default",
+      "width": 1440,
+      "height": 900,
+      "pixelWidth": 1440,
+      "pixelHeight": 2822
+    },
+    {
+      "image": "approved-raid-follow-default-390.png",
+      "version": "approved",
+      "state": "raid-follow",
+      "theme": "default",
+      "width": 390,
+      "height": 844,
+      "pixelWidth": 390,
+      "pixelHeight": 5240
+    },
+    {
+      "image": "approved-raid-follow-default-1440.png",
+      "version": "approved",
+      "state": "raid-follow",
+      "theme": "default",
+      "width": 1440,
+      "height": 900,
+      "pixelWidth": 1440,
+      "pixelHeight": 2822
+    },
+    {
+      "image": "approved-raid-both-default-390.png",
+      "version": "approved",
+      "state": "raid-both",
+      "theme": "default",
+      "width": 390,
+      "height": 844,
+      "pixelWidth": 390,
+      "pixelHeight": 5252
+    },
+    {
+      "image": "approved-raid-both-default-1440.png",
+      "version": "approved",
+      "state": "raid-both",
+      "theme": "default",
+      "width": 1440,
+      "height": 900,
+      "pixelWidth": 1440,
+      "pixelHeight": 2871
+    },
+    {
+      "image": "approved-raid-other-cancelled-default-390.png",
+      "version": "approved",
+      "state": "raid-other-cancelled",
+      "theme": "default",
+      "width": 390,
+      "height": 844,
+      "pixelWidth": 390,
+      "pixelHeight": 5252
+    },
+    {
+      "image": "approved-raid-other-cancelled-default-1440.png",
+      "version": "approved",
+      "state": "raid-other-cancelled",
+      "theme": "default",
+      "width": 1440,
+      "height": 900,
+      "pixelWidth": 1440,
+      "pixelHeight": 2871
+    },
+    {
+      "image": "approved-raid-other-ended-default-390.png",
+      "version": "approved",
+      "state": "raid-other-ended",
+      "theme": "default",
+      "width": 390,
+      "height": 844,
+      "pixelWidth": 390,
+      "pixelHeight": 5206
+    },
+    {
+      "image": "approved-raid-other-ended-default-1440.png",
+      "version": "approved",
+      "state": "raid-other-ended",
+      "theme": "default",
+      "width": 1440,
+      "height": 900,
+      "pixelWidth": 1440,
+      "pixelHeight": 2822
+    },
+    {
+      "image": "approved-raid-result-default-390.png",
+      "version": "approved",
+      "state": "raid-result",
+      "theme": "default",
+      "width": 390,
+      "height": 844,
+      "pixelWidth": 390,
+      "pixelHeight": 844
+    },
+    {
+      "image": "approved-raid-result-default-1440.png",
+      "version": "approved",
+      "state": "raid-result",
+      "theme": "default",
+      "width": 1440,
+      "height": 900,
+      "pixelWidth": 1440,
+      "pixelHeight": 900
+    },
+    {
+      "image": "approved-officer-raid-default-390.png",
+      "version": "approved",
+      "state": "officer-raid",
+      "theme": "default",
+      "width": 390,
+      "height": 844,
+      "pixelWidth": 390,
+      "pixelHeight": 8131
+    },
+    {
+      "image": "approved-officer-raid-default-1440.png",
+      "version": "approved",
+      "state": "officer-raid",
+      "theme": "default",
+      "width": 1440,
+      "height": 900,
+      "pixelWidth": 1440,
+      "pixelHeight": 3386
+    },
+    {
+      "image": "approved-edit-open-default-390.png",
+      "version": "approved",
+      "state": "edit-open",
+      "theme": "default",
+      "width": 390,
+      "height": 844,
+      "pixelWidth": 390,
+      "pixelHeight": 844
+    },
+    {
+      "image": "approved-edit-open-default-1440.png",
+      "version": "approved",
+      "state": "edit-open",
+      "theme": "default",
+      "width": 1440,
+      "height": 900,
+      "pixelWidth": 1440,
+      "pixelHeight": 900
+    },
+    {
+      "image": "approved-edit-changed-default-390.png",
+      "version": "approved",
+      "state": "edit-changed",
+      "theme": "default",
+      "width": 390,
+      "height": 844,
+      "pixelWidth": 390,
+      "pixelHeight": 844
+    },
+    {
+      "image": "approved-edit-changed-default-1440.png",
+      "version": "approved",
+      "state": "edit-changed",
+      "theme": "default",
+      "width": 1440,
+      "height": 900,
+      "pixelWidth": 1440,
+      "pixelHeight": 900
+    },
+    {
+      "image": "approved-edit-other-ended-default-390.png",
+      "version": "approved",
+      "state": "edit-other-ended",
+      "theme": "default",
+      "width": 390,
+      "height": 844,
+      "pixelWidth": 390,
+      "pixelHeight": 844
+    },
+    {
+      "image": "approved-edit-other-ended-default-1440.png",
+      "version": "approved",
+      "state": "edit-other-ended",
+      "theme": "default",
+      "width": 1440,
+      "height": 900,
+      "pixelWidth": 1440,
+      "pixelHeight": 900
+    },
+    {
+      "image": "approved-edit-order-error-default-390.png",
+      "version": "approved",
+      "state": "edit-order-error",
+      "theme": "default",
+      "width": 390,
+      "height": 844,
+      "pixelWidth": 390,
+      "pixelHeight": 844
+    },
+    {
+      "image": "approved-edit-order-error-default-1440.png",
+      "version": "approved",
+      "state": "edit-order-error",
+      "theme": "default",
+      "width": 1440,
+      "height": 900,
+      "pixelWidth": 1440,
+      "pixelHeight": 900
+    },
+    {
+      "image": "approved-edit-week-error-default-390.png",
+      "version": "approved",
+      "state": "edit-week-error",
+      "theme": "default",
+      "width": 390,
+      "height": 844,
+      "pixelWidth": 390,
+      "pixelHeight": 844
+    },
+    {
+      "image": "approved-edit-week-error-default-1440.png",
+      "version": "approved",
+      "state": "edit-week-error",
+      "theme": "default",
+      "width": 1440,
+      "height": 900,
+      "pixelWidth": 1440,
+      "pixelHeight": 900
+    },
+    {
+      "image": "approved-edit-saved-default-390.png",
+      "version": "approved",
+      "state": "edit-saved",
+      "theme": "default",
+      "width": 390,
+      "height": 844,
+      "pixelWidth": 390,
+      "pixelHeight": 844
+    },
+    {
+      "image": "approved-edit-saved-default-1440.png",
+      "version": "approved",
+      "state": "edit-saved",
+      "theme": "default",
+      "width": 1440,
+      "height": 900,
+      "pixelWidth": 1440,
+      "pixelHeight": 900
+    },
+    {
+      "image": "approved-edit-skipped-default-390.png",
+      "version": "approved",
+      "state": "edit-skipped",
+      "theme": "default",
+      "width": 390,
+      "height": 844,
+      "pixelWidth": 390,
+      "pixelHeight": 844
+    },
+    {
+      "image": "approved-edit-skipped-default-1440.png",
+      "version": "approved",
+      "state": "edit-skipped",
+      "theme": "default",
+      "width": 1440,
+      "height": 900,
+      "pixelWidth": 1440,
+      "pixelHeight": 900
+    },
+    {
+      "image": "approved-remove-both-default-390.png",
+      "version": "approved",
+      "state": "remove-both",
+      "theme": "default",
+      "width": 390,
+      "height": 844,
+      "pixelWidth": 390,
+      "pixelHeight": 844
+    },
+    {
+      "image": "approved-remove-both-default-1440.png",
+      "version": "approved",
+      "state": "remove-both",
+      "theme": "default",
+      "width": 1440,
+      "height": 900,
+      "pixelWidth": 1440,
+      "pixelHeight": 900
+    },
+    {
+      "image": "approved-remove-one-night-default-390.png",
+      "version": "approved",
+      "state": "remove-one-night",
+      "theme": "default",
+      "width": 390,
+      "height": 844,
+      "pixelWidth": 390,
+      "pixelHeight": 844
+    },
+    {
+      "image": "approved-remove-one-night-default-1440.png",
+      "version": "approved",
+      "state": "remove-one-night",
+      "theme": "default",
+      "width": 1440,
+      "height": 900,
+      "pixelWidth": 1440,
+      "pixelHeight": 900
+    },
+    {
+      "image": "approved-add-both-default-390.png",
+      "version": "approved",
+      "state": "add-both",
+      "theme": "default",
+      "width": 390,
+      "height": 844,
+      "pixelWidth": 390,
+      "pixelHeight": 844
+    },
+    {
+      "image": "approved-add-both-default-1440.png",
+      "version": "approved",
+      "state": "add-both",
+      "theme": "default",
+      "width": 1440,
+      "height": 900,
+      "pixelWidth": 1440,
+      "pixelHeight": 900
+    },
+    {
+      "image": "approved-answer-for-default-390.png",
+      "version": "approved",
+      "state": "answer-for",
+      "theme": "default",
+      "width": 390,
+      "height": 844,
+      "pixelWidth": 390,
+      "pixelHeight": 844
+    },
+    {
+      "image": "approved-answer-for-default-1440.png",
+      "version": "approved",
+      "state": "answer-for",
+      "theme": "default",
+      "width": 1440,
+      "height": 900,
+      "pixelWidth": 1440,
+      "pixelHeight": 900
+    },
+    {
+      "image": "approved-roster-result-default-390.png",
+      "version": "approved",
+      "state": "roster-result",
+      "theme": "default",
+      "width": 390,
+      "height": 844,
+      "pixelWidth": 390,
+      "pixelHeight": 844
+    },
+    {
+      "image": "approved-roster-result-default-1440.png",
+      "version": "approved",
+      "state": "roster-result",
+      "theme": "default",
+      "width": 1440,
+      "height": 900,
+      "pixelWidth": 1440,
+      "pixelHeight": 900
+    },
+    {
+      "image": "approved-roster-result-add-default-390.png",
+      "version": "approved",
+      "state": "roster-result-add",
+      "theme": "default",
+      "width": 390,
+      "height": 844,
+      "pixelWidth": 390,
+      "pixelHeight": 844
+    },
+    {
+      "image": "approved-roster-result-add-default-1440.png",
+      "version": "approved",
+      "state": "roster-result-add",
+      "theme": "default",
+      "width": 1440,
+      "height": 900,
+      "pixelWidth": 1440,
+      "pixelHeight": 900
+    },
+    {
+      "image": "approved-roster-result-answer-default-390.png",
+      "version": "approved",
+      "state": "roster-result-answer",
+      "theme": "default",
+      "width": 390,
+      "height": 844,
+      "pixelWidth": 390,
+      "pixelHeight": 844
+    },
+    {
+      "image": "approved-roster-result-answer-default-1440.png",
+      "version": "approved",
+      "state": "roster-result-answer",
+      "theme": "default",
+      "width": 1440,
+      "height": 900,
+      "pixelWidth": 1440,
+      "pixelHeight": 900
+    },
+    {
+      "image": "approved-roster-skipped-default-390.png",
+      "version": "approved",
+      "state": "roster-skipped",
+      "theme": "default",
+      "width": 390,
+      "height": 844,
+      "pixelWidth": 390,
+      "pixelHeight": 844
+    },
+    {
+      "image": "approved-roster-skipped-default-1440.png",
+      "version": "approved",
+      "state": "roster-skipped",
+      "theme": "default",
+      "width": 1440,
+      "height": 900,
+      "pixelWidth": 1440,
+      "pixelHeight": 900
+    }
+  ]
+}

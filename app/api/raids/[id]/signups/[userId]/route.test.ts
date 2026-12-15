@@ -5,18 +5,20 @@ const mocks = vi.hoisted(() => ({
   raid: vi.fn(),
   user: vi.fn(),
   remove: vi.fn(),
+  removeBoth: vi.fn(),
 }));
 
 vi.mock('@/lib/session', () => ({ getSession: async () => mocks.session }));
 vi.mock('@/lib/outbox', () => ({ enqueue: vi.fn() }));
 vi.mock('@/lib/character-switch', () => ({ moveSignup: vi.fn(), removeSignup: mocks.remove }));
+vi.mock('@/lib/remove-both-nights', () => ({ removeBothNights: mocks.removeBoth }));
 vi.mock('@/lib/db', () => ({
   db: { raid: { findUnique: mocks.raid }, user: { findUnique: mocks.user }, $transaction: (run: (tx: unknown) => unknown) => run('tx') },
 }));
 
 import { DELETE } from './route';
 
-const remove = () => DELETE(new Request('https://example.test', { method: 'DELETE' }), { params: Promise.resolve({ id: 'r1', userId: 'u1' }) });
+const remove = (query = '') => DELETE(new Request(`https://example.test${query}`, { method: 'DELETE' }), { params: Promise.resolve({ id: 'r1', userId: 'u1' }) });
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -24,6 +26,10 @@ beforeEach(() => {
   mocks.raid.mockResolvedValue({ id: 'r1' });
   mocks.user.mockResolvedValue({ id: 'u1' });
   mocks.remove.mockResolvedValue({ ok: true, removed: true });
+  mocks.removeBoth.mockResolvedValue({ kind: 'results', results: [
+    { raidId: 'r1', name: 'Tuesday', startsAt: '2099-06-01T20:00:00.000Z', outcome: 'saved', reason: null, message: null },
+    { raidId: 'r2', name: 'Thursday', startsAt: '2099-06-03T20:00:00.000Z', outcome: 'unchanged', reason: null, message: null },
+  ] });
 });
 
 describe('DELETE /api/raids/[id]/signups/[userId]', () => {
@@ -65,5 +71,38 @@ describe('DELETE /api/raids/[id]/signups/[userId]', () => {
     const res = await remove();
     expect(res.status).toBe(409);
     expect(await res.json()).toEqual({ error: 'This raid is over.' });
+  });
+
+  it('removes from both linked nights only when bothNights is true', async () => {
+    const res = await remove('?bothNights=true');
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ results: [
+      { raidId: 'r1', name: 'Tuesday', startsAt: '2099-06-01T20:00:00.000Z', outcome: 'saved', reason: null, message: null },
+      { raidId: 'r2', name: 'Thursday', startsAt: '2099-06-03T20:00:00.000Z', outcome: 'unchanged', reason: null, message: null },
+    ] });
+    expect(mocks.removeBoth).toHaveBeenCalledWith({ raidId: 'r1', userId: 'u1' });
+    expect(mocks.remove).not.toHaveBeenCalled();
+  });
+
+  it('keeps a non-true bothNights query as a single-night removal', async () => {
+    await remove('?bothNights=false');
+    await remove('?bothNights=yes');
+    expect(mocks.removeBoth).not.toHaveBeenCalled();
+    expect(mocks.remove).toHaveBeenCalledTimes(2);
+  });
+
+  it('maps a no-longer-linked raid to the specified error', async () => {
+    mocks.removeBoth.mockResolvedValue({ kind: 'not_linked' });
+    const res = await remove('?bothNights=true');
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'This raid is no longer linked. Remove them from this night only.' });
+  });
+
+  it('preserves 404s for a missing member or raid before pair removal', async () => {
+    mocks.raid.mockResolvedValueOnce(null);
+    expect((await remove('?bothNights=true')).status).toBe(404);
+    mocks.user.mockResolvedValueOnce(null);
+    expect((await remove('?bothNights=true')).status).toBe(404);
+    expect(mocks.removeBoth).not.toHaveBeenCalled();
   });
 });

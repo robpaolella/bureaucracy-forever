@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   session: vi.fn(), findUnique: vi.fn(), findFirst: vi.fn(), create: vi.fn(), update: vi.fn(),
@@ -14,6 +14,7 @@ vi.mock('@/lib/roles-sync', () => ({ setRankFromWeb: mocks.rank, refreshPostedRa
 vi.mock('@/lib/signup-fill', () => ({ lockMembersRaids: vi.fn(), settleSignups: (_tx: unknown, _userIds: string[], change: () => unknown) => change() }));
 import { GET, POST } from './route';
 import { PATCH, DELETE } from './[characterId]/route';
+import { RANKS } from '@/lib/roster-edit';
 import { OFFICER_RANK_ERROR, RAID_LEAD_RANK_ERROR } from '@/content/roster-editor';
 
 const body = { userId: 'member', name: 'Sample Name', wowClass: 'paladin', spec: 'Protection', role: 'tank', rank: 'raider' };
@@ -238,18 +239,31 @@ it('GET answers 404 for a raid that does not exist', async () => {
 });
 
 describe('Raid Lead (#802)', () => {
-  beforeEach(() => { vi.unstubAllEnvs(); });
+  beforeEach(() => { vi.stubEnv('DISCORD_ROLE_RAID_LEAD', '123'); });
+  afterEach(() => vi.unstubAllEnvs());
 
-  it('GET gives a Raid Lead the core options for a raid being scheduled, and nothing for a saved raid or series', async () => {
+  it('GET gives a Raid Lead the core options for a raid being scheduled, and for a saved raid or series', async () => {
     mocks.session.mockResolvedValue({ role: 'member', discordId: 'lead' });
     mocks.dbUser.mockResolvedValue({ rank: 'RAID_LEAD', inGuild: true });
     mocks.coreOptions.mockResolvedValue({ characters: [], lockInHours: null });
     expect((await get('?startsAt=2026-12-03T04:00:00.000Z&durationMin=180')).status).toBe(200);
     expect(mocks.dbUser).toHaveBeenCalledWith({ where: { discordId: 'lead' }, select: { rank: true, inGuild: true } });
     mocks.coreOptions.mockClear();
-    expect((await get('?raidId=r1')).status).toBe(403);
-    expect((await get('?seriesId=s1')).status).toBe(403);
+    expect((await get('?raidId=r1')).status).toBe(200);
+    expect((await get('?seriesId=s1')).status).toBe(200);
+    expect(mocks.coreOptions).toHaveBeenCalledTimes(2);
+  });
+
+  it('without the setting denies a Raid Lead scheduling options but preserves officer access', async () => {
+    vi.stubEnv('DISCORD_ROLE_RAID_LEAD', '');
+    mocks.session.mockResolvedValue({ role: 'member', discordId: 'lead' });
+    mocks.dbUser.mockResolvedValue({ rank: 'RAID_LEAD', inGuild: true });
+    expect((await get()).status).toBe(403);
     expect(mocks.coreOptions).not.toHaveBeenCalled();
+    expect(mocks.dbUser).not.toHaveBeenCalled();
+    mocks.session.mockResolvedValue({ role: 'officer', discordId: 'officer' });
+    mocks.coreOptions.mockResolvedValue({ characters: [], lockInHours: null });
+    expect((await get()).status).toBe(200);
   });
 
   it('GET refuses a Raider the core options for a raid being scheduled', async () => {
@@ -282,5 +296,74 @@ describe('Raid Lead (#802)', () => {
     mocks.findUnique.mockResolvedValue({ ...character, isMain: true, user: { rank: 'RAID_LEAD' } });
     mocks.findFirst.mockResolvedValueOnce({ ...character, isMain: true }).mockResolvedValueOnce(null);
     expect((await PATCH(request('PATCH', { ...body, rank: 'raid_lead' }), params)).status).toBe(200);
+  });
+
+  describe('as a Raid Lead', () => {
+    const asLead = () => { mocks.session.mockResolvedValue({ role: 'member', discordId: 'lead' }); mocks.dbUser.mockResolvedValue({ rank: 'RAID_LEAD', inGuild: true }); };
+    const memberAt = (rank: string) => {
+      mocks.user.mockResolvedValue({ id: 'member', rank, characters: [] });
+      mocks.create.mockResolvedValue({ id: 'character', name: 'Sample Name' });
+      mocks.findUnique.mockResolvedValue({ ...character, isMain: true, user: { rank } });
+      mocks.findFirst.mockResolvedValueOnce({ ...character, isMain: true }).mockResolvedValueOnce(null);
+    };
+    beforeEach(asLead);
+
+    it('promotes a Trial to Raider with a compare-and-set, on create and edit', async () => {
+      memberAt('TRIAL');
+      expect((await POST(request('POST', { ...body, rank: 'raider' }))).status).toBe(201);
+      expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ rank: 'TRIAL' }) }));
+      expect(mocks.rank).toHaveBeenLastCalledWith('member', 'RAIDER', 'TRIAL');
+      expect((await PATCH(request('PATCH', { ...body, rank: 'raider' }), params)).status).toBe(200);
+      expect(mocks.rank).toHaveBeenLastCalledWith('member', 'RAIDER', 'TRIAL');
+    });
+
+    it.each(RANKS.flatMap((from) => RANKS.filter((to) => from !== to && !(from === 'trial' && to === 'raider')).map((to) => [from.toUpperCase(), to])))('refuses %s to %s on create and edit with 403, writing nothing', async (current, rank) => {
+      memberAt(current);
+      const created = await POST(request('POST', { ...body, rank }));
+      expect(created.status).toBe(403);
+      expect(await created.json()).toEqual({ error: 'Raid Leads may only promote a Trial to Raider.' });
+      expect(mocks.create).not.toHaveBeenCalled();
+      mocks.transaction.mockClear();
+      expect((await PATCH(request('PATCH', { ...body, rank }), params)).status).toBe(403);
+      expect(mocks.transaction).not.toHaveBeenCalled();
+      expect(mocks.rank).not.toHaveBeenCalled();
+    });
+
+    it('saves an unchanged rank without a rank write, and still edits and removes characters', async () => {
+      memberAt('RAIDER');
+      expect((await POST(request('POST', { ...body, rank: 'raider' }))).status).toBe(201);
+      expect((await PATCH(request('PATCH', { ...body, spec: 'Holy', role: 'healer', rank: 'raider' }), params)).status).toBe(200);
+      expect(mocks.update).toHaveBeenCalled();
+      mocks.findFirst.mockReset().mockResolvedValue(null);
+      mocks.create.mockResolvedValue(character);
+      mocks.user.mockResolvedValue({ id: 'member', rank: 'RAIDER', characters: [{ ...character, isMain: true }] });
+      expect((await POST(request('POST', { ...body, alt: true }))).status).toBe(201);
+      mocks.findFirst.mockResolvedValue({ ...character });
+      expect((await DELETE(request('DELETE'), params)).status).toBe(200);
+      expect(mocks.rank).not.toHaveBeenCalled();
+    });
+
+    it('answers 409 when the rank moved under it, and keeps the officer path unchanged', async () => {
+      memberAt('TRIAL');
+      mocks.rank.mockResolvedValue('stale');
+      const response = await PATCH(request('PATCH', { ...body, rank: 'raider' }), params);
+      expect(response.status).toBe(409);
+      expect(await response.json()).toEqual({ error: "That member's rank changed. Reload the roster." });
+      expect((await POST(request('POST', { ...body, rank: 'raider' }))).status).toBe(409);
+      mocks.session.mockResolvedValue({ role: 'officer' });
+      memberAt('RAIDER');
+      mocks.rank.mockResolvedValue('changed');
+      expect((await POST(request('POST', { ...body, rank: 'trial' }))).status).toBe(201);
+      expect(mocks.rank).toHaveBeenLastCalledWith('member', 'TRIAL');
+    });
+
+    it('is refused everywhere without the Discord role setting', async () => {
+      vi.stubEnv('DISCORD_ROLE_RAID_LEAD', '');
+      memberAt('TRIAL');
+      expect((await POST(request('POST', { ...body, rank: 'raider' }))).status).toBe(403);
+      expect((await PATCH(request('PATCH', { ...body, rank: 'raider' }), params)).status).toBe(403);
+      expect((await DELETE(request('DELETE'), params)).status).toBe(403);
+      expect(mocks.transaction).not.toHaveBeenCalled();
+    });
   });
 });

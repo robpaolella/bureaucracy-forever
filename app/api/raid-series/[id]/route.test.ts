@@ -2,9 +2,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Prisma } from '@/lib/generated/prisma/client';
 
 const mocks = vi.hoisted(() => {
+  const session = { role: 'officer', discordId: '1' };
   const tx = { raid: { findMany: vi.fn(), update: vi.fn() }, $executeRaw: vi.fn() };
   return {
-    tx,
+    session, rank: vi.fn(), tx,
     seriesFind: vi.fn(), seriesUpdate: vi.fn(), templateFind: vi.fn(),
     raidFindMany: vi.fn(), raidUpdate: vi.fn(), raidDeleteMany: vi.fn(),
     characters: vi.fn(), storedCore: vi.fn(), editSeriesCore: vi.fn(), seriesTx: { raidSeries: { update: vi.fn() } },
@@ -12,8 +13,9 @@ const mocks = vi.hoisted(() => {
   };
 });
 
-vi.mock('@/lib/session', () => ({ getSession: async () => ({ role: 'officer' }) }));
+vi.mock('@/lib/session', () => ({ getSession: async () => mocks.session }));
 vi.mock('@/lib/db', () => ({ db: {
+  user: { findUnique: mocks.rank },
   raidSeries: { findUnique: mocks.seriesFind, update: mocks.seriesUpdate },
   raidTemplate: { findUnique: mocks.templateFind },
   character: { findMany: mocks.characters }, raidSeriesCore: { findMany: mocks.storedCore },
@@ -81,6 +83,20 @@ describe('PATCH /api/raid-series/:id moving future raids', () => {
     mocks.raidFindMany.mockResolvedValue([raid('r1', 'tier-b')]);
     mocks.tx.raid.update.mockRejectedValue(new Error('boom'));
     await expect(patch()).rejects.toThrow('boom');
+  });
+
+  it('lets a Raid Lead edit a series after a fresh rank read', async () => {
+    vi.stubEnv('DISCORD_ROLE_RAID_LEAD', '200000000000000006');
+    Object.assign(mocks.session, { role: 'member', discordId: '2' });
+    mocks.rank.mockResolvedValue({ rank: 'RAID_LEAD', inGuild: true });
+    mocks.raidFindMany.mockResolvedValue([raid('r1', 'tier-b')]);
+    expect(await (await patch({ notes: 'x' })).json()).toMatchObject({ moved: 1 });
+    expect(mocks.seriesUpdate.mock.calls[0][0].data.notes).toBe('x');
+    expect(mocks.rank).toHaveBeenCalledWith({ where: { discordId: '2' }, select: { rank: true, inGuild: true } });
+    mocks.rank.mockResolvedValue({ rank: 'RAIDER', inGuild: true });
+    expect((await patch({ notes: 'y' })).status).toBe(403);
+    vi.unstubAllEnvs();
+    Object.assign(mocks.session, { role: 'officer', discordId: '1' });
   });
 
   describe('title addition', () => {

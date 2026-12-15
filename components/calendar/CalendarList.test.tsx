@@ -2,10 +2,14 @@
 import { act, type ComponentProps } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { RaidCard } from '@/lib/raids';
+import { responseToast, type RaidCard } from '@/lib/raids';
+import { ScheduleRaidModal } from '@/components/raid/ScheduleRaidModal';
 import { CalendarList } from './CalendarList';
+import { scheduledToast } from '@/content/calendar';
+import { instanceTitle } from '@/lib/series';
 
 const { refresh } = vi.hoisted(() => ({ refresh: vi.fn() }));
+vi.mock('@/components/raid/ScheduleRaidModal', () => ({ ScheduleRaidModal: vi.fn(() => null) }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh, replace: vi.fn() }) }));
 vi.mock('@/components/time/useViewerTimeZone', () => ({ useViewerTimeZone: () => null }));
 vi.mock('@/components/loot/ReserveWindow', () => ({ useReservePrompt: () => ({ afterAnswer: async () => false, window: null }) }));
@@ -129,6 +133,98 @@ describe('CalendarList place', () => {
     await render({ defaultCharacterId: 'main' });
     await click(button('Accept'));
     expect(refresh).toHaveBeenCalledOnce();
+  });
+});
+
+describe('CalendarList scheduled toast', () => {
+  it.each([false, true])('keeps the time only for a single night (pair: %s)', async (pair) => {
+    await render({ schedule: {
+      initial: { templateId: '', date: '2099-01-01', time: '20:00', durationMin: 180, requirements: raid.requirements, notes: '' },
+      templates: [], lootOn: false, openOnLoad: true,
+    } });
+    const saved = { ...raid, followUp: pair ? { id: 'follow', name: raid.name, startsAt: '2099-01-03T19:00:00Z' } : null };
+    const props = vi.mocked(ScheduleRaidModal).mock.calls.at(-1)![0];
+    await act(async () => props.onScheduled(saved));
+    const toast = [...host.querySelectorAll('[role="status"]')].find((node) => node.textContent?.startsWith('Scheduled'))!;
+    expect(toast.textContent).toContain(pair ? 'Scheduled Thursday and Saturday — Molten Core' : 'Scheduled Thursday — Molten Core');
+    const detail = responseToast(raid, null, null).detail!;
+    if (pair) expect(toast.textContent).not.toContain(detail);
+    else expect(toast.textContent).toContain(detail);
+    expect(refresh).toHaveBeenCalledOnce();
+  });
+});
+
+describe('CalendarList linked nights', () => {
+  const first: RaidCard = { ...raid, id: 'first', name: 'Molten Core — Tue Jan 1', startsAt: '2099-01-01T20:00:00Z', linked: { id: 'follow', name: 'Molten Core — Thu Jan 3', startsAt: '2099-01-03T20:00:00Z', durationMin: 180, cancelled: false, night: 'follow_up' } };
+  const follow: RaidCard = { ...raid, id: 'follow', name: 'Molten Core — Thu Jan 3', startsAt: '2099-01-03T20:00:00Z', linked: { id: 'first', name: 'Molten Core — Tue Jan 1', startsAt: '2099-01-01T20:00:00Z', durationMin: 180, cancelled: false, night: 'first' } };
+
+  it('groups both loaded nights under the base name and answers each night separately', async () => {
+    fetcher.mockResolvedValue({ ok: true, status: 200, json: async () => ({ response: 'accept', counts: raid.counts }) });
+    await render({ raids: [first, follow], defaultCharacterId: 'main' });
+    expect(host.textContent).toContain('Molten Core · 2 nights');
+    expect(host.querySelector('ol')!.querySelectorAll('h2')).toHaveLength(1);
+    expect(host.querySelector('ol')!.querySelectorAll('h3')).toHaveLength(2);
+    expect([...host.querySelectorAll('a[href^="/members/calendar/"]')].map((link) => link.textContent)).toEqual(['Thursday', 'Saturday']);
+    await click(button('Accept'));
+    expect(String(fetcher.mock.calls[0][0])).toContain('/first/signup');
+    const followRow = host.querySelector('a[href="/members/calendar/follow"]')!.closest('li')!;
+    await click(button('Accept', followRow));
+    expect(String(fetcher.mock.calls[1][0])).toContain('/follow/signup');
+    expect(scheduledToast(instanceTitle(first.name), 'Tuesday', 'Thursday')).toBe('Scheduled Tuesday and Thursday — Molten Core');
+  });
+
+  it('shows Accept both nights while the pair is open, sends the paired request, and hides it once both accepted', async () => {
+    const openFirst = { ...first, linked: { ...first.linked!, bothOpen: true } };
+    const openFollow = { ...follow, linked: { ...follow.linked!, bothOpen: true } };
+    fetcher.mockResolvedValue({ ok: true, status: 200, json: async () => ({ results: [
+      { raidId: 'first', name: openFirst.name, startsAt: openFirst.startsAt, outcome: 'saved', reason: null, message: null, place: null, placement: 'on the roster', response: 'accept', previousResponse: null, characterId: 'main', role: 'tank' },
+      { raidId: 'follow', name: openFollow.name, startsAt: openFollow.startsAt, outcome: 'saved', reason: null, message: null, place: null, placement: 'on stand-by for Healers', response: 'accept', previousResponse: null, characterId: 'main', role: 'tank' },
+    ] }) });
+    await render({ raids: [openFirst, openFollow] });
+    await click(button('Accept both nights'));
+    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({ response: 'accept', bothNights: true });
+    expect(host.textContent).toContain("You're in for Thursday and Saturday — Molten Core");
+    await render({ raids: [{ ...openFirst, mine: 'accept' }, { ...openFollow, mine: 'accept' }] });
+    expect([...host.querySelectorAll('button')].some((node) => node.textContent === 'Accept both nights')).toBe(false);
+  });
+
+  it('hides Accept both nights when either night is not open', async () => {
+    await render({ raids: [{ ...first, linked: { ...first.linked!, bothOpen: false } }, { ...follow, linked: { ...follow.linked!, bothOpen: false } }] });
+    expect([...host.querySelectorAll('button')].some((node) => node.textContent === 'Accept both nights')).toBe(false);
+  });
+
+  it('keeps Past cards newest-first after grouping', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2100-01-01T00:00:00Z'));
+      const older = { ...first, startsAt: '2099-01-01T20:00:00Z', linked: { ...first.linked!, id: 'older-follow', startsAt: '2099-01-03T20:00:00Z' } };
+      const olderFollow = { ...follow, id: 'older-follow', startsAt: '2099-01-03T20:00:00Z', linked: { ...follow.linked!, id: older.id, startsAt: older.startsAt } };
+      const newer = { ...raid, id: 'newer', name: 'Blackwing Lair', startsAt: '2099-02-01T20:00:00Z' };
+      await render({ raids: [older, olderFollow, newer] });
+      await click(button('Past'));
+      expect([...host.querySelectorAll('a[href^="/members/calendar/"]')].map((link) => link.textContent)).toEqual(['Blackwing Lair', 'Thursday', 'Saturday']);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('does not group partners on different tabs', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2099-01-02T12:00:00Z'));
+      await render({ raids: [first, follow] });
+      expect(host.textContent).not.toContain('2 nights');
+      expect(host.querySelector('a[href="/members/calendar/follow"]')?.textContent).toBe(follow.name);
+      await click(button('Past'));
+      expect(host.textContent).not.toContain('2 nights');
+      expect(host.querySelector('a[href="/members/calendar/first"]')?.textContent).toBe(first.name);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('keeps an unlisted partner as an ordinary card, and marks a cancelled loaded partner', async () => {
+    await render({ raids: [first] });
+    expect(host.textContent).not.toContain('2 nights');
+    await render({ raids: [first, { ...follow, cancelled: true }] });
+    expect(host.textContent).toContain('Cancelled');
+    expect(host.textContent).toContain('2 nights');
   });
 });
 

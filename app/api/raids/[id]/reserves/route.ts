@@ -6,6 +6,7 @@ import { lootEnabled } from '@/lib/flags';
 import { hrAwardsFor, loadActiveReserves, loadLootTable, loadReserveTargets, signupAnswer, tableItemIds, type ReserveWindowData } from '@/lib/loot-data';
 import { decideReserve, REASONS, reservesLockAt, reservesLocked } from '@/lib/loot-rules';
 import { blockedItemIds, lockReserveTier, winLimits } from '@/lib/loot-blocks';
+import { canAccessOfficerArea } from '@/lib/raid-lead';
 import { getSession } from '@/lib/session';
 import { ensureUser } from '@/lib/users';
 import { isUniqueViolation } from '../../../_loot';
@@ -34,7 +35,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   const raid = lootEnabled() ? await db.raid.findUnique({ where: { id: raidId }, select: { startsAt: true, cancelledAt: true, templateId: true, reservesAllowed: true } }) : null;
   const table = raid?.templateId ? await loadLootTable(raid.templateId) : null;
   if (!raid || !table) return NextResponse.json({ error: 'Not found.' }, { status: 404, headers: NO_STORE });
-  const [reserves, { targets }] = await Promise.all([loadActiveReserves(raidId), loadReserveTargets(raidId, session.discordId, session.role === 'officer')]);
+  const [reserves, { targets }] = await Promise.all([loadActiveReserves(raidId), loadReserveTargets(raidId, session.discordId, await canAccessOfficerArea(session))]);
   const now = new Date();
   return NextResponse.json(
     { table, reserves, targets, lockAt: reservesLockAt(raid.startsAt).toISOString(), locked: reservesLocked(raid.startsAt, now), cancelled: raid.cancelledAt !== null, reservesAllowed: raid.reservesAllowed } satisfies ReserveWindowData,
@@ -54,7 +55,6 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
   const session = await getSession();
   if (!session) return NextResponse.json({ error: 'Log in first.' }, { status: 401, headers: NO_STORE });
   if (session.role === 'social') return NextResponse.json({ error: GUILD_MEMBERS_ONLY }, { status: 403, headers: NO_STORE });
-  const officer = session.role === 'officer';
 
   const body = ((await jsonBody(request)) ?? {}) as Record<string, unknown>;
   const hr = itemOrNull(body.hr);
@@ -63,7 +63,8 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
   if (hr === undefined || sr === undefined || !characterId) return NextResponse.json({ error: 'Pick a character and items.' }, { status: 400, headers: NO_STORE });
   if (body.confirm !== undefined && typeof body.confirm !== 'boolean') return NextResponse.json({ error: 'confirm must be true or false.' }, { status: 400, headers: NO_STORE });
   const forUserId = typeof body.forUserId === 'string' && body.forUserId ? body.forUserId : null;
-  if (forUserId && !officer) return NextResponse.json({ error: 'Officers only.' }, { status: 403, headers: NO_STORE });
+  const manager = await canAccessOfficerArea(session);
+  if (forUserId && !manager) return NextResponse.json({ error: 'Officers and Raid Leads only.' }, { status: 403, headers: NO_STORE });
 
   const { id: raidId } = await params;
   const raid = await db.raid.findUnique({ where: { id: raidId }, select: { startsAt: true, cancelledAt: true, templateId: true } });
@@ -78,6 +79,7 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
     ...(hr !== null ? [{ kind: 'HR' as const, itemId: hr }] : []),
     ...(sr !== null ? [{ kind: 'SR' as const, itemId: sr }] : []),
   ];
+  const elevated = manager;
   const setById = forUserId ? (await ensureUser(session)).id : null;
   const data = rows.map((r) => ({ ...r, raidId, userId: target.id, characterId, setById }));
   try {
@@ -91,7 +93,7 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
       let removed: RemovedReserve[] = [];
       // Clearing picks changes no character; legacy mismatched reserves must remain clearable.
       if (rows.length > 0 && (!brought || characterBrought(brought)?.id !== characterId)) {
-        const switched = await switchCharacterInTransaction(tx, { raidId, userId: target.id, characterId, actor: { role: session.role }, officerOverride: officer && !!forUserId && target.id !== setById,
+        const switched = await switchCharacterInTransaction(tx, { raidId, userId: target.id, characterId, actor: { role: elevated ? 'officer' : session.role }, officerOverride: elevated && !!forUserId && target.id !== setById,
           // The member's own switch that gives up a slot needs their go-ahead, as on the character route.
           goAhead: target.discordId === session.discordId ? { confirmed: body.confirm === true } : undefined });
         if (!switched.ok) throw new ReserveRefusal(switched.status, switched.reason, 'needsConfirm' in switched);
@@ -105,12 +107,12 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
       // Lock the holder's row so a rank change can't land between this check and the write.
       const [rank] = await tx.$queryRaw<{ rank: string }[]>`SELECT "rank"::text AS "rank" FROM "User" WHERE "id" = ${target.id} FOR UPDATE`;
       const result = decideReserve(
-        { role: session.role },
+        { role: elevated ? 'officer' : session.role },
         { cancelled: raid.cancelledAt !== null, startsAt: raid.startsAt, hasLootTable: items.size > 0 },
         { characterId, hr, sr },
         { response: signupAnswer(signup?.response).response, onTrial: rank?.rank === 'TRIAL', ownCharacterIds: target.characters.map((c) => c.id), tableItemIds: items, hrAwards, blockedItemIds: blocked, winLimits: limits, existingReserves: existing },
         new Date(),
-        officer,
+        elevated,
       );
       if (!result.ok) throw new ReserveRefusal(result.status, result.reason);
       // Do not recreate kept rows: preserve their identity, setter and timestamp.

@@ -4,11 +4,11 @@ import { Prisma } from '@/lib/generated/prisma/client';
 import { parseTemplateInput } from '@/lib/raid-series-rules';
 import { getSession } from '@/lib/session';
 import { TEMPLATES } from '@/content/planner';
-import { jsonBody, NO_STORE, requireOfficer } from '../../_officer';
+import { jsonBody, NO_STORE, requireOfficerOrRaidLead } from '../../_officer';
 
 /** PATCH /api/raid-templates/:id — edit a template (officers). Existing raids keep their copy of the requirements. */
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
-  const auth = await requireOfficer();
+  const auth = await requireOfficerOrRaidLead();
   if ('deny' in auth) return auth.deny;
   const parsed = parseTemplateInput(await jsonBody(request));
   if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: 400, headers: NO_STORE });

@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Prisma } from '@/lib/generated/prisma/client';
 
 const mocks = vi.hoisted(() => ({
-  session: null as { role: string } | null,
+  session: null as { role: string; discordId?: string } | null,
+  rank: vi.fn(),
   findUnique: vi.fn(),
   lootCount: vi.fn(),
   deleteRaid: vi.fn(),
@@ -12,9 +13,10 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/lib/session', () => ({ getSession: async () => mocks.session }));
 vi.mock('@/lib/outbox', () => ({ enqueue: mocks.enqueue }));
 vi.mock('@/lib/db', () => {
-  const tx = { raidSeries: { findUnique: vi.fn(), update: vi.fn() }, outboxJob: { updateMany: vi.fn() }, raid: { delete: mocks.deleteRaid } };
+  const tx = { raidSeries: { findUnique: vi.fn(), update: vi.fn() }, outboxJob: { updateMany: vi.fn() }, raid: { delete: mocks.deleteRaid, findUnique: mocks.findUnique } };
   return {
     db: {
+      user: { findUnique: mocks.rank },
       raid: { findUnique: mocks.findUnique },
       lootAward: { count: mocks.lootCount },
       $transaction: (fn: (t: typeof tx) => Promise<unknown>) => fn(tx),
@@ -55,6 +57,18 @@ describe('DELETE /api/raids/[id]', () => {
     mocks.deleteRaid.mockRejectedValue(new Prisma.PrismaClientKnownRequestError('Foreign key constraint violated', { code: 'P2003', clientVersion: 'test' }));
     const res = await call();
     expect(res.status).toBe(409);
+  });
+
+  it('lets a Raid Lead delete a raid after a fresh rank read, and not a raider', async () => {
+    vi.stubEnv('DISCORD_ROLE_RAID_LEAD', '200000000000000006');
+    mocks.session = { role: 'member', discordId: '2' };
+    mocks.rank.mockResolvedValue({ rank: 'RAID_LEAD', inGuild: true });
+    expect((await call()).status).toBe(200);
+    expect(mocks.deleteRaid).toHaveBeenCalledTimes(1);
+    expect(mocks.rank).toHaveBeenCalledWith({ where: { discordId: '2' }, select: { rank: true, inGuild: true } });
+    mocks.rank.mockResolvedValue({ rank: 'RAIDER', inGuild: true });
+    expect((await call()).status).toBe(403);
+    vi.unstubAllEnvs();
   });
 
   it('is for officers only', async () => {

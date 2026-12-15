@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-  session: null as { role: string } | null,
+  session: null as { role: string; discordId?: string } | null,
+  rank: vi.fn(),
   findUnique: vi.fn(),
   findTemplate: vi.fn(),
   update: vi.fn(),
@@ -14,8 +15,10 @@ const mocks = vi.hoisted(() => ({
   seriesRaidsAfter: vi.fn(),
   characters: vi.fn(),
   coreElsewhere: vi.fn(),
+  editLinkedNights: vi.fn(),
 }));
 
+vi.mock('@/lib/raid-edit-both-nights', () => ({ editLinkedNights: mocks.editLinkedNights }));
 vi.mock('@/lib/session', () => ({ getSession: async () => mocks.session }));
 vi.mock('@/lib/loot-blocks', () => ({ setReservesAllowed: mocks.setReservesAllowed }));
 vi.mock('@/lib/outbox', () => ({ enqueue: vi.fn() }));
@@ -24,7 +27,7 @@ vi.mock('@/lib/raid-edit', () => ({ editRoleNumbers: mocks.editRoleNumbers }));
 // The edit rules themselves are lib/core-list.test.ts's and the integration test's; the checks and warnings run for real.
 vi.mock('@/lib/core-list', async (orig) => ({ ...(await orig<typeof import('@/lib/core-list')>()), editCoreList: mocks.editCoreList, applySeriesCore: mocks.applySeriesCore, lockCoreRaids: mocks.lockCoreRaids, seriesRaidsAfter: mocks.seriesRaidsAfter }));
 vi.mock('@/lib/db', () => {
-  const db = { raid: { findUnique: mocks.findUnique, update: mocks.update, updateMany: mocks.updateMany }, raidTemplate: { findFirst: mocks.findTemplate }, character: { findMany: mocks.characters }, raidCore: { findMany: mocks.coreElsewhere } };
+  const db = { user: { findUnique: mocks.rank }, raid: { findUnique: mocks.findUnique, findUniqueOrThrow: mocks.findUnique, update: mocks.update, updateMany: mocks.updateMany }, raidTemplate: { findFirst: mocks.findTemplate }, character: { findMany: mocks.characters }, raidCore: { findMany: mocks.coreElsewhere } };
   return { db: { ...db, $transaction: (fn: (tx: typeof db) => unknown) => fn(db) } };
 });
 
@@ -49,6 +52,7 @@ const patch = (over: Record<string, unknown> = {}) => PATCH(new Request('https:/
 describe('PATCH /api/raids/[id] (edit)', () => {
   beforeEach(() => {
     mocks.session = { role: 'officer' };
+    mocks.editLinkedNights.mockReset();
     mocks.findUnique.mockReset().mockResolvedValue(raid());
     mocks.setReservesAllowed.mockReset().mockResolvedValue(true);
     mocks.editRoleNumbers.mockReset().mockImplementation((_tx, _id, _after, write: () => unknown) => write());
@@ -61,6 +65,30 @@ describe('PATCH /api/raids/[id] (edit)', () => {
     mocks.seriesRaidsAfter.mockReset().mockResolvedValue(['r3', 'r2']);
     mocks.characters.mockReset().mockResolvedValue([]);
     mocks.coreElsewhere.mockReset().mockResolvedValue([]);
+  });
+
+  describe('linked-night edit delegation', () => {
+    const night = { id: 'r2', name: 'Thursday', startsAt: new Date('2099-11-06T03:00Z'), durationMin: 180, cancelledAt: null };
+    it.each(['both', 'this'])('passes scope %s to the ordered transaction and preserves its reply', async (scope) => {
+      mocks.findUnique.mockResolvedValue(raid({ followUp: night }));
+      const own = { raidId: 'r1', name: 'Tuesday', startsAt: '2099-11-05T03:00:00.000Z', outcome: 'saved', reason: null, message: null, warnings: [] };
+      const reply = { id: 'r1', name: own.name, startsAt: own.startsAt, warnings: [], results: scope === 'both' ? [own, { ...own, raidId: 'r2', name: 'Thursday', startsAt: night.startsAt.toISOString() }] : [own] };
+      mocks.editLinkedNights.mockResolvedValue({ status: 200, body: reply });
+      const res = await patch({ scope });
+      expect(res.status).toBe(200); expect(await res.json()).toEqual(reply);
+      expect(res.headers.get('Cache-Control')).toBe('private, no-store');
+      expect(mocks.editLinkedNights).toHaveBeenCalledWith('r1', expect.objectContaining({ scope }));
+      expect(mocks.update).not.toHaveBeenCalled(); expect(mocks.setReservesAllowed).not.toHaveBeenCalled();
+    });
+    it.each([
+      'Choose whether to change both nights or this night only.',
+      'This raid is no longer linked. Save the changes to this night only.',
+      'The follow-up night has to start after the first night ends (11:00 PM guild time).',
+      'Both nights have to be in the same raid week. Raids reset Tuesday, Dec 22 at 7:00 AM guild time.',
+    ])('preserves transaction refusal: %s', async (error) => {
+      mocks.editLinkedNights.mockResolvedValue({ status: 400, body: { error } });
+      const res = await patch({ scope: 'both' }); expect(res.status).toBe(400); expect(await res.json()).toEqual({ error }); expect(mocks.update).not.toHaveBeenCalled();
+    });
   });
 
   it('keeps the template when the body leaves it out, and renames from the new date', async () => {
@@ -95,6 +123,21 @@ describe('PATCH /api/raids/[id] (edit)', () => {
   it('edits an event whose template is now inactive without looking it up', async () => {
     expect((await patch()).status).toBe(200);
     expect(mocks.findTemplate).not.toHaveBeenCalled();
+  });
+
+  it('lets a Raid Lead, by a fresh rank read, edit and cancel a raid', async () => {
+    vi.stubEnv('DISCORD_ROLE_RAID_LEAD', '200000000000000006');
+    mocks.session = { role: 'member', discordId: '2' };
+    mocks.rank.mockResolvedValue({ rank: 'RAID_LEAD', inGuild: true });
+    expect((await patch()).status).toBe(200);
+    expect(mocks.update).toHaveBeenCalledTimes(1);
+    const cancel = await PATCH(new Request('https://example.test/api/raids/r1', { method: 'PATCH', body: JSON.stringify({ cancelled: true }) }), { params: Promise.resolve({ id: 'r1' }) });
+    expect(cancel.status).toBe(200);
+    expect(mocks.updateMany.mock.lastCall?.[0].data).toMatchObject({ status: 'CANCELLED' });
+    expect(mocks.rank).toHaveBeenCalledWith({ where: { discordId: '2' }, select: { rank: true, inGuild: true } });
+    mocks.rank.mockResolvedValue({ rank: 'RAIDER', inGuild: true });
+    expect((await patch()).status).toBe(403);
+    vi.unstubAllEnvs();
   });
 
   describe('title addition', () => {

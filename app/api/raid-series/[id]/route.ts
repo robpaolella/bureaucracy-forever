@@ -10,7 +10,7 @@ import { parseSeriesInput } from '@/lib/raid-series-rules';
 import { locksAtFor, parseRequirements } from '@/lib/raids';
 import { instanceName, occurrenceInWeekOf, raidNameError } from '@/lib/series';
 import { generateInstances, rosterUserIds } from '@/lib/tick';
-import { jsonBody, NO_STORE, requireOfficer } from '../../_officer';
+import { jsonBody, NO_STORE, requireOfficerOrRaidLead } from '../../_officer';
 
 /** The new tier plus each distinct old tier of the raids, sorted by id; none when no raid changes tier. */
 function tiersToLock(raids: { templateId: string | null }[], newTier: string): string[] {
@@ -30,7 +30,7 @@ function tiersToLock(raids: { templateId: string | null }[], newTier: string): s
  * by one.
  */
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
-  const auth = await requireOfficer();
+  const auth = await requireOfficerOrRaidLead();
   if ('deny' in auth) return auth.deny;
   const { id } = await params;
   const existing = await db.raidSeries.findUnique({ where: { id } });
@@ -160,7 +160,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
  * (their seriesId is cleared by the relation). Frees its template to be deleted.
  */
 export async function DELETE(_request: Request, { params }: { params: Promise<{ id: string }> }) {
-  const auth = await requireOfficer();
+  const auth = await requireOfficerOrRaidLead();
   if ('deny' in auth) return auth.deny;
   const { id } = await params;
   const now = new Date();

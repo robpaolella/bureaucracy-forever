@@ -4,6 +4,7 @@ import { RaidPlanner, type SeriesRow, type TemplateRow } from '@/components/plan
 import { db } from '@/lib/db';
 import { parseRequirements } from '@/lib/raids';
 import { getSession } from '@/lib/session';
+import { canAccessOfficerArea } from '@/lib/raid-lead';
 import { PLANNER_HEAD } from '@/content/planner';
 
 export const metadata: Metadata = { title: 'Raids and series', robots: { index: false, follow: false } };
@@ -11,7 +12,7 @@ export const metadata: Metadata = { title: 'Raids and series', robots: { index: 
 /** /officers/raids (SYNC-SPEC §9.3): templates and the weekly series that make the calendar. */
 export default async function RaidsPlannerPage() {
   const session = await getSession();
-  if (!session || session.role !== 'officer') notFound();
+  if (!session || !(await canAccessOfficerArea(session))) notFound();
   const [templates, series] = await Promise.all([
     db.raidTemplate.findMany({ orderBy: [{ active: 'desc' }, { name: 'asc' }] }),
     db.raidSeries.findMany({ include: { template: { select: { name: true } }, core: { select: { characterId: true } }, _count: { select: { raids: { where: { status: 'SCHEDULED' } } } } }, orderBy: [{ active: 'desc' }, { weekday: 'asc' }, { startTime: 'asc' }] }),

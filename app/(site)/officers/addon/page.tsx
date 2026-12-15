@@ -9,6 +9,7 @@ import { getAddonRelease, getHelperRelease } from '@/lib/addon-release';
 import { lootEnabled } from '@/lib/flags';
 import { listHelperKeys } from '@/lib/helper-keys';
 import { getSession } from '@/lib/session';
+import { canAccessOfficerArea } from '@/lib/raid-lead';
 
 export const metadata: Metadata = { title: ADDON_HEAD.title, robots: { index: false, follow: false } };
 
@@ -16,7 +17,7 @@ export const metadata: Metadata = { title: ADDON_HEAD.title, robots: { index: fa
 export default async function AddonPage() {
   // Session first: it reads cookies, so the page renders per request and the flag is read at run time.
   const session = await getSession();
-  if (!lootEnabled() || !session || session.role !== 'officer') notFound();
+  if (!lootEnabled() || !session || !(await canAccessOfficerArea(session))) notFound();
   const [listed, release, helperRelease] = await Promise.all([listHelperKeys(session), getAddonRelease(), getHelperRelease()]);
   if (!listed.ok) notFound();
   const keys = listed.keys.map((key) => ({ id: key.id, name: key.name, createdAt: key.createdAt.toISOString(), lastUsedAt: key.lastUsedAt?.toISOString() ?? null }));

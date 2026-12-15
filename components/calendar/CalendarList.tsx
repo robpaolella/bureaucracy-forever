@@ -9,12 +9,13 @@ import { Button, EmptyState, SegmentedControl, Toast, type ToastData } from '@/c
 import type { Role } from '@/lib/design/class-colors';
 import { sortNeedsAnswerFirst } from '@/lib/calendar-grid';
 import { isTonight, isUpcoming, raidWeekday, responseToast, type RaidCard, type RaidInput, type RaidResponse, type RaidTemplateOption } from '@/lib/raids';
+import { instanceTitle } from '@/lib/series';
 import { MonthGrid } from './MonthGrid';
 import { AVAILABILITY_PROMPT, CALENDAR_EMPTY, CALENDAR_PAST_EMPTY, MONTH, SAVE_FAILED, SCHEDULE_RAID, scheduledToast } from '@/content/calendar';
 import { useCharacterQuestion, type QuestionCharacter } from '@/components/raid/CharacterQuestion';
 import { GiveUpSlotModal } from '@/components/raid/GiveUpSlotModal';
-import { RaidCardRow } from './RaidCardRow';
-import { useSignup } from './useSignup';
+import { RaidCardContents, RaidCardRow } from './RaidCardRow';
+import { bothNightToast, useSignup, type BothNightResult } from './useSignup';
 
 type Scope = 'upcoming' | 'past';
 type View = 'list' | 'month';
@@ -49,9 +50,13 @@ export function CalendarList({ raids: initial, viewer, characters, defaultCharac
     if (schedule?.openOnLoad) router.replace('/members/calendar');
   }, [router, schedule?.openOnLoad]);
   const onScheduled = useCallback(
-    (raid: { id: string; name: string; startsAt: string }) => {
+    (raid: { id: string; name: string; startsAt: string; followUp?: { id: string; name: string; startsAt: string } | null }) => {
       closeSchedule();
-      setToast({ tone: 'ok', title: scheduledToast(raid.name, raidWeekday(raid.startsAt)), detail: responseToast(raid, null, zone?.zone ?? null).detail });
+      setToast({
+        tone: 'ok',
+        title: scheduledToast(raid.followUp ? instanceTitle(raid.name) : raid.name, raidWeekday(raid.startsAt), raid.followUp ? raidWeekday(raid.followUp.startsAt) : undefined),
+        detail: raid.followUp ? undefined : responseToast(raid, null, zone?.zone ?? null).detail,
+      });
       router.refresh();
     },
     [closeSchedule, router, zone],
@@ -75,7 +80,15 @@ export function CalendarList({ raids: initial, viewer, characters, defaultCharac
     },
     [zone, afterAnswer, router],
   );
-  const { raids, respond, madeDefault, warning, confirmWarning, dismissWarning } = useSignup(initial, viewer.raidRole, onResult, { characters, defaultId: defaultCharacterId });
+  const onBothResult = useCallback((ok: boolean, raid: RaidCard, results: BothNightResult[], undo: () => void, error?: string, undone = false) => {
+    if (!ok) {
+      setToast({ tone: 'stop', title: error ?? SAVE_FAILED });
+      return;
+    }
+    setToast({ ...bothNightToast(raid, results, undone), ...(!undone && results.some((result) => result.outcome === 'saved') && { action: { label: 'Undo', onClick: undo } }) });
+    router.refresh();
+  }, [router]);
+  const { raids, respond, respondBoth, pending, madeDefault, warning, confirmWarning, dismissWarning } = useSignup(initial, viewer.raidRole, onResult, { characters, defaultId: defaultCharacterId }, onBothResult);
   const { answer, question } = useCharacterQuestion(characters, madeDefault ?? defaultCharacterId, respond);
 
   const warnedRaid = warning ? raids.find((r) => r.id === warning.raidId) : undefined;
@@ -91,7 +104,24 @@ export function CalendarList({ raids: initial, viewer, characters, defaultCharac
   const tonightId =
     zone && scope === 'upcoming' ? upcoming.find((r) => isTonight(r.startsAt, now, zone.zone))?.id : undefined;
   const tonightRaid = tonightId ? shown.find((r) => r.id === tonightId) : undefined;
-  const ordered = tonightRaid ? [tonightRaid, ...shown.filter((r) => r.id !== tonightId)] : shown;
+  const ordered = useMemo(() => (tonightRaid ? [tonightRaid, ...shown.filter((r) => r.id !== tonightId)] : shown), [shown, tonightId, tonightRaid]);
+  // A pair is one card only when both complete cards are in this tab. `linked` still reaches a
+  // partner outside the loaded window, but it intentionally cannot make a half-card here.
+  const grouped = useMemo(() => {
+    const listed = new Map(ordered.map((raid) => [raid.id, raid]));
+    const used = new Set<string>();
+    const groups: RaidCard[][] = [];
+    for (const raid of ordered) {
+      if (used.has(raid.id)) continue;
+      const partner = raid.linked ? listed.get(raid.linked.id) : undefined;
+      const group = partner ? [raid, partner].sort((a, b) => a.startsAt.localeCompare(b.startsAt)) : [raid];
+      group.forEach((night) => used.add(night.id));
+      groups.push(group);
+    }
+    // `ordered` has already applied the tab's rules (including Past newest-first and
+    // tonight-first). Grouping must keep the first night's established position.
+    return groups;
+  }, [ordered]);
 
   return (
     <div className="flex flex-col gap-5">
@@ -156,15 +186,33 @@ export function CalendarList({ raids: initial, viewer, characters, defaultCharac
         )
       ) : (
         <ol className="flex flex-col gap-3">
-          {ordered.map((raid) => (
-            <RaidCardRow key={raid.id} raid={raid} tonight={raid.id === tonightId} canRespond={canRespond} past={scope === 'past'} now={now.toISOString()} onRespond={(response) => answer(raid, response)} />
-          ))}
+          {grouped.map((nights) =>
+            nights.length === 1 ? (
+              <RaidCardRow key={nights[0].id} raid={nights[0]} tonight={nights[0].id === tonightId} canRespond={canRespond} past={scope === 'past'} now={now.toISOString()} onRespond={(response) => answer(nights[0], response)} />
+            ) : (
+              <li key={nights[0].id} className={"flex flex-col gap-4 rounded-card border bg-ink-850 p-5 " + (nights.some((raid) => raid.id === tonightId) ? 'border-sand-dim' : 'border-line')}>
+                <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+                  <h2 className="text-[17px] font-semibold">{instanceTitle(nights[0].name)} <span className="font-normal text-fg-3">· 2 nights</span></h2>
+                  {canRespond && nights.every((raid) => raid.linked?.bothOpen === true) && !nights.every((raid) => raid.mine === 'accept') && (
+                    <Button variant="secondary" size="sm" aria-label={`Accept both nights for ${instanceTitle(nights[0].name)}`} onClick={() => respondBoth(nights[0].id)} loading={nights.some((raid) => pending.has(raid.id))}>Accept both nights</Button>
+                  )}
+                </div>
+                <ol className="flex flex-col divide-y divide-line">
+                  {nights.map((raid) => (
+                    <li key={raid.id} className="py-4 first:pt-0 last:pb-0">
+                      <RaidCardContents raid={raid} tonight={raid.id === tonightId} canRespond={canRespond} past={scope === 'past'} now={now.toISOString()} onRespond={(response) => answer(raid, response)} showWeekdayTitle />
+                    </li>
+                  ))}
+                </ol>
+              </li>
+            ),
+          )}
         </ol>
       )}
 
       {schedule && <ScheduleRaidModal open={scheduling} initial={schedule.initial} templates={schedule.templates} lootOn={schedule.lootOn} openUntilStart={schedule.openUntilStart} onClose={closeSchedule} onScheduled={onScheduled} />}
       {question}
-      <GiveUpSlotModal warning={warning && { text: warning.text, overlap: warning.overlap, raid: warnedRaid }} onKeep={dismissWarning} onConfirm={confirmWarning} />
+      <GiveUpSlotModal warning={warning && { text: warning.text, overlap: warning.overlap, bothNights: warning.bothNights, raid: warnedRaid }} onKeep={dismissWarning} onConfirm={confirmWarning} />
       {reserveWindow}
       <Toast toast={toast} onDismiss={() => setToast(null)} />
     </div>

@@ -9,6 +9,7 @@ import type { Session } from '@/lib/session';
 const holder = vi.hoisted(() => ({ db: null as unknown as PrismaClient }));
 vi.mock('@/lib/db', () => ({ get db() { return holder.db; } }));
 import { createHelperKey, hashHelperKey, listHelperKeys, recordHelperKeyUse, revokeHelperKey, verifyHelperKey } from './helper-keys';
+import { guardHelperRequest } from './helper-api';
 
 // HELPER_KEYS_INTEGRATION=1 npx vitest run lib/helper-keys.integration.test.ts
 // Owns a new loopback-only database; never connects to existing data or a settings file.
@@ -35,6 +36,8 @@ describe.skipIf(process.env.HELPER_KEYS_INTEGRATION !== '1')('helper keys on Pos
     if (container) docker('stop', container);
   });
   beforeEach(async () => {
+    vi.stubEnv('DISCORD_ROLE_RAID_LEAD', 'sample-lead-role');
+    vi.stubEnv('ADDON_HELPER_ENABLED', '1');
     await db.helperKey.deleteMany(); await db.user.deleteMany();
   });
 
@@ -85,6 +88,24 @@ describe.skipIf(process.env.HELPER_KEYS_INTEGRATION !== '1')('helper keys on Pos
     expect(await verifyHelperKey(made.key)).toEqual({ ok: false, status: 403 });
     expect(await verifyHelperKey(later.key)).toEqual({ ok: false, status: 403 });
     await db.user.delete({ where: { discordId: 'a' } });
+    expect(await verifyHelperKey(made.key)).toEqual({ ok: false, status: 401 });
+  });
+
+  it('accepts a Raid Lead key through the real helper guard, keeps MEMBER, and stops it on demotion', async () => {
+    const lead = { discordId: 'lead', role: 'member', name: 'Sample Lead' } as Session;
+    await db.user.create({ data: { discordId: 'lead', discordName: lead.name, role: 'MEMBER', rank: 'RAID_LEAD', inGuild: true } });
+    const made = await make(lead, 'Lead laptop');
+    expect((await db.user.findUniqueOrThrow({ where: { discordId: 'lead' } })).role).toBe('MEMBER');
+    expect(await listHelperKeys(lead)).toMatchObject({ ok: true, keys: [{ id: made.id }] });
+    const call = () => guardHelperRequest(new Request('https://example.test/api/helper/me', { headers: { authorization: `Bearer ${made.key}`, 'x-forwarded-for': '127.0.0.83' } }));
+    expect(await call()).toMatchObject({ keyId: made.id });
+    await db.user.update({ where: { discordId: 'lead' }, data: { rank: 'RAIDER' } });
+    const denied = await call();
+    expect('deny' in denied && denied.deny.status).toBe(403);
+    expect('deny' in denied && await denied.deny.json()).toMatchObject({ code: 'not-officer' });
+    expect(await createHelperKey(lead, 'After demotion')).toMatchObject({ ok: false, status: 403 });
+    await db.user.update({ where: { discordId: 'lead' }, data: { rank: 'RAID_LEAD' } });
+    expect(await revokeHelperKey(lead, made.id)).toEqual({ ok: true });
     expect(await verifyHelperKey(made.key)).toEqual({ ok: false, status: 401 });
   });
 

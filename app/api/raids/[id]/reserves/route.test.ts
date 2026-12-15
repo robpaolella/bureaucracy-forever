@@ -344,6 +344,20 @@ describe('GET /api/raids/[id]/reserves', () => {
     mocks.targets.mockReset().mockResolvedValue({ targets: [{ userId: 'u1', self: true }], reason: null });
   });
 
+  it('lets a Raid Lead, by a fresh rank read, load officer targets, edit another member\'s reserves and their own past the lock', async () => {
+    vi.stubEnv('DISCORD_ROLE_RAID_LEAD', '200000000000000006');
+    mocks.session = { role: 'member', discordId: 'd9' };
+    mocks.raid.mockResolvedValue({ startsAt: new Date(Date.now() + HOUR), cancelledAt: null, templateId: 't1', reservesAllowed: true });
+    mocks.user.mockImplementation(async (args: { select?: { rank?: boolean }; where: { id?: string } }) => (args.select?.rank ? { rank: 'RAID_LEAD', inGuild: true } : { id: args.where.id ?? 'u1', discordId: args.where.id ? 'd2' : 'd9', characters: [{ id: 'c1' }] }));
+    expect(await (await get()).json()).toMatchObject({ locked: true });
+    expect(mocks.targets).toHaveBeenCalledWith('r1', 'd9', true);
+    expect((await call({ ...BODY, forUserId: 'u2' })).status).toBe(200);
+    expect(mocks.createMany.mock.calls[0][0].data[0]).toMatchObject({ userId: 'u2', setById: 'officer-user' });
+    expect((await call(BODY)).status).toBe(200);
+    expect(mocks.createMany.mock.calls[1][0].data[0]).toMatchObject({ setById: null });
+    expect(mocks.user).toHaveBeenCalledWith(expect.objectContaining({ where: { discordId: 'd9' }, select: { rank: true, inGuild: true } }));
+  });
+
   it('returns the window’s table, reserves, targets and lock for the viewer', async () => {
     const res = await get();
     expect(res.status).toBe(200);

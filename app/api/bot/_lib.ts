@@ -1,3 +1,4 @@
+import { storedUserHasOfficerAccess } from '@/lib/raid-lead';
 import { NextResponse } from 'next/server';
 import { verifyBearer } from '@/lib/bot-auth';
 import { db } from '@/lib/db';
@@ -45,11 +46,11 @@ export async function userByDiscordId(discordId: string) {
   });
 }
 
-/** The acting officer for an interview route (SYNC-SPEC §12): 400 for a bad id, 403 `forbidden` unless an OFFICER. */
+/** The acting officer for an interview route (SYNC-SPEC §12): 400 for a bad id, 403 `forbidden` unless an officer or Raid Lead. */
 export async function interviewOfficer(body: Record<string, unknown>): Promise<{ officer: { userId: string } } | { deny: Reply }> {
   if (!isSnowflake(body.byDiscordId)) return { deny: reply(400, { error: 'byDiscordId must be a Discord id.' }) };
   const officer = await userByDiscordId(body.byDiscordId);
-  if (!officer || officer.role !== 'OFFICER') return { deny: reply(403, { reason: 'forbidden', error: 'Only officers can do this.' }) };
+  if (!officer || !storedUserHasOfficerAccess(officer)) return { deny: reply(403, { reason: 'forbidden', error: 'Only officers can do this.' }) };
   return { officer: { userId: officer.id } };
 }
 

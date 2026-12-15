@@ -1,13 +1,13 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { enqueue } from '@/lib/outbox';
-import { jsonBody, NO_STORE, requireOfficer } from '../../../_officer';
+import { jsonBody, NO_STORE, requireOfficerOrRaidLead } from '../../../_officer';
 
 const ids = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.length > 0) : []);
 
 /** POST /api/raids/:id/attendance — `{ attended: [userId], absent: [userId] }` after the raid ends (officers). */
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
-  const auth = await requireOfficer();
+  const auth = await requireOfficerOrRaidLead();
   if ('deny' in auth) return auth.deny;
   const { id } = await params;
   const raid = await db.raid.findUnique({ where: { id }, select: { startsAt: true, durationMin: true, status: true, discordThreadId: true } });

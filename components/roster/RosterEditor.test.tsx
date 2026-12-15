@@ -199,3 +199,25 @@ describe('RosterEditor Raid Lead', () => {
     expect(options(render([{ ...noMain, rank: 'raid_lead' }], false))).toEqual(['raid_lead', 'raider', 'trial', 'social']);
   });
 });
+
+describe('RosterEditor for a Raid Lead', () => {
+  const html = (rank: 'trial' | 'raider') => renderToStaticMarkup(<RosterEditor members={[{ ...member, main: null, alts: [], rank }]} raidLead rankEditor="raid_lead" />);
+  const select = (markup: string) => markup.match(/<select aria-label="[^"]*"[^>]*>.*?<\/select>/)![0];
+
+  it('offers a Trial Raider or Trial, and any other rank only itself, disabled', () => {
+    expect([...select(html('trial')).matchAll(/<option value="(\w+)"/g)].map((m) => m[1])).toEqual(['raider', 'trial']);
+    expect(select(html('trial'))).not.toContain('disabled');
+    const fixed = select(html('raider'));
+    expect([...fixed.matchAll(/<option value="(\w+)"/g)].map((m) => m[1])).toEqual(['raider']);
+    expect(fixed).toContain('disabled');
+  });
+
+  it('passes the editor kind on to the character form', async () => {
+    hooks.values = [];
+    hooks.index = 0;
+    const props = { members: [member], raidLead: true, rankEditor: 'raid_lead' as const };
+    await (nodes(RosterEditor(props)).find((n) => n.props['aria-label'] === 'Edit Red Tape')!.props.onClick as () => Promise<void>)();
+    hooks.index = 0;
+    expect(nodes(RosterEditor(props)).find((n) => n.type === CharacterForm)!.props.rankEditor).toBe('raid_lead');
+  });
+});

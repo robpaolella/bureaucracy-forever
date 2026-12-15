@@ -1,5 +1,7 @@
 import 'server-only';
 import { db } from '@/lib/db';
+import { LINKED_NIGHTS, linkedNight } from '@/lib/raid-link';
+import { bothNightsOpen } from '@/lib/signup-both-nights';
 import { characterBrought, MAIN_CHARACTER } from '@/lib/signup-character';
 import type { Role } from '@/lib/design/class-colors';
 import { heldSlots, holdState } from '@/lib/core-hold';
@@ -16,6 +18,7 @@ export async function loadRaidCards(since: Date, viewerDiscordId: string | null)
     where: { startsAt: { gte: since } },
     orderBy: { startsAt: 'asc' },
     select: {
+      ...LINKED_NIGHTS,
       id: true,
       name: true,
       startsAt: true,
@@ -31,6 +34,16 @@ export async function loadRaidCards(since: Date, viewerDiscordId: string | null)
     },
   });
   const now = new Date();
+  // `LINKED_NIGHTS` deliberately keeps browser data small. Fetch the close state once for
+  // every loaded night and its partner, rather than doing a query per calendar card.
+  const partnerIds = raids.flatMap((raid) => [raid.firstNight?.id, raid.followUp?.id].filter((id): id is string => Boolean(id)));
+  const linkedStates = partnerIds.length
+    ? await db.raid.findMany({
+      where: { id: { in: [...new Set([...raids.map((raid) => raid.id), ...partnerIds])] } },
+      select: { id: true, status: true, locksAt: true, startsAt: true, durationMin: true, cancelledAt: true, signups: { where: { user: { discordId: viewerDiscordId ?? '' } }, select: { response: true } } },
+    })
+    : [];
+  const stateById = new Map(linkedStates.map((raid) => [raid.id, raid]));
   return raids.map((r) => {
     const signups = r.signups.map((s) => {
       const brought = characterBrought(s);
@@ -61,6 +74,14 @@ export async function loadRaidCards(since: Date, viewerDiscordId: string | null)
     return {
       id: r.id,
       name: r.name,
+      linked: (() => {
+        const linked = linkedNight(r);
+        const other = linked && stateById.get(linked.id);
+        const current = stateById.get(r.id);
+        return linked && current && other
+          ? { ...linked, bothOpen: bothNightsOpen(current, other, now), mine: (other.signups[0]?.response?.toLowerCase() as RaidResponse | undefined) ?? null }
+          : linked;
+      })(),
       startsAt: card.startsAt,
       durationMin: r.durationMin,
       notes: r.notes,

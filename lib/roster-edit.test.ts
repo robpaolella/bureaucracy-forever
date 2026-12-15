@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fullName, normaliseName, parseCharacterInput, reconcileCharacter, rolesFor, specsFor, splitName } from './roster-edit';
+import { editableRanks, fullName, rankChangeAllowed, normaliseName, parseCharacterInput, reconcileCharacter, rolesFor, specsFor, splitName } from './roster-edit';
 
 describe('character input', () => {
   const good = { name: 'redtape tape', wowClass: 'priest', spec: 'Holy', role: 'healer', rank: 'raider' };
@@ -61,5 +61,24 @@ describe('two-part names', () => {
     expect(parseCharacterInput({ ...good, secondName: undefined })).toMatchObject({ ok: false });
     expect(parseCharacterInput({ ...good, name: 'Other Name' })).toMatchObject({ ok: true, value: { name: 'Red Tape' } }); // the parts win
     expect(parseCharacterInput({ ...good, firstName: undefined, secondName: undefined, name: 'Red  Tape' })).toMatchObject({ ok: true, value: { name: 'Red Tape' } });
+  });
+});
+
+describe('rank changes by editor', () => {
+  const ranks = ['officer', 'raid_lead', 'raider', 'trial', 'social'] as const;
+
+  it('lets an officer make any change, and a Raid Lead only a Trial to Raider or no change', () => {
+    for (const from of ranks) for (const to of ranks) {
+      expect(rankChangeAllowed('officer', from, to)).toBe(true);
+      expect(rankChangeAllowed('raid_lead', from, to)).toBe(from === to || (from === 'trial' && to === 'raider'));
+    }
+  });
+
+  it('offers a Raid Lead only the current rank, plus Raider for a Trial; never Officer', () => {
+    expect(editableRanks(true, 'trial', 'raid_lead')).toEqual(['raider', 'trial']);
+    for (const from of ['raider', 'social', 'raid_lead'] as const) expect(editableRanks(true, from, 'raid_lead')).toEqual([from]);
+    expect(editableRanks(true, 'officer', 'raid_lead')).toEqual([]);
+    expect(editableRanks(true, 'raider')).toEqual(['raid_lead', 'raider', 'trial', 'social']);
+    expect(editableRanks(false, 'raider')).toEqual(['raider', 'trial', 'social']);
   });
 });

@@ -13,6 +13,24 @@ import { OFFICER_ACTIONS, RAID_TOASTS } from '@/content/raid';
 import { useManageSignups } from './ManageSignups';
 import { RaidForm } from './RaidForm';
 
+type LinkedEditResult = {
+  raidId: string;
+  startsAt: string;
+  outcome: 'saved' | 'unchanged' | 'skipped';
+  message: string | null;
+};
+
+const weekday = (startsAt: string) => new Intl.DateTimeFormat('en-US', { weekday: 'long', timeZone: GUILD_TIMEZONE }).format(new Date(startsAt));
+
+/** The PATCH reply is authoritative: without results no shared field changed. */
+export function linkedEditToast(name: string, startsAt: string, results?: LinkedEditResult[]) {
+  if (!results?.length) return { title: RAID_TOASTS.editedThisNight(name, weekday(startsAt)) };
+  const skipped = results.find((result) => result.outcome === 'skipped');
+  if (!skipped && results.length === 2) return { title: RAID_TOASTS.editedBothNights(name) };
+  const saved = results.find((result) => result.outcome !== 'skipped');
+  return { title: RAID_TOASTS.editedThisNight(name, weekday(saved?.startsAt ?? startsAt)), ...(skipped?.message ? { detail: skipped.message } : {}) };
+}
+
 type Props = {
   raid: RaidCard;
   /** A finished raid is history: nothing here changes it. */
@@ -70,13 +88,13 @@ export function OfficerActions({ raid, past, threadUrl, fromSeries, template, te
   const sheetId = useId();
   const reasonId = useId();
 
-  async function saveEdit(input: RaidInput, coreScope?: 'this' | 'future'): Promise<string | null> {
+  async function saveEdit(input: RaidInput, coreScope?: 'this' | 'future', scope?: 'both' | 'this'): Promise<string | null> {
     try {
-      const res = await patchRaid(raid.id, coreScope ? { ...input, coreScope } : input);
+      const res = await patchRaid(raid.id, { ...input, ...(coreScope ? { coreScope } : {}), ...(scope ? { scope } : {}) });
       if (!res.ok) return failureMessage(res);
-      const saved = (await res.json().catch(() => null)) as { name?: string } | null;
+      const saved = (await res.json().catch(() => null)) as { name?: string; startsAt?: string; results?: LinkedEditResult[] } | null;
       setEditing(false);
-      setToast({ tone: 'ok', title: RAID_TOASTS.edited(saved?.name ?? raid.name) });
+      setToast({ tone: 'ok', ...(scope ? linkedEditToast(saved?.name ?? raid.name, saved?.startsAt ?? raid.startsAt, saved?.results) : { title: RAID_TOASTS.edited(saved?.name ?? raid.name) }) });
       router.refresh();
       return null;
     } catch {
@@ -212,7 +230,7 @@ export function OfficerActions({ raid, past, threadUrl, fromSeries, template, te
       </div>
 
       <Modal open={editing} onClose={() => setEditing(false)} title={OFFICER_ACTIONS.editTitle}>
-        {editing && <RaidForm raidId={raid.id} seriesName={fromSeries ? seriesNameFor(raid.startsAt, template, raid) : undefined} initial={raidToInput({ ...raid, templateId: template?.id })} templates={template ? [{ ...template, durationMin: raid.durationMin, requirements: raid.requirements }] : templates} templateLocked={template !== null} lootOn={lootOn} openUntilStart={openUntilStart} lockMinutes={raid.locksAt ? lockOffsetMinutes(new Date(raid.startsAt), new Date(raid.locksAt)) : undefined} submitLabel={OFFICER_ACTIONS.save} onSubmit={saveEdit} onCancel={() => setEditing(false)} />}
+        {editing && <RaidForm raidId={raid.id} seriesName={fromSeries ? seriesNameFor(raid.startsAt, template, raid) : undefined} linked={raid.linked} initial={raidToInput({ ...raid, templateId: template?.id })} templates={template ? [{ ...template, durationMin: raid.durationMin, requirements: raid.requirements }] : templates} templateLocked={template !== null} lootOn={lootOn} openUntilStart={openUntilStart} lockMinutes={raid.locksAt ? lockOffsetMinutes(new Date(raid.startsAt), new Date(raid.locksAt)) : undefined} submitLabel={OFFICER_ACTIONS.save} onSubmit={saveEdit} onCancel={() => setEditing(false)} />}
       </Modal>
 
       <Modal

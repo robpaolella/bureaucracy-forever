@@ -3,6 +3,7 @@ import { notFound } from 'next/navigation';
 import { OfficerAvailability } from '@/components/heatmap/OfficerAvailability';
 import { getRosterAvailability } from '@/lib/roster-availability';
 import { getSession } from '@/lib/session';
+import { canAccessOfficerArea } from '@/lib/raid-lead';
 
 export const metadata: Metadata = {
   title: 'Roster availability',
@@ -10,13 +11,13 @@ export const metadata: Metadata = {
 };
 
 /**
- * Officer heatmap (docs/05 § Officer view). The proxy answers 404 to non-officers; this
- * re-checks, then hands the roster count and the not-submitted list to the client, which
+ * Officer heatmap (docs/05 § Officer view). Checks the current stored rank, then
+ * hands the roster count and the not-submitted list to the client, which
  * fetches the stacked grid for its own timezone.
  */
 export default async function OfficerAvailabilityPage() {
   const session = await getSession();
-  if (session?.role !== 'officer') notFound();
+  if (!(await canAccessOfficerArea(session))) notFound();
 
   const roster = await getRosterAvailability();
   const notSubmitted = roster.filter((m) => m.slots === null).map(({ name, wowClass, role }) => ({ name, wowClass, role }));

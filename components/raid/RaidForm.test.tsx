@@ -224,6 +224,86 @@ describe('RaidForm title addition', () => {
   });
 });
 
+describe('RaidForm follow-up night', () => {
+  const ready = { ...initial, templateId: 'mc' };
+  const add = () => [...host.querySelectorAll('button')].find((button) => button.textContent === 'Add a follow-up night')!;
+  const followFields = () => [...host.querySelectorAll<HTMLInputElement>('fieldset input[type=date], fieldset input[type=time]')].slice(-2);
+
+  it('defaults to two guild-calendar days later at the same time, sends it, and removes it again', async () => {
+    await render([mc], { initial: ready });
+    await act(async () => add().click());
+    const [date, time] = followFields();
+    expect([date.value, time.value]).toEqual(['2099-01-03', ready.time]);
+    await submit();
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ followUp: { date: '2099-01-03', time: ready.time } }));
+    await act(async () => [...host.querySelectorAll('button')].find((button) => button.textContent === 'Remove')!.click());
+    await submit();
+    expect((onSubmit.mock.calls as unknown[][]).at(-1)?.[0]).not.toHaveProperty('followUp');
+  });
+
+  it('keeps the follow-up unchanged when the first night changes, and describes both fields with the shared note', async () => {
+    await render([mc], { initial: ready });
+    await act(async () => add().click());
+    const [date, time] = followFields();
+    await change(field('Date'), '2099-01-02');
+    await change(field('Start'), '21:00');
+    expect([date.value, time.value]).toEqual(['2099-01-03', ready.time]);
+    expect(date.getAttribute('aria-describedby')).toBe(time.getAttribute('aria-describedby'));
+    expect(document.getElementById(date.getAttribute('aria-describedby')!)?.textContent).toContain('Members answer each night.');
+  });
+
+  it('does not show while editing an existing raid', async () => {
+    await render([mc], { initial: ready, raidId: 'r1' });
+    expect(host.textContent).not.toContain('Add a follow-up night');
+  });
+
+  it('refuses an early or another-week follow-up before sending and marks both fields invalid', async () => {
+    await render([mc], { initial: ready });
+    await act(async () => add().click());
+    const [date, time] = followFields();
+    await change(date, '2099-01-01');
+    await change(time, '19:00');
+    await submit();
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(host.textContent).toContain('The follow-up night has to start after the first night ends');
+    expect([date.getAttribute('aria-invalid'), time.getAttribute('aria-invalid')]).toEqual(['true', 'true']);
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    expect(document.activeElement).toBe(date);
+    await change(date, '2099-01-06');
+    await change(time, '19:00');
+    await submit();
+    expect(host.textContent).toContain('The follow-up night has to be in the same raid week');
+  });
+
+  it('refuses a cleared follow-up date before sending', async () => {
+    await render([mc], { initial: ready });
+    await act(async () => add().click());
+    const [date, time] = followFields();
+    await change(date, '');
+    await submit();
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(host.textContent).toContain('Pick a date and a start time.');
+    expect([date.getAttribute('aria-invalid'), time.getAttribute('aria-invalid')]).toEqual(['true', 'true']);
+  });
+
+  it('keeps follow-up route refusals in its box and other route refusals in the form error', async () => {
+    onSubmit.mockResolvedValueOnce('The follow-up night has to be in the same raid week.' as never)
+      .mockResolvedValueOnce('The follow-up night has to start after the first night ends.' as never)
+      .mockResolvedValueOnce('Pick a raid template.' as never);
+    await render([mc], { initial: ready });
+    await act(async () => add().click());
+    await submit();
+    const [date] = followFields();
+    expect(date.getAttribute('aria-invalid')).toBe('true');
+    expect(host.querySelector('[role=alert]')).toBeNull();
+    await submit();
+    expect(host.querySelector('fieldset[aria-labelledby]')?.textContent).toContain('The follow-up night has to start after the first night ends.');
+    expect(followFields().every((input) => input.getAttribute('aria-invalid') === 'true')).toBe(true);
+    await submit();
+    expect(host.querySelector('[role=alert]')?.textContent).toBe('Pick a raid template.');
+  });
+});
+
 describe('RaidForm core members and roster lock-in', () => {
   const ready = { ...initial, templateId: 'mc' };
   const lockIn = () => field('Roster lock-in') as HTMLInputElement;
@@ -313,6 +393,92 @@ describe('RaidForm core members and roster lock-in', () => {
     await render([mc], { initial: ready });
     await submit();
     expect(host.querySelector('[role=alert]')?.textContent).toBe("Couldn't save that — try again.");
+  });
+
+  describe('Edit raid on linked nights', () => {
+    const linked = { id: 'r2', name: 'Molten Core — Sat Jan 3', startsAt: '2099-01-04T04:00:00.000Z', durationMin: 180, cancelled: false, night: 'follow_up' as const };
+    const edit = (props: Partial<Parameters<typeof RaidForm>[0]> = {}) => render([mc], { initial: ready, raidId: 'r1', linked, ...props });
+    const linkedRadios = () => [...host.querySelectorAll<HTMLInputElement>('input[type=radio][name$="-linked-scope"]')];
+
+    it('shows the both-nights choice first, defaults to both, and sends its scope on every linked save', async () => {
+      await edit();
+      expect(host.querySelector('form')?.firstElementChild?.tagName).toBe('FIELDSET');
+      expect(host.textContent).toContain('Make these changes to both nights, or just this one?');
+      expect(host.textContent).toContain('Date and start time still change on this night only.');
+      expect(linkedRadios().map((radio) => [radio.value, radio.checked])).toEqual([['both', true], ['this', false]]);
+      await submit();
+      expect(onSubmit).toHaveBeenLastCalledWith(expect.anything(), undefined, 'both');
+    });
+
+    it('keeps the original dates readable while the officer clears or changes Date', async () => {
+      await edit();
+      const intro = host.querySelector('fieldset p.text-fg-2')?.textContent;
+      await change(field('Date'), '');
+      expect(host.querySelector('fieldset p.text-fg-2')?.textContent).toBe(intro);
+      await change(field('Date'), '2099-01-07');
+      expect(host.querySelector('fieldset p.text-fg-2')?.textContent).toBe(intro);
+    });
+
+    it('still offers both nights when the partner was already cancelled', async () => {
+      await edit({ linked: { ...linked, startsAt: '2000-01-04T04:00:00.000Z', cancelled: true } });
+      expect(linkedRadios()).toHaveLength(2);
+      await submit();
+      expect(onSubmit).toHaveBeenLastCalledWith(expect.anything(), undefined, 'both');
+    });
+
+    it('sends this when picked', async () => {
+      await edit();
+      await act(async () => linkedRadios()[1].click());
+      await submit();
+      expect(onSubmit).toHaveBeenLastCalledWith(expect.anything(), undefined, 'this');
+    });
+
+    it('hides the choice for an ended partner, explains why, and sends this', async () => {
+      await edit({ linked: { ...linked, startsAt: '2000-01-04T04:00:00.000Z' } });
+      expect(linkedRadios()).toHaveLength(0);
+      expect(host.textContent).toContain('has ended, so changes apply to this night only.');
+      await submit();
+      expect(onSubmit).toHaveBeenLastCalledWith(expect.anything(), undefined, 'this');
+    });
+
+    it('keeps series and linked scopes independent', async () => {
+      await edit({ seriesName: 'Friday Molten Core' });
+      await pickMira();
+      const future = host.querySelector<HTMLInputElement>('input[type=radio][value=future]')!;
+      await click(future);
+      expect(linkedRadios()[0].checked).toBe(true);
+      await submit();
+      expect(onSubmit).toHaveBeenLastCalledWith(expect.anything(), 'future', 'both');
+      await click(linkedRadios()[1]);
+      expect(future.checked).toBe(true);
+      await submit();
+      expect(onSubmit).toHaveBeenLastCalledWith(expect.anything(), 'future', 'this');
+    });
+
+    it('adds the officer clock to a guild-time refusal', async () => {
+      await act(async () => setViewerTimeZone('America/New_York'));
+      onSubmit.mockResolvedValueOnce('The follow-up night has to start after the first night ends (11:00 PM guild time).' as never);
+      await edit();
+      await submit();
+      expect(host.querySelector('[role=alert]')?.textContent).toContain('yours');
+      await act(async () => setViewerTimeZone(null));
+    });
+
+    it('keeps an order or raid-week refusal under Date and Start and retains the officer entries', async () => {
+      onSubmit.mockResolvedValueOnce('This night has to end before the follow-up night starts (Saturday, 8:00 PM guild time).' as never)
+        .mockResolvedValueOnce('Both nights have to be in the same raid week. Raids reset Tuesday, Jan 6 at 7:00 AM guild time.' as never);
+      await edit();
+      const date = field('Date') as HTMLInputElement;
+      const time = field('Start') as HTMLInputElement;
+      await change(date, '2099-01-02');
+      await submit();
+      expect(host.querySelector('[role=alert]')?.textContent).toContain('This night has to end before');
+      expect([date.getAttribute('aria-invalid'), time.getAttribute('aria-invalid')]).toEqual(['true', 'true']);
+      expect(date.value).toBe('2099-01-02');
+      await change(date, '2099-01-07');
+      await submit();
+      expect(host.querySelector('[role=alert]')?.textContent).toContain('Both nights have to be in the same raid week');
+    });
   });
 
   describe('Edit raid on a raid from a series', () => {
