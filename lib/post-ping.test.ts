@@ -57,6 +57,12 @@ describe('loadPostPing', () => {
       expect(c.findMany).not.toHaveBeenCalled();
     }
   });
+  it.each(['firstNight', 'followUp'])('reads both active lists through %s, ordered together and deduplicated', async (relation) => {
+    const c = client('CORE', ['222', '111', '222']);
+    vi.mocked(c.client.raid.findUnique).mockResolvedValue({ postPing: 'CORE', [relation]: { id: 'other', cancelledAt: null } } as never);
+    expect(await loadPostPing(c.client, 'r')).toEqual({ postPing: 'core', postPingDiscordIds: ['222', '111'] });
+    expect(c.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { raidId: { in: ['r', 'other'] }, releasedAt: null }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] }));
+  });
   it('sends core with the active core members as they are now, oldest entry first', async () => {
     const c = client('CORE', ['111', '222']);
     expect(await loadPostPing(c.client, 'r')).toEqual({ postPing: 'core', postPingDiscordIds: ['111', '222'] });

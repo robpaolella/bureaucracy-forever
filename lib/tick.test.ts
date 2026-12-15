@@ -462,7 +462,8 @@ describe('tick posting step (step 2): who the first post pings (#808)', () => {
     mocks.raidCore.count.mockResolvedValue(20);
     expect((await runTick(now)).posted).toBe(1);
     expect(mocks.lockSlots).toHaveBeenCalledWith(mocks, 'r');
-    expect(mocks.lockSlots.mock.invocationCallOrder[0]).toBeLessThan(mocks.raid.findUnique.mock.invocationCallOrder[0]);
+    // The discovery read precedes locks; the decision read must follow them.
+    expect(mocks.lockSlots.mock.invocationCallOrder[0]).toBeLessThan(mocks.raid.findUnique.mock.invocationCallOrder[1]);
     expect(recorded()).toEqual([{ where: { id: 'r', postedAt: null }, data: { postedAt: now, postPing: 'RAIDER' } }]);
   });
 
