@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RaidCard } from '@/lib/raids';
 import { RaidResponseControl } from './RaidResponse';
+import { GiveUpSlotModal } from './GiveUpSlotModal';
 
 const { refresh } = vi.hoisted(() => ({ refresh: vi.fn() }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh }) }));
@@ -66,6 +67,14 @@ describe('RaidResponseControl both nights', () => {
     expect(host.textContent).toContain("You're in for Tuesday and Thursday — Molten Core");
     expect(host.textContent).toContain('Tuesday: on the roster. Thursday: on stand-by for Healers.');
     expect(button('Accept both nights')).toBeUndefined();
+  });
+
+  it('removes the generated date suffix from the paired overlap context', async () => {
+    await act(async () => root.render(<GiveUpSlotModal warning={{ text: 'Another raid overlaps.', overlap: true, bothNights: true, raid: { name: 'Molten Core — Tue Jan 1', startsAt: '2030-01-01T20:00:00Z' } }} onKeep={() => {}} onConfirm={() => {}} />));
+    const context = host.querySelector('dialog p')?.textContent;
+    expect(context).toContain('Molten Core ·');
+    expect(context).not.toContain('— Tue Jan 1');
+    expect(host.textContent).toContain('Answer anyway accepts both nights. Go back changes nothing.');
   });
 
   it.each(['saved', 'unchanged', 'skipped'])('shows a per-night result and offers Undo only for saved nights (%s)', async (outcome) => {

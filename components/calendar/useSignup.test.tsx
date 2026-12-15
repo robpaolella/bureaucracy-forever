@@ -80,7 +80,7 @@ describe('useSignup both nights', () => {
   it('counts unchanged as in and names partial/all-skipped reasons', async () => {
     const skipped = result('other', { outcome: 'skipped', response: null, message: 'its sign-ups have closed.' });
     await accept([result('raid', { outcome: 'unchanged' }), skipped]);
-    expect(bothNightToast(first, onBothResult.mock.lastCall![2])).toMatchObject({ title: "You're in for Tuesday — MC", detail: "Tuesday: on the roster. Thursday wasn't changed: its sign-ups have closed." });
+    expect(bothNightToast(first, onBothResult.mock.lastCall![2])).toMatchObject({ title: "You're in for Tuesday — MC", detail: "Tuesday: on the roster. Thursday wasn't changed: its sign-ups have closed.", tone: 'ok' });
     const allSkipped = [result('raid', { outcome: 'skipped', message: 'No longer available.' }), skipped];
     expect(bothNightToast(first, allSkipped)).toMatchObject({ title: "Your answers weren't changed", tone: 'stop' });
   });

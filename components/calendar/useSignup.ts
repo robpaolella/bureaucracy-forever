@@ -36,7 +36,7 @@ export function bothNightToast(raid: RaidCard, results: BothNightResult[], undon
       if (result.place === 'standby') return `${day}: on stand-by for ${result.role === 'tank' ? 'Tanks' : result.role === 'healer' ? 'Healers' : 'DPS'}.`;
       return `${day}: accepted.`;
     }).join(' ');
-  return { title, detail, tone: included.length && !results.some((r) => r.outcome === 'skipped') ? 'ok' as const : 'stop' as const };
+  return { title, detail, tone: included.length && (!undone || !results.some((r) => r.outcome === 'skipped')) ? 'ok' as const : 'stop' as const };
 }
 /** The viewer's characters and default, so a first answer with no choice counts under the default's role (or the held core character's), as the server will sign it up. */
 export type DefaultCharacters = { characters: readonly { id: string; role: Role }[]; defaultId: string | null };
