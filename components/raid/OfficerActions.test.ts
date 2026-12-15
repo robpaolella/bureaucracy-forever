@@ -1,5 +1,28 @@
 import { describe, expect, it } from 'vitest';
-import { seriesNameFor } from './OfficerActions';
+import { linkedEditToast, seriesNameFor } from './OfficerActions';
+
+describe('linkedEditToast', () => {
+  const tuesday = '2026-12-16T04:00:00.000Z';
+  const thursday = '2026-12-18T04:00:00.000Z';
+
+  it('names both nights only when the route saved both', () => {
+    expect(linkedEditToast('Onyxia’s Lair', tuesday, [
+      { raidId: 'r1', startsAt: tuesday, outcome: 'saved', message: null },
+      { raidId: 'r2', startsAt: thursday, outcome: 'unchanged', message: null },
+    ])).toEqual({ title: 'Saved Onyxia’s Lair, both nights' });
+  });
+
+  it('names the saved night and explains a skipped partner', () => {
+    expect(linkedEditToast('Onyxia’s Lair', tuesday, [
+      { raidId: 'r1', startsAt: tuesday, outcome: 'saved', message: null },
+      { raidId: 'r2', startsAt: thursday, outcome: 'skipped', message: "Thursday wasn't changed: it was cancelled while you were editing." },
+    ])).toEqual({ title: 'Saved Onyxia’s Lair, Tuesday only', detail: "Thursday wasn't changed: it was cancelled while you were editing." });
+  });
+
+  it('names only this night when the route has no shared-field results', () => {
+    expect(linkedEditToast('Onyxia’s Lair', tuesday)).toEqual({ title: 'Saved Onyxia’s Lair, Tuesday only' });
+  });
+});
 
 describe('seriesNameFor', () => {
   const template = { name: 'Onyxia’s Lair' };

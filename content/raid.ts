@@ -73,8 +73,20 @@ export const OFFICER_ACTIONS = {
 
 export const RAID_TOASTS = {
   edited: (name: string) => `Saved ${name}`,
+  editedBothNights: (name: string) => `Saved ${name}, both nights`,
+  editedThisNight: (name: string, weekday: string) => `Saved ${name}, ${weekday} only`,
   cancelled: (name: string) => `Cancelled ${name}`,
   restored: (name: string) => `Restored ${name}`,
+};
+
+export const EDIT_LINKED_NIGHTS = {
+  legend: 'Make these changes to both nights, or just this one?',
+  intro: (thisNight: string, otherNight: string) => `This raid runs on two nights: ${thisNight} and ${otherNight}.`,
+  both: 'Both nights',
+  bothHint: 'Date and start time still change on this night only.',
+  thisNight: 'This night only',
+  thisNightHint: (otherNight: string) => `${otherNight} keeps its current settings.`,
+  otherEnded: (otherNight: string) => `${otherNight} has ended, so changes apply to this night only.`,
 };
 
 export function onBehalfToast(name: string, response: string | null): string {
