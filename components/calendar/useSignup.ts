@@ -18,6 +18,7 @@ export type BothNightResult = {
   response: RaidResponse | null; previousResponse: RaidResponse | null; characterId: string | null; role: Role | CompositionRole | null;
 };
 type BothResultCallback = (ok: boolean, raid: RaidCard, results: BothNightResult[], undo: () => void, error?: string, undone?: boolean) => void;
+type PartnerAnswer = { response: RaidResponse | null; serverResponse: RaidResponse | null };
 
 /** Copy shared by the calendar and detail, including the single aggregated Undo result. */
 export function bothNightToast(raid: RaidCard, results: BothNightResult[], undone = false) {
@@ -75,16 +76,38 @@ export function useSignup(initial: RaidCard[], viewerRole: Role | null, onResult
   // refreshed page (a raid scheduled, another member's answer) shows up without losing
   // the optimistic state.
   const [local, setLocal] = useState(new Map<string, LocalAnswer>());
-  const [partnerAnswers, setPartnerAnswers] = useState(new Map<string, RaidResponse | null>());
+  const [partnerAnswers, setPartnerAnswers] = useState(new Map<string, PartnerAnswer>());
+  const serverPartnerAnswer = useCallback((id: string): RaidResponse | null | undefined => {
+    const partner = initial.find((raid) => raid.id === id);
+    if (partner) return partner.mine;
+    return initial.find((raid) => raid.linked?.id === id)?.linked?.mine;
+  }, [initial]);
   const raids = useMemo(() => {
     const merged = mergeLocal(initial, local);
     return merged.map((raid) => {
       if (!raid.linked) return raid;
       const other = merged.find((night) => night.id === raid.linked!.id);
-      const mine = other ? other.mine : partnerAnswers.get(raid.linked.id);
+      const mine = other ? other.mine : partnerAnswers.get(raid.linked.id)?.response;
       return mine === undefined ? raid : { ...raid, linked: { ...raid.linked, mine } };
     });
   }, [initial, local, partnerAnswers]);
+
+  // Keep the pair answer while an early refresh still has the old server value. Once
+  // the server acknowledges it, or changes it to a different value, its fresh value
+  // wins instead of leaving a detail page's off-page partner answer pinned locally.
+  useEffect(() => {
+    setPartnerAnswers((answers) => {
+      let next: Map<string, PartnerAnswer> | null = null;
+      for (const [id, answer] of answers) {
+        const server = serverPartnerAnswer(id);
+        if (server !== undefined && (server === answer.response || server !== answer.serverResponse)) {
+          if (!next) next = new Map(answers);
+          next.delete(id);
+        }
+      }
+      return next ?? answers;
+    });
+  }, [partnerAnswers, serverPartnerAnswer]);
   const setRaid = useCallback((id: string, value: LocalAnswer) => setLocal((m) => new Map(m).set(id, value)), []);
   // A character write is exclusive with answer writes on the same raid. Callers can
   // disable controls with pending; refs also guard clicks before React renders again.
@@ -190,14 +213,19 @@ export function useSignup(initial: RaidCard[], viewerRole: Role | null, onResult
 
   /** No guessed counts: apply confirmed answers immediately, then refresh the page's counts. */
   const applyPairAnswer = useCallback((result: BothNightResult, single?: Result) => {
-    setPartnerAnswers((answers) => new Map(answers).set(result.raidId, result.response));
+    const serverResponse = serverPartnerAnswer(result.raidId);
+    setPartnerAnswers((answers) => new Map(answers).set(result.raidId, {
+      response: result.response,
+      // A missing partner is not displayed from this map, so no snapshot is needed.
+      serverResponse: serverResponse === undefined ? result.response : serverResponse,
+    }));
     const current = raids.find((raid) => raid.id === result.raidId);
     if (current) {
       const answer = { mine: result.response, signupRole: result.role ?? current.signupRole, counts: single?.counts ?? current.counts };
       settled.current.set(result.raidId, answer);
       setRaid(result.raidId, answer);
     }
-  }, [raids, setRaid]);
+  }, [raids, setRaid, serverPartnerAnswer]);
 
   const respondBoth = useCallback((id: string, confirmed = false) => {
     const before = raids.find((raid) => raid.id === id);
