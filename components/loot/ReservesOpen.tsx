@@ -27,8 +27,12 @@ export function ReservesOpen({ children, openOnLoad = false }: { children: React
   return <ReservesOpenContext value={{ open, setOpen }}>{children}</ReservesOpenContext>;
 }
 
+export function useOptionalReservesOpen(): ReservesOpenState | null {
+  return useContext(ReservesOpenContext);
+}
+
 export function useReservesOpen(): ReservesOpenState {
-  const state = useContext(ReservesOpenContext);
+  const state = useOptionalReservesOpen();
   if (!state) throw new Error('useReservesOpen must be used inside ReservesOpen.');
   return state;
 }

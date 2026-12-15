@@ -13,7 +13,7 @@ import { itemSources, sourceLabel } from '@/lib/item-search';
 import type { LootTableView, ReserveTargetRow, ReserveView } from '@/lib/loot-data';
 import { reserveHolders, type ReserveKind } from '@/lib/loot-rules';
 import { ItemName } from './ItemName';
-import { useReservesOpen } from './ReservesOpen';
+import { useOptionalReservesOpen } from './ReservesOpen';
 import { ReserverCount, type OwnMark } from './ReservePicker';
 import { ReserveWindow } from './ReserveWindow';
 
@@ -46,7 +46,11 @@ export function Reserves({ raid, table, reserves, lockAt, locked, cancelled, off
   const router = useRouter();
   const [clearing, setClearing] = useState(false);
   const [targetId, setTargetId] = useState(targets.find((t) => t.self)?.userId ?? targets[0]?.userId);
-  const { open, setOpen } = useReservesOpen();
+  const sharedOpen = useOptionalReservesOpen();
+  // Keep the standalone section usable in tests and isolated renders; the page supplies shared state for its header trigger.
+  const [isolatedOpen, setIsolatedOpen] = useState(false);
+  const open = sharedOpen?.open ?? isolatedOpen;
+  const setOpen = sharedOpen?.setOpen ?? setIsolatedOpen;
   const target = targets.find((t) => t.userId === targetId) ?? targets[0];
   const canChange = !cancelled && target && (!locked || officer);
   const chooser = officer && targets.length > 1;
