@@ -57,9 +57,10 @@ const signupState = async (tx: Tx, raidId: string, userId: string) => {
   const hold = (await coreHolds(tx, raidId)).find((h) => h.userId === userId);
   const core = hold ? { characterName: hold.characterName, state: holdState(hold, row && { userId, response: response ?? null, characterId: character?.id ?? null }) } : null;
   const role = row ? signupCountRole(row.chosenRole, character) : null;
+  const { standbyAllowed } = await tx.raid.findUniqueOrThrow({ where: { id: raidId }, select: { standbyAllowed: true } });
   return {
     response: response ?? null, characterId: character?.id ?? null, role,
-    ...placement({ standing: row?.standing ?? 'BENCH', response: response ?? null, role: signupRole(row?.chosenRole ?? null, character), rank: row?.user.rank ?? null, movedOffAt: row?.movedOffAt ?? null }, core),
+    ...placement({ standing: row?.standing ?? 'BENCH', response: response ?? null, role: signupRole(row?.chosenRole ?? null, character), rank: row?.user.rank ?? null, movedOffAt: row?.movedOffAt ?? null, standbyAllowed }, core),
   };
 };
 

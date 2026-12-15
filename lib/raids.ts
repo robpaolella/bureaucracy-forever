@@ -55,6 +55,8 @@ export type RaidCard = {
   coreCharacterId?: string | null;
   /** Officers have not switched reserves off for this raid; the edit form shows it. */
   reservesAllowed?: boolean;
+  /** The raid takes stand-by sign-ups (SYNC-SPEC §7, Stand-by off); the edit form shows it. */
+  standbyAllowed?: boolean;
   /** The words after the template name in the title ("Key Run"); the edit form starts with them. */
   titleAddition?: string | null;
 };
@@ -314,6 +316,8 @@ export type RaidInput = {
   notes: string;
   /** Reserves allowed for this raid. Left out, a new raid stores yes and an edit keeps the stored value. */
   reservesAllowed?: boolean;
+  /** Stand-by allowed for this raid. Left out, a new raid stores yes and an edit keeps the stored value. */
+  standbyAllowed?: boolean;
   /** Words added to the title ("Key Run"); empty or null means none. Left out, an edit keeps the stored value. */
   titleAddition?: string | null;
   /** Sign-ups close before the start (on) or stay open until it (off). Left out, a new raid closes 2 hours before and an edit keeps its lock offset. */
@@ -438,6 +442,7 @@ export function parseRaidInput(body: unknown): ParsedRaid {
   if (notes.length > RAID_NOTES_MAX) return { ok: false, error: `Keep the notes under ${RAID_NOTES_MAX} characters.` };
 
   if (b.reservesAllowed !== undefined && typeof b.reservesAllowed !== 'boolean') return { ok: false, error: 'Reserves allowed must be on or off.' };
+  if (b.standbyAllowed !== undefined && typeof b.standbyAllowed !== 'boolean') return { ok: false, error: 'Allow stand-by must be on or off.' };
 
   if (b.closeBeforeStart !== undefined && typeof b.closeBeforeStart !== 'boolean') return { ok: false, error: 'Close sign-ups before the start must be on or off.' };
 
@@ -456,7 +461,7 @@ export function parseRaidInput(body: unknown): ParsedRaid {
 
   return {
     ok: true,
-    value: { templateId, date, time, durationMin, requirements: req, notes, ...(b.reservesAllowed === undefined ? {} : { reservesAllowed: b.reservesAllowed }), ...(b.titleAddition === undefined ? {} : { titleAddition: addition.value }), ...(b.closeBeforeStart === undefined ? {} : { closeBeforeStart: b.closeBeforeStart }), ...(core === undefined ? {} : { core }), ...(lockInHours === undefined ? {} : { lockInHours: lockInHours as number }) },
+    value: { templateId, date, time, durationMin, requirements: req, notes, ...(b.reservesAllowed === undefined ? {} : { reservesAllowed: b.reservesAllowed }), ...(b.standbyAllowed === undefined ? {} : { standbyAllowed: b.standbyAllowed }), ...(b.titleAddition === undefined ? {} : { titleAddition: addition.value }), ...(b.closeBeforeStart === undefined ? {} : { closeBeforeStart: b.closeBeforeStart }), ...(core === undefined ? {} : { core }), ...(lockInHours === undefined ? {} : { lockInHours: lockInHours as number }) },
     startsAt,
   };
 }
@@ -464,7 +469,7 @@ export function parseRaidInput(body: unknown): ParsedRaid {
 const pad = (n: number) => String(n).padStart(2, '0');
 
 /** The form values for an existing raid, in guild time. */
-export function raidToInput(raid: { templateId?: string | null; startsAt: string; durationMin: number; requirements: Composition; notes: string | null; reservesAllowed?: boolean; titleAddition?: string | null; locksAt?: string }): RaidInput {
+export function raidToInput(raid: { templateId?: string | null; startsAt: string; durationMin: number; requirements: Composition; notes: string | null; reservesAllowed?: boolean; standbyAllowed?: boolean; titleAddition?: string | null; locksAt?: string }): RaidInput {
   const p = zonedParts(new Date(raid.startsAt), GUILD_TIMEZONE);
   return {
     templateId: raid.templateId ?? '',
@@ -474,6 +479,7 @@ export function raidToInput(raid: { templateId?: string | null; startsAt: string
     requirements: raid.requirements,
     notes: raid.notes ?? '',
     reservesAllowed: raid.reservesAllowed ?? true,
+    standbyAllowed: raid.standbyAllowed ?? true,
     titleAddition: raid.titleAddition ?? '',
     // On unless the lock is at the start; a raid without a lock time reads as on.
     closeBeforeStart: raid.locksAt ? Date.parse(raid.locksAt) !== Date.parse(raid.startsAt) : true,
@@ -497,6 +503,7 @@ export function emptyRaidInput(prefill: { weekday?: Weekday; time?: string; leng
     requirements: DEFAULT_REQUIREMENTS,
     notes: '',
     reservesAllowed: true,
+    standbyAllowed: true,
     titleAddition: '',
     closeBeforeStart: true,
   };

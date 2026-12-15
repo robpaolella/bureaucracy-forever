@@ -23,7 +23,7 @@ export async function GET() {
 
 /**
  * POST /api/raids — schedule a raid (officers and Raid Leads, lib/raid-lead.ts). Body is the form's guild-time wall clock:
- * `{ templateId, date, time, durationMin, requirements, notes, reservesAllowed?, titleAddition?, closeBeforeStart?, core?, lockInHours? }`; the instant is
+ * `{ templateId, date, time, durationMin, requirements, notes, reservesAllowed?, standbyAllowed?, titleAddition?, closeBeforeStart?, core?, lockInHours? }`; the instant is
  * derived here and the name comes from the template and the title addition, like a weekly raid's. A typed `name` is ignored.
  * Optional `followUp: { date, time }` creates a second night atomically, sharing all other fields.
  * `core` is the core list as character ids and `lockInHours` the roster lock-in (24 when left out); the reply's
@@ -80,6 +80,7 @@ export async function POST(request: Request) {
     requirements: value.requirements,
     notes: value.notes || null,
     reservesAllowed: value.reservesAllowed ?? true,
+    standbyAllowed: value.standbyAllowed ?? true,
     signups: { create: signups },
     core: { create: core.map((c) => ({ characterId: c.id, userId: c.userId })) },
   });

@@ -54,6 +54,15 @@ describe('StandbyCard', () => {
     expect(host.textContent).toContain('in line order for each role');
   });
 
+  it('on a raid with stand-by off, promises no automatic move to members or officers (#868)', async () => {
+    await render({ standbyAllowed: false });
+    expect(host.textContent).toContain('This raid is core list only, so nobody moves onto the roster unless an officer gives them a slot.');
+    expect(host.textContent).not.toContain('automatically');
+    await render({ standbyAllowed: false, showOrder: true });
+    expect(host.textContent).toContain('This raid is core list only, so nobody moves in when a slot opens; officers give out open slots.');
+    expect(host.textContent).not.toContain('The first Accept moves in');
+  });
+
   it('names each answer, and a social', async () => {
     await render();
     expect(host.textContent).toContain('Tentative');

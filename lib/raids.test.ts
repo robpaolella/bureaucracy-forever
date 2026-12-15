@@ -314,6 +314,25 @@ describe('title addition in the raid input', () => {
   });
 });
 
+describe('stand-by allowed in the raid input (#868)', () => {
+  const good = { templateId: 't1', date: '2026-11-04', time: '19:00', durationMin: 180, requirements: { tank: 2, healer: 8, dps: 20 }, notes: '' };
+
+  it('passes the switch through, leaves it out when not sent, and refuses anything but a boolean', () => {
+    expect(parseRaidInput({ ...good, standbyAllowed: false })).toMatchObject({ ok: true, value: { standbyAllowed: false } });
+    expect(parseRaidInput({ ...good, standbyAllowed: true })).toMatchObject({ ok: true, value: { standbyAllowed: true } });
+    const left = parseRaidInput(good);
+    expect(left.ok && 'standbyAllowed' in left.value).toBe(false);
+    for (const v of ['no', 0, null]) expect(parseRaidInput({ ...good, standbyAllowed: v })).toEqual({ ok: false, error: 'Allow stand-by must be on or off.' });
+  });
+
+  it('defaults to on when scheduling and shows the stored value on edit', () => {
+    expect(emptyRaidInput({}, new Date('2026-09-26T17:00:00.000Z')).standbyAllowed).toBe(true);
+    const raid = { templateId: 't1', startsAt: '2026-10-08T02:00:00.000Z', durationMin: 180, requirements: good.requirements, notes: null };
+    expect(raidToInput(raid).standbyAllowed).toBe(true);
+    expect(raidToInput({ ...raid, standbyAllowed: false }).standbyAllowed).toBe(false);
+  });
+});
+
 describe('reserves allowed in the raid input', () => {
   const good = { templateId: 't1', date: '2026-11-04', time: '19:00', durationMin: 180, requirements: { tank: 2, healer: 8, dps: 20 }, notes: '' };
 
