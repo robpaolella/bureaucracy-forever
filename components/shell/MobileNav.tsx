@@ -32,7 +32,7 @@ export function MobileNav() {
     else if (!open && dialog.open) dialog.close();
   }, [open]);
 
-  const officer = session?.role === 'officer';
+  const officer = session?.role === 'officer' || session?.officerAccess === true;
 
   return (
     <div className="flex items-center gap-2">

@@ -10,6 +10,7 @@ import { lootLoadHistory } from '@/lib/loot-load';
 import { blockedItemIds, winLimits } from '@/lib/loot-blocks';
 import { toItemView } from '@/lib/loot-items';
 import { getSession } from '@/lib/session';
+import { canAccessOfficerArea } from '@/lib/raid-lead';
 
 export const metadata: Metadata = { title: 'Loot table', robots: { index: false, follow: false } };
 
@@ -18,7 +19,7 @@ export default async function LootTablePage({ params }: { params: Promise<{ temp
   // Session first: it reads cookies, so the page renders per request and the flag is read at
   // run time rather than baked in at build.
   const session = await getSession();
-  if (!lootEnabled() || !session || session.role !== 'officer') notFound();
+  if (!lootEnabled() || !session || !(await canAccessOfficerArea(session))) notFound();
 
   const { templateId } = await params;
   const [template, blocked, limits, loads] = await Promise.all([db.raidTemplate.findUnique({

@@ -29,4 +29,14 @@ describe('CharacterForm', () => {
   it('keeps main-character rank editing available', () => {
     expect(render()).toContain(`>${EDITOR.rank}<`);
   });
+
+  it('limits a Raid Lead to the current rank, plus Raider for a Trial', () => {
+    const options = (html: string) => [...html.matchAll(/<option value="(\w+)"/g)].map((m) => m[1]);
+    const rankOptions = (rank: 'trial' | 'raider', rankEditor: 'officer' | 'raid_lead') =>
+      options(render({ initial: { ...initial, rank }, rankEditor, raidLead: true })).filter((v) => ['raid_lead', 'raider', 'trial', 'social'].includes(v));
+    expect(rankOptions('trial', 'raid_lead')).toEqual(['raider', 'trial']);
+    expect(rankOptions('raider', 'raid_lead')).toEqual(['raider']);
+    expect(rankOptions('raider', 'officer')).toEqual(['raid_lead', 'raider', 'trial', 'social']);
+    expect(render({ initial: { ...initial, rank: 'raider' }, rankEditor: 'raid_lead' })).toMatch(/<select[^>]*disabled/);
+  });
 });

@@ -1,10 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ templateFind: vi.fn(), create: vi.fn(), generate: vi.fn(), characters: vi.fn(), coreElsewhere: vi.fn(), raidFindMany: vi.fn() }));
+const mocks = vi.hoisted(() => ({ session: { role: 'officer', discordId: '1' }, rank: vi.fn(), templateFind: vi.fn(), create: vi.fn(), generate: vi.fn(), characters: vi.fn(), coreElsewhere: vi.fn(), raidFindMany: vi.fn() }));
 
-vi.mock('@/lib/session', () => ({ getSession: async () => ({ role: 'officer', discordId: '1' }) }));
+vi.mock('@/lib/session', () => ({ getSession: async () => mocks.session }));
 vi.mock('@/lib/users', () => ({ ensureUser: async () => ({ id: 'u1' }) }));
-vi.mock('@/lib/db', () => ({ db: { raidTemplate: { findUnique: mocks.templateFind }, raidSeries: { create: mocks.create }, character: { findMany: mocks.characters }, raidCore: { findMany: mocks.coreElsewhere }, raid: { findMany: mocks.raidFindMany } } }));
+vi.mock('@/lib/db', () => ({ db: { user: { findUnique: mocks.rank }, raidTemplate: { findUnique: mocks.templateFind }, raidSeries: { create: mocks.create }, character: { findMany: mocks.characters }, raidCore: { findMany: mocks.coreElsewhere }, raid: { findMany: mocks.raidFindMany } } }));
 vi.mock('@/lib/tick', () => ({ generateInstances: mocks.generate, rosterUserIds: async () => [] }));
 
 import { POST } from './route';
@@ -38,6 +38,27 @@ describe('POST /api/raid-series title addition', () => {
     expect(res.status).toBe(400);
     expect((await res.json()).error).toMatch(/100 characters or fewer/);
     expect(mocks.create).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /api/raid-series as a Raid Lead', () => {
+  beforeEach(() => {
+    vi.stubEnv('DISCORD_ROLE_RAID_LEAD', '200000000000000006');
+    mocks.session = { role: 'member', discordId: '2' };
+    mocks.rank.mockReset().mockResolvedValue({ rank: 'RAID_LEAD', inGuild: true });
+    mocks.templateFind.mockReset().mockResolvedValue({ id: 't1', name: 'Onyxia', requirements: { tank: 2, healer: 1, dps: 27 }, active: true });
+    mocks.create.mockReset().mockResolvedValue({ id: 's1' });
+    mocks.generate.mockReset().mockResolvedValue(4);
+  });
+  afterEach(() => { vi.unstubAllEnvs(); mocks.session = { role: 'officer', discordId: '1' }; });
+
+  it('creates a series after a fresh rank read, and refuses once the rank is gone', async () => {
+    expect((await post()).status).toBe(201);
+    expect(mocks.create).toHaveBeenCalledTimes(1);
+    expect(mocks.rank).toHaveBeenCalledWith({ where: { discordId: '2' }, select: { rank: true, inGuild: true } });
+    mocks.rank.mockResolvedValue({ rank: 'RAIDER', inGuild: true });
+    expect((await post()).status).toBe(403);
+    expect(mocks.create).toHaveBeenCalledTimes(1);
   });
 });
 

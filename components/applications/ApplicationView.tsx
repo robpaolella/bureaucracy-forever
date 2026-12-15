@@ -12,6 +12,7 @@ import { MentionText } from './MentionText';
 
 type Props = {
   app: ApplicationDetail;
+  canDecide?: boolean;
   now: string;
   threadUrl?: string | null;
   /** In the inbox pane: the application's own page, offered in a new window. Absent on that page itself. */
@@ -24,7 +25,7 @@ type Props = {
  * visible, then the private officer notes with their composer, and the decision bar
  * pinned to the bottom while the application is pending.
  */
-export function ApplicationView({ app, now, threadUrl = null, standaloneUrl = null }: Props) {
+export function ApplicationView({ app, now, canDecide = false, threadUrl = null, standaloneUrl = null }: Props) {
   const at = new Date(now);
   const color = app.wowClass ? CLASS_COLORS[app.wowClass].onInk : undefined;
   const answers = orderedAnswers(app.answers);
@@ -158,7 +159,7 @@ export function ApplicationView({ app, now, threadUrl = null, standaloneUrl = nu
           <NoteComposer applicationId={app.id} />
         </section>
 
-        <DecisionBar id={app.id} name={app.discordName} path={app.path} pending={app.status === 'pending'} messages={app.standardMessages} />
+        {canDecide && <DecisionBar id={app.id} name={app.discordName} path={app.path} pending={app.status === 'pending'} messages={app.standardMessages} />}
       </article>
     </ToastHost>
   );

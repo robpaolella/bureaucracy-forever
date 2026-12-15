@@ -56,8 +56,6 @@ export default async function CalendarPage({ searchParams }: { searchParams: Sea
     db.user.findUnique({ where: { discordId: session.discordId }, select: { defaultCharacterId: true, characters: { select: { id: true, name: true, class: true, spec: true, raidRole: true, isMain: true, level: true, levelCheckedAt: true }, orderBy: [{ isMain: 'desc' }, { name: 'asc' }] } } }),
     schedules ? loadActiveTemplates() : Promise.resolve([]),
   ]);
-  // With no template the form only points to raid management, an officer page, so a Raid Lead isn't offered it.
-  const offerSchedule = schedules && (session.role === 'officer' || templates.length > 0);
 
   return (
     <div className="flex flex-col gap-6 px-4 pb-12 pt-8 md:px-12 md:pt-11">
@@ -71,7 +69,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Sea
         viewer={{ role: session.role, raidRole: (characterBrought({ user: me ?? { characters: [] } })?.raidRole.toLowerCase() as Role | undefined) ?? null, availabilitySubmitted: session.availabilitySubmitted }}
         characters={(me?.characters ?? []).map((c) => ({ id: c.id, name: c.name, wowClass: c.class.toLowerCase() as WowClass, spec: c.spec, role: c.raidRole.toLowerCase() as Role, isMain: c.isMain, level: freshLevel(c) }))}
         defaultCharacterId={me?.defaultCharacterId ?? null}
-        schedule={offerSchedule ? { ...scheduleFrom(params), templates, lootOn: lootEnabled(), openUntilStart: openUntilStart() } : undefined}
+        schedule={schedules ? { ...scheduleFrom(params), templates, lootOn: lootEnabled(), openUntilStart: openUntilStart() } : undefined}
       />
     </div>
   );

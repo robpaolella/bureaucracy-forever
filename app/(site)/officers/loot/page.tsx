@@ -6,6 +6,7 @@ import { LOOT_ADMIN_HEAD, LOOT_TABLES } from '@/content/loot-admin';
 import { db } from '@/lib/db';
 import { lootEnabled } from '@/lib/flags';
 import { getSession } from '@/lib/session';
+import { canAccessOfficerArea } from '@/lib/raid-lead';
 
 export const metadata: Metadata = { title: 'Loot tables', robots: { index: false, follow: false } };
 
@@ -14,7 +15,7 @@ export default async function LootTablesPage() {
   // Session first: it reads cookies, so the page renders per request and the flag is read at
   // run time rather than baked in at build.
   const session = await getSession();
-  if (!lootEnabled() || !session || session.role !== 'officer') notFound();
+  if (!lootEnabled() || !session || !(await canAccessOfficerArea(session))) notFound();
 
   const [templates, entries] = await Promise.all([
     db.raidTemplate.findMany({ select: { id: true, name: true, short: true, active: true, _count: { select: { lootBosses: true } } }, orderBy: [{ active: 'desc' }, { name: 'asc' }] }),

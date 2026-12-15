@@ -7,6 +7,7 @@ import { db } from '@/lib/db';
 import { editRoleNumbers } from '@/lib/raid-edit';
 import { lockInError, lockMinutesFor, lockOffsetMinutes, locksAtFor, neededError, parseRaidInput, PICK_TEMPLATE, toComposition } from '@/lib/raids';
 import { instanceName, raidNameError, skippedDatesFor } from '@/lib/series';
+import { canAccessOfficerArea } from '@/lib/raid-lead';
 import { getSession } from '@/lib/session';
 
 const NO_STORE = { 'Cache-Control': 'private, no-store' };
@@ -15,7 +16,7 @@ class RaidStarted extends Error {}
 const LOOT_RECORDED = 'This raid has loot recorded. Cancel it instead.';
 
 /**
- * PATCH /api/raids/[id] — edit or cancel a raid (officers; docs/04 § Raid detail officer
+ * PATCH /api/raids/[id] — edit or cancel a raid (officers and Raid Leads; docs/04 § Raid detail officer
  * actions). Body is either `{ cancelled: boolean }` or the schedule form's fields. A raid
  * that has finished is history and cannot change. The form's `core` and `lockInHours` are as
  * for POST /api/raids; left out, the stored ones stay. A change to the core list follows
@@ -26,7 +27,7 @@ const LOOT_RECORDED = 'This raid has loot recorded. Cancel it instead.';
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const session = await getSession();
   if (!session) return NextResponse.json({ error: 'Log in first.' }, { status: 401, headers: NO_STORE });
-  if (session.role !== 'officer') return NextResponse.json({ error: 'Officers manage raids.' }, { status: 403, headers: NO_STORE });
+  if (!(await canAccessOfficerArea(session))) return NextResponse.json({ error: 'Officers and Raid Leads manage raids.' }, { status: 403, headers: NO_STORE });
 
   const { id } = await params;
   const raid = await db.raid.findUnique({ where: { id }, select: { id: true, seriesId: true, startsAt: true, durationMin: true, cancelledAt: true, discordThreadId: true, locksAt: true, templateId: true, titleAddition: true, notes: true, requirements: true, lockInHours: true, reservesAllowed: true, template: { select: { name: true, size: true } } } });
@@ -162,14 +163,14 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
 }
 
 /**
- * DELETE /api/raids/[id] — remove a raid and its sign-ups for good (officers). Unlike cancel,
+ * DELETE /api/raids/[id] — remove a raid and its sign-ups for good (officers and Raid Leads). Unlike cancel,
  * nothing is announced: the bot takes the #raid-signups post and thread down quietly. A
  * series instance's guild date is remembered on the series so tick does not generate it again.
  */
 export async function DELETE(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   const session = await getSession();
   if (!session) return NextResponse.json({ error: 'Log in first.' }, { status: 401, headers: NO_STORE });
-  if (session.role !== 'officer') return NextResponse.json({ error: 'Officers manage raids.' }, { status: 403, headers: NO_STORE });
+  if (!(await canAccessOfficerArea(session))) return NextResponse.json({ error: 'Officers and Raid Leads manage raids.' }, { status: 403, headers: NO_STORE });
 
   const { id } = await params;
   const raid = await db.raid.findUnique({ where: { id }, select: { id: true, name: true, startsAt: true, seriesId: true } });

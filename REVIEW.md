@@ -11,9 +11,10 @@ Flag each violation with file:line and the concrete failure.
   Each page and route checks the role itself before reading data, since a percent-encoded
   path can slip past the proxy's path test.
 - `/api/bot/*` accepts only the bot's shared secret (SYNC-SPEC §2).
-- `/api/helper/*` accepts only an officer's live helper key (`bfh_…`, ADDON-SPEC 7.1), checked
-  by `guardHelperRequest` in `lib/helper-api.ts` on every route; the key's owner must still be
-  an officer. It never accepts the bot's secret or a session cookie.
+- `/api/helper/*` accepts only a live helper key (`bfh_…`, ADDON-SPEC 7.1) whose owner is an
+  officer or an eligible Raid Lead, checked by `guardHelperRequest` in `lib/helper-api.ts` on
+  every route through `canStoredUserAccessOfficerArea`. It never accepts the bot's secret or a
+  session cookie.
 - No other route should accept a Bearer token: `rejectsBearer` in `lib/auth/gate.ts` refuses
   one everywhere else. Flag any widening of that exception.
 

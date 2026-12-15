@@ -3,14 +3,14 @@ import { unansweredCore } from '@/lib/core-lockin';
 import { db } from '@/lib/db';
 import { enqueue } from '@/lib/outbox';
 import { lockInAt } from '@/lib/tick-rules';
-import { NO_STORE, requireOfficer } from '../../../_officer';
+import { NO_STORE, requireOfficerOrRaidLead } from '../../../_officer';
 
 /**
  * POST /api/raids/:id/remind — "Nudge in Discord" (SYNC-SPEC §9.5, §7 Reminders and Nudge): DM
  * the core members who haven't answered, naming their character. Refused on a raid with no core members.
  */
 export async function POST(_request: Request, { params }: { params: Promise<{ id: string }> }) {
-  const auth = await requireOfficer();
+  const auth = await requireOfficerOrRaidLead();
   if ('deny' in auth) return auth.deny;
   const { id } = await params;
   const raid = await db.raid.findUnique({ where: { id }, select: { id: true, status: true, discordThreadId: true, startsAt: true, lockInHours: true, _count: { select: { core: true } } } });

@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const calls = vi.hoisted(() => ({ userUpdate: vi.fn(), settled: vi.fn(), rank: 'TRIAL' }));
+const calls = vi.hoisted(() => ({ userUpdate: vi.fn(), userUpdateMany: vi.fn(), mirror: vi.fn(), job: vi.fn(async () => ({ id: 'j' })), settled: vi.fn(), rank: 'TRIAL' }));
 
 vi.mock('@/lib/db', () => {
-  const tx = { user: { update: calls.userUpdate }, character: { updateMany: vi.fn() }, outboxJob: { create: vi.fn(async () => ({ id: 'j' })) } };
+  const tx = { user: { update: calls.userUpdate, updateMany: calls.userUpdateMany }, character: { updateMany: calls.mirror }, outboxJob: { create: calls.job } };
   return {
     db: {
       user: { findUnique: async () => ({ discordId: '100000000000000003', rank: calls.rank }) },
@@ -20,6 +20,9 @@ describe('setRankFromWeb', () => {
   beforeEach(() => {
     calls.userUpdate.mockReset();
     calls.settled.mockReset();
+    calls.userUpdateMany.mockReset().mockResolvedValue({ count: 1 });
+    calls.mirror.mockReset();
+    calls.job.mockClear();
   });
 
   it('writes the rank inside a settle of the member\'s sign-ups, so a social turned raider can take a free slot (#624)', async () => {
@@ -41,5 +44,39 @@ describe('setRankFromWeb', () => {
     const data = calls.userUpdate.mock.calls[0][0].data;
     expect(data.trialStartedAt).toBeInstanceOf(Date);
     expect(data).toMatchObject({ rank: 'TRIAL', trialNudgedAt: null, trialCheckInAt: null });
+  });
+
+  describe('with an expected rank', () => {
+    it('is stale before any transaction when the rank already moved', async () => {
+      calls.rank = 'RAIDER';
+      expect(await setRankFromWeb('u', 'RAIDER', 'TRIAL')).toBe('stale');
+      expect(await setRankFromWeb('u', 'SOCIAL', 'TRIAL')).toBe('stale');
+      expect(calls.settled).not.toHaveBeenCalled();
+      expect(calls.userUpdateMany).not.toHaveBeenCalled();
+    });
+
+    it('writes with a compare-and-set on the expected rank, then mirrors the main', async () => {
+      calls.rank = 'TRIAL';
+      expect(await setRankFromWeb('u', 'RAIDER', 'TRIAL')).toBe('changed');
+      expect(calls.userUpdateMany).toHaveBeenCalledWith({ where: { id: 'u', rank: 'TRIAL' }, data: { rank: 'RAIDER', trialStartedAt: null, trialNudgedAt: null, trialCheckInAt: null } });
+      expect(calls.userUpdate).not.toHaveBeenCalled();
+      expect(calls.mirror).toHaveBeenCalledWith({ where: { userId: 'u', isMain: true }, data: { rank: 'RAIDER' } });
+    });
+
+    it('is stale when a concurrent change wins the write, with no main mirror or queued job', async () => {
+      calls.rank = 'TRIAL';
+      calls.userUpdateMany.mockResolvedValue({ count: 0 });
+      expect(await setRankFromWeb('u', 'RAIDER', 'TRIAL')).toBe('stale');
+      expect(calls.mirror).not.toHaveBeenCalled();
+      expect(calls.job).not.toHaveBeenCalled();
+    });
+
+    it('lets an unchanged rank and an officer rank through before the compare-and-set', async () => {
+      calls.rank = 'TRIAL';
+      expect(await setRankFromWeb('u', 'TRIAL', 'TRIAL')).toBe('unchanged');
+      calls.rank = 'OFFICER';
+      expect(await setRankFromWeb('u', 'RAIDER', 'OFFICER')).toBe('officer');
+      expect(calls.userUpdateMany).not.toHaveBeenCalled();
+    });
   });
 });
