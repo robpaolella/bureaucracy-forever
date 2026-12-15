@@ -1168,8 +1168,8 @@ https://github.com/robpaolella/bureaucracy-forever/issues/713.
   | Answer | Core character (hold active) | Raider | Social |
   |---|---|---|---|
   | No answer | Slot held until lock-in, shown on the roster as not answered | not listed (**changed (731):** no row, so no No response list) | not listed |
-  | Accept | Roster, always, even past the role's number | Roster if the role has a free slot, otherwise stand-by | Stand-by; officers move them in |
-  | Tentative | Keeps the slot until an officer decides, even after lock-in | Stand-by, below raiders' Accepts | Stand-by |
+  | Accept | Roster, always, even past the role's number | Roster if the role has a free slot, otherwise stand-by | Stand-by; officers or Raid Leads move them in |
+  | Tentative | Keeps the slot until an officer or Raid Lead decides, even after lock-in | Stand-by, below raiders' Accepts | Stand-by |
   | Decline | Absent; the hold ends and the slot fills | Absent; any slot it held fills | Absent |
 
 - **Changed (868):** on a raid with stand-by off, the Raider and Social columns apply only to
@@ -1178,7 +1178,7 @@ https://github.com/robpaolella/bureaucracy-forever/issues/713.
 - Only an Accept takes a slot by itself. The exceptions are a core member's Tentative, and a
   Tentative an officer moved in.
 - An Accept or Tentative with no character (the member has none) has no role: it waits on
-  stand-by and is never moved in automatically. Officers may still move it in; it then counts
+  stand-by and is never moved in automatically. Officers or Raid Leads may still move it in; it then counts
   in no role.
 - A member who already holds a slot keeps it when their answer changes from Tentative to
   Accept, or when they give the same answer again.
@@ -1197,7 +1197,7 @@ https://github.com/robpaolella/bureaucracy-forever/issues/713.
   A Decline is never refused. An officer or Raid Lead answering for someone, adding them or
   moving them is never refused by it, and may still move anyone onto the roster.
 - With it off, no fill runs (When a slot opens): a slot a member's own change frees, a raised
-  role number or a hold ending at lock-in stays open, and only an officer moves someone in. The
+  role number or a hold ending at lock-in stays open, and only an officer or Raid Lead moves someone in. The
   officers' posts still go out. Accept both nights skips a night that refuses (Both nights above).
 - Switching it off keeps everyone already on stand-by where they are, and switching it on again
   moves nobody; later changes fill as usual.
@@ -1223,7 +1223,7 @@ https://github.com/robpaolella/bureaucracy-forever/issues/713.
   stand-by that is a raider's Accept, whose member is in the guild, and whose `movedOffAt` is
   null. It becomes `ROSTER` and `raid.slot.given` (`byOfficer: false`) is queued. Tentatives,
   socials, members an officer moved off and sign-ups with no character are never moved in
-  automatically: an officer moves them, or a Tentative switches to Accept.
+  automatically: an officer or Raid Lead moves them, or a Tentative switches to Accept.
 - A member's own change that frees or adds a slot runs a fill for the affected roles in the same
   transaction, from the raid's creation until its start, also after `locksAt` and after lock-in
   (decision 20): a Decline or a Tentative giving up a slot, a switch to another role, a core hold
@@ -1301,7 +1301,7 @@ https://github.com/robpaolella/bureaucracy-forever/issues/713.
   pending hold starts occupying if, before lock-in, the member answers Accept or Tentative with
   the core character; at lock-in it ends quietly (§6 step 3b).
 - An occupying hold keeps a slot in the character's role until lock-in, even before the member
-  answers. A Tentative core member keeps it after lock-in too, until an officer decides. Core
+  answers. A Tentative core member keeps it after lock-in too, until an officer or Raid Lead decides. Core
   members whose hold occupies a slot always get in, even past a role's number; the form warns when a
   role's core characters outnumber its slots.
 - Members not on the core list fill whatever slots are left. When none are left
@@ -1313,13 +1313,13 @@ https://github.com/robpaolella/bureaucracy-forever/issues/713.
 - **A hold ends** when the member declines (`DECLINED`), switches to another character
   (`SWITCHED`; **new (713):** also a confirmed change of role into a full role, or an officer
   moving them to another character, Chosen role), hasn't answered by lock-in (`NO_ANSWER`), is still pending at lock-in
-  (`NOT_BROUGHT`, or `DECLINED` when they declined), an officer moves them to stand-by
+  (`NOT_BROUGHT`, or `DECLINED` when they declined), an officer or Raid Lead moves them to stand-by
   (`OFFICER`), they leave the guild (`LEFT_GUILD`), or the character is removed from the core
   list or deleted (the row goes). Withdrawing an answer (Who answers, above) before lock-in keeps
   the hold, unanswered again, so lock-in still applies to it; after lock-in it ends the hold
   (`NO_ANSWER`) in the same transaction, with no go-ahead and no message to the member (the officers still get the `core_slot` post,
   reason `withdrew`), and the slot fills. Once ended it never comes back by itself: a later Accept is an
-  ordinary Accept (a slot if one is free, otherwise stand-by), and only an officer can put them
+  ordinary Accept (a slot if one is free, otherwise stand-by), and only an officer or Raid Lead can put them
   back, by moving them in or adding the character to the list again (which replaces a released
   row with an active one).
 - **Core-list edits** (an officer's edit, on a raid or for the series' future raids):
