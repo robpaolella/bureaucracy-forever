@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/lib/session', () => ({ getSession: async () => mocks.session }));
 vi.mock('@/lib/raid-cards', () => ({ loadRaidCards: mocks.cards }));
 vi.mock('@/lib/tick', () => ({ rosterUserIds: async () => ['u1', 'u3'], rosterSignups: async (ids: string[]) => ids.map((userId) => ({ userId })) }));
-vi.mock('@/lib/db', () => ({ db: { raidTemplate: { findFirst: mocks.findTemplate }, raid: { create: mocks.create, findUnique: vi.fn() }, character: { findMany: mocks.characters }, raidCore: { findMany: mocks.coreElsewhere }, user: { findUnique: mocks.user } } }));
+vi.mock('@/lib/db', () => ({ db: { $transaction: async (run: (tx: unknown) => unknown) => run({ raid: { create: mocks.create } }), raidTemplate: { findFirst: mocks.findTemplate }, raid: { create: mocks.create, findUnique: vi.fn() }, character: { findMany: mocks.characters }, raidCore: { findMany: mocks.coreElsewhere }, user: { findUnique: mocks.user } } }));
 
 import { GET, POST } from './route';
 import { DELETE as cancelRaid, PATCH as editRaid } from './[id]/route';
@@ -52,10 +52,41 @@ describe('GET /api/raids', () => {
 describe('POST /api/raids', () => {
   beforeEach(() => {
     mocks.session = { role: 'officer', discordId: '1' };
+    mocks.user.mockReset().mockResolvedValue(null);
     mocks.findTemplate.mockReset().mockResolvedValue({ id: 't1', name: 'Molten Core', size: 30 });
     mocks.create.mockReset().mockImplementation(async ({ data }) => ({ id: 'r1', name: data.name, startsAt: data.startsAt, durationMin: data.durationMin }));
     mocks.characters.mockReset().mockResolvedValue([]);
     mocks.coreElsewhere.mockReset().mockResolvedValue([]);
+  });
+
+  it('copies shared fields, links the follow-up and returns each night’s own warnings', async () => {
+    mocks.create.mockImplementation(async ({ data }) => ({ ...data, id: data.firstNightId ? 'r2' : 'r1' }));
+    const res = await post({ followUp: { date: '2099-11-05', time: '20:00', notes: 'ignored' }, notes: 'Shared', titleAddition: 'Key Run', reservesAllowed: false, closeBeforeStart: false, lockInHours: 36 });
+    expect(res.status).toBe(201);
+    const first = mocks.create.mock.calls[0][0].data;
+    const second = mocks.create.mock.calls[1][0].data;
+    expect(second).toMatchObject({ firstNightId: 'r1', templateId: first.templateId, titleAddition: first.titleAddition, requirements: first.requirements, durationMin: first.durationMin, notes: 'Shared', reservesAllowed: false, lockInHours: 36, signups: first.signups, core: first.core });
+    expect(second.startsAt).not.toEqual(first.startsAt);
+    expect(second.locksAt).toEqual(second.startsAt);
+    expect(await res.json()).toEqual({ id: 'r1', name: first.name, startsAt: first.startsAt.toISOString(), warnings: [], followUp: { id: 'r2', name: second.name, startsAt: second.startsAt.toISOString(), warnings: [] } });
+    expect(mocks.coreElsewhere).toHaveBeenCalledTimes(0); // No core members: nothing to warn about.
+  });
+
+  it('keeps the single-night reply unchanged', async () => {
+    const res = await post();
+    expect(Object.keys(await res.json()).sort()).toEqual(['id', 'name', 'startsAt', 'warnings']);
+  });
+
+  it.each([null, {}, 'tomorrow', { date: '2099-02-30', time: '20:00' }, { date: '2099-11-05', time: '25:00' }, { date: '2099-03-08', time: '02:30' }])('refuses invalid follow-up %j without writing', async (followUp) => {
+    expect((await post({ followUp })).status).toBe(400);
+    expect(mocks.create).not.toHaveBeenCalled();
+  });
+
+  it('lets a Raid Lead schedule both nights', async () => {
+    mocks.session = { role: 'member', discordId: '2' };
+    mocks.user.mockReset().mockResolvedValue({ rank: 'RAID_LEAD', inGuild: true });
+    expect((await post({ followUp: { date: '2099-11-05', time: '20:00' } })).status).toBe(201);
+    expect(mocks.create).toHaveBeenCalledTimes(2);
   });
 
   it('refuses a request without a template', async () => {

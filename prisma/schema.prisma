@@ -369,6 +369,10 @@ model Raid {
   template         RaidTemplate? @relation(fields: [templateId], references: [id])
   seriesId         String?
   series           RaidSeries?   @relation(fields: [seriesId], references: [id], onDelete: SetNull)
+  /// Only a follow-up points to its first night (SYNC-SPEC §3). Deletion unlinks the survivor.
+  firstNightId     String?       @unique
+  firstNight       Raid?         @relation("LinkedNights", fields: [firstNightId], references: [id], onDelete: SetNull)
+  followUp         Raid?         @relation("LinkedNights")
   /// Edited individually; series edits skip it.
   detached         Boolean       @default(false)
   status           RaidStatus    @default(SCHEDULED)
