@@ -17,8 +17,9 @@ function Switch() {
   const { on, setOn } = useManageSignups();
   return <button type="button" onClick={() => setOn(!on)}>switch</button>;
 }
-const render = (list: Addable[] = members) => act(async () => root.render(
-  <ToastHost><ManageSignupsProvider><Switch /><AddSomeone raidId="r" members={list} /></ManageSignupsProvider></ToastHost>,
+const linked = { id: 'r2', name: 'Raid', startsAt: '2030-01-03T04:00:00Z', durationMin: 180, cancelled: false, night: 'follow_up' as const };
+const render = (list: Addable[] = members, withLinked = false) => act(async () => root.render(
+  <ToastHost><ManageSignupsProvider><Switch /><AddSomeone raidId="r" members={list} {...(withLinked ? { linked, startsAt: '2030-01-01T04:00:00Z' } : {})} /></ManageSignupsProvider></ToastHost>,
 ));
 const button = (label: string) => [...host.querySelectorAll('button')].find((b) => b.textContent === label);
 const manage = () => act(async () => button('switch')!.click());
@@ -53,6 +54,7 @@ describe('Add someone', () => {
     const [member, answer] = selects();
     expect([...member.options].map((o) => o.textContent)).toEqual(['Choose a member…', 'Amy · Raider', 'Zed · Trial']);
     expect([...answer.options].map((o) => o.textContent)).toEqual(['Accepted', 'Tentative', 'Absent']);
+    expect(host.querySelector('dialog')?.textContent).not.toContain('Both nights');
     expect(button('Add')!.disabled).toBe(true);
     await choose(member, 'u2');
     await act(async () => button('Add')!.click());
@@ -71,6 +73,28 @@ describe('Add someone', () => {
     await choose(answer, 'absent');
     await act(async () => button('Add')!.click());
     expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({ response: 'absent', forUserId: 'u1' });
+  });
+
+  it('defaults to both linked nights, shows their result, and can send this night only', async () => {
+    fetcher.mockResolvedValue({ ok: true, json: async () => ({ results: [
+      { startsAt: '2030-01-01T04:00:00Z', outcome: 'saved', message: null, place: 'roster', role: 'healer' },
+      { startsAt: '2030-01-03T04:00:00Z', outcome: 'skipped', message: 'This raid was cancelled.', place: null, role: null },
+    ] }) });
+    await render(members, true);
+    await open();
+    expect(host.querySelector('dialog')?.textContent).toContain('Both nights');
+    await choose(selects()[0], 'u1');
+    await act(async () => button('Add')!.click());
+    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({ response: 'accept', forUserId: 'u1', bothNights: true });
+    expect(host.textContent).toContain('Amy marked accepted on both nights');
+    expect(host.textContent).toContain("Wednesday wasn't changed: This raid was cancelled.");
+
+    await act(async () => button('Add someone')!.click());
+    await choose(selects()[0], 'u1');
+    const thisNight = [...host.querySelectorAll('dialog input[type="radio"]')].find((input) => !(input as HTMLInputElement).checked)!;
+    await act(async () => (thisNight as HTMLInputElement).click());
+    await act(async () => button('Add')!.click());
+    expect(JSON.parse(fetcher.mock.calls[1][1].body)).toEqual({ response: 'accept', forUserId: 'u1' });
   });
 
   it("shows the route's refusal in the window, keeps it open and refreshes nothing", async () => {
