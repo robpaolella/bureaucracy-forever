@@ -30,6 +30,7 @@ import { loadActiveReserves, loadAwards, loadLootLogContext, loadLootTable, load
 import { reservesLockAt, reservesLocked } from '@/lib/loot-rules';
 import { loadActiveTemplates } from '@/lib/raid-cards';
 import { LINKED_NIGHTS, linkedNight } from '@/lib/raid-link';
+import { bothNightsOpen } from '@/lib/signup-both-nights';
 import { heldSlots, holdState } from '@/lib/core-hold';
 import { acceptedSlots, addableMembers, classCounts, overByRole, signupsClosed, splitStanding, tentativeSlots, viewerPlace } from '@/lib/raid-detail';
 import { countAccepted, isUpcoming, linkOpensReserves, parseRequirements, RESERVES_PARAM, sourceSplit, type RaidCard, type RaidResponse } from '@/lib/raids';
@@ -125,6 +126,18 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
   if (!raid) notFound();
 
   const now = new Date();
+  const linked = linkedNight(raid);
+  // The client receives only this derived flag, never the server-only bothNightsOpen rule.
+  const linkedState = linked
+    ? await db.raid.findUnique({
+      where: { id: linked.id },
+      select: {
+        id: true, status: true, locksAt: true, startsAt: true, durationMin: true, cancelledAt: true,
+        signups: { where: officer ? undefined : { user: { discordId: session.discordId } }, select: { response: true, userId: true, user: { select: { discordId: true } } } },
+        core: { where: { releasedAt: null }, select: { userId: true } },
+      },
+    })
+    : null;
   // Officers' "Change" needs each row member's characters; a member's page never loads them. It closes at the start time
   // (the server refuses a change then, SYNC-SPEC §7) and on a raid marked done, so neither is loaded after that.
   const changeOpen = officer && raid.status !== 'DONE' && now.getTime() < raid.startsAt.getTime();
@@ -151,7 +164,13 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
   const coreUnanswered = rows.filter((r) => r.held).length;
   const activeHold = raid.core.find((c) => c.user.discordId === session.discordId && c.releasedAt === null);
   const card: RaidCard = {
-    linked: linkedNight(raid),
+    linked: linked && linkedState
+      ? {
+        ...linked,
+        bothOpen: bothNightsOpen(raid, linkedState, now),
+        mine: (linkedState.signups.find((signup) => signup.user.discordId === session.discordId)?.response?.toLowerCase() as RaidResponse | undefined) ?? null,
+      }
+      : linked,
     id: raid.id,
     name: raid.name,
     startsAt: raid.startsAt.toISOString(),
@@ -189,15 +208,7 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
   const addable: Addable[] | null = officer && !past && !card.cancelled ? addableMembers(members, rows) : null;
   // The Remove window only offers both nights when this member has a sign-up or live core entry on the partner.
   // This page supplies that fact so opening the window never triggers another browser request.
-  const otherNightMembers = officer && card.linked
-    ? await db.raid.findUnique({
-        where: { id: card.linked.id },
-        select: {
-          signups: { select: { userId: true } },
-          core: { where: { releasedAt: null }, select: { userId: true } },
-        },
-      })
-    : null;
+  const otherNightMembers = officer ? linkedState : null;
   // "Remove" lasts until the raid is marked done, past its end (SYNC-SPEC §9.5); its window names each member's reserves.
   const remove: RemoveInfo | null = officer && !card.cancelled && raid.status !== 'DONE'
     ? {

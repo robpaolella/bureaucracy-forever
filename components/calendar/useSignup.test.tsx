@@ -3,7 +3,7 @@ import { act, useLayoutEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ZERO_COUNTS, type RaidCard } from '@/lib/raids';
-import { useSignup, type CharacterSwitchResult } from './useSignup';
+import { bothNightToast, useSignup, type BothNightResult, type CharacterSwitchResult } from './useSignup';
 
 const card = (over: Partial<RaidCard> = {}): RaidCard => ({
   id: 'raid', name: 'MC', startsAt: '2030-01-01T20:00:00Z', durationMin: 180,
@@ -13,11 +13,11 @@ const card = (over: Partial<RaidCard> = {}): RaidCard => ({
 const character = { id: 'alt', name: 'Triplicate', class: 'MAGE', spec: 'Frost', raidRole: 'RANGED' };
 const removed = [{ kind: 'HR', itemId: 1, itemName: 'Blade', reason: 'Already won.' }];
 const response = (status = 200, body: unknown = { character, removed }) => ({ ok: status < 400, status, json: async () => body });
-const fetcher = vi.fn(), onResult = vi.fn();
+const fetcher = vi.fn(), onResult = vi.fn(), onBothResult = vi.fn();
 let root: Root, host: HTMLDivElement, hook: ReturnType<typeof useSignup>;
 const defaults = { characters: [{ id: 'main', role: 'healer' as const }, { id: 'alt', role: 'ranged' as const }], defaultId: 'alt' };
 function Harness({ initial, withDefault = false }: { initial: RaidCard[]; withDefault?: boolean }) {
-  const state = useSignup(initial, 'healer', onResult, withDefault ? defaults : undefined);
+  const state = useSignup(initial, 'healer', onResult, withDefault ? defaults : undefined, onBothResult);
   useLayoutEffect(() => { hook = state; });
   return null;
 }
@@ -34,6 +34,93 @@ beforeEach(() => {
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
+
+describe('useSignup both nights', () => {
+  const first = card({ mine: null, linked: { id: 'other', name: 'MC', startsAt: '2030-01-03T20:00:00Z', durationMin: 180, cancelled: false, night: 'follow_up', bothOpen: true, mine: null } });
+  const result = (raidId = 'raid', over: Partial<BothNightResult> = {}): BothNightResult => ({
+    raidId, name: 'MC', startsAt: raidId === 'raid' ? first.startsAt : first.linked!.startsAt,
+    outcome: 'saved', reason: null, message: null, place: 'roster', placement: 'on the roster',
+    response: 'accept', previousResponse: null, characterId: 'main', role: 'healer', ...over,
+  });
+  const accept = async (results = [result(), result('other')]) => {
+    fetcher.mockResolvedValueOnce(response(200, { results }));
+    await render([first]);
+    await act(async () => { hook.respondBoth('raid'); });
+  };
+  it('updates both answers on a detail page and undoes both, including an off-page unanswered partner', async () => {
+    await accept();
+    expect(hook.raids[0]).toMatchObject({ mine: 'accept', linked: { mine: 'accept' } });
+    expect(hook.raids[0].counts).toEqual(first.counts);
+    fetcher.mockResolvedValue(response(200, { response: null, role: 'healer', counts: ZERO_COUNTS }));
+    await act(async () => { await onBothResult.mock.lastCall![3](); });
+    expect(fetcher.mock.calls.slice(1).map(([url, init]) => [url, JSON.parse(init.body)])).toEqual([
+      ['/api/raids/raid/signup', { response: null, keepCharacter: true, confirm: true }],
+      ['/api/raids/other/signup', { response: null, keepCharacter: true, confirm: true }],
+    ]);
+    expect(hook.raids[0]).toMatchObject({ mine: null, linked: { mine: null } });
+    expect(onResult).not.toHaveBeenCalled();
+    const last = onBothResult.mock.lastCall!;
+    expect(bothNightToast(first, last[2], last[5])).toMatchObject({ title: 'Answers put back for Tuesday and Thursday — MC', detail: 'Neither night has an answer now.' });
+  });
+  it('undoes saved nights only and keeps their previous non-null answer and character', async () => {
+    await accept([result('raid', { previousResponse: 'tentative' }), result('other', { outcome: 'unchanged' })]);
+    fetcher.mockResolvedValueOnce(response(200, { response: 'tentative', counts: ZERO_COUNTS }));
+    await act(async () => { await onBothResult.mock.lastCall![3](); });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(fetcher.mock.calls[1][1].body)).toEqual({ response: 'tentative', keepCharacter: true, confirm: true });
+  });
+  it('aggregates a partial Undo refusal without rolling back the night the server restored', async () => {
+    await accept();
+    fetcher.mockResolvedValueOnce(response(200, { response: null, counts: ZERO_COUNTS })).mockResolvedValueOnce(response(403, { error: 'its sign-ups have closed.' }));
+    await act(async () => { await onBothResult.mock.lastCall![3](); });
+    const last = onBothResult.mock.lastCall!;
+    expect(bothNightToast(first, last[2], last[5])).toMatchObject({ title: 'Answer put back for Tuesday — MC', detail: "Tuesday: no answer now. Thursday couldn't be put back: its sign-ups have closed.", tone: 'stop' });
+    expect(hook.raids[0]).toMatchObject({ mine: null, linked: { mine: 'accept' } });
+  });
+  it('counts unchanged as in and names partial/all-skipped reasons', async () => {
+    const skipped = result('other', { outcome: 'skipped', response: null, message: 'its sign-ups have closed.' });
+    await accept([result('raid', { outcome: 'unchanged' }), skipped]);
+    expect(bothNightToast(first, onBothResult.mock.lastCall![2])).toMatchObject({ title: "You're in for Tuesday — MC", detail: "Tuesday: on the roster. Thursday wasn't changed: its sign-ups have closed.", tone: 'ok' });
+    const allSkipped = [result('raid', { outcome: 'skipped', message: 'No longer available.' }), skipped];
+    expect(bothNightToast(first, allSkipped)).toMatchObject({ title: "Your answers weren't changed", tone: 'stop' });
+  });
+  it.each([400, 404, 500])('preserves answers and reports the route message on %s', async (status) => {
+    fetcher.mockResolvedValueOnce(response(status, { error: 'This raid is no longer linked. Answer for this night only.' }));
+    await render([first]);
+    await act(async () => { hook.respondBoth('raid'); });
+    expect(hook.raids[0].mine).toBeNull();
+    expect(onBothResult.mock.lastCall).toEqual([false, expect.anything(), [], expect.any(Function), 'This raid is no longer linked. Answer for this night only.']);
+  });
+  it('reports a network failure with the caller fallback and permits retry', async () => {
+    fetcher.mockRejectedValueOnce(new Error('offline'));
+    await render([first]);
+    await act(async () => { hook.respondBoth('raid'); });
+    expect(onBothResult.mock.lastCall![0]).toBe(false);
+    expect(onBothResult.mock.lastCall![4]).toBeUndefined();
+    expect(hook.pending.size).toBe(0);
+  });
+  it('Go back writes nothing; confirmation resends bothNights and confirm', async () => {
+    fetcher.mockResolvedValue(response(409, { error: 'Both nights overlap another raid.', overlap: true, needsConfirm: true }));
+    await render([first]);
+    await act(async () => { hook.respondBoth('raid'); });
+    expect(hook.warning).toMatchObject({ overlap: true, bothNights: true });
+    await act(async () => { hook.dismissWarning(); });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    await act(async () => { hook.respondBoth('raid'); });
+    fetcher.mockResolvedValueOnce(response(200, { results: [result(), result('other')] }));
+    await act(async () => { hook.confirmWarning(); });
+    expect(JSON.parse(fetcher.mock.calls[2][1].body)).toEqual({ response: 'accept', bothNights: true, confirm: true });
+  });
+  it('excludes single-night answers, character changes and duplicate pair writes on either night while saving', async () => {
+    const request = deferred(); fetcher.mockReturnValue(request.promise);
+    await render([first, card({ id: 'other', mine: null, linked: { ...first.linked!, id: 'raid' } })]);
+    await act(async () => { hook.respondBoth('raid'); hook.respondBoth('other'); hook.respond('other', 'absent'); await hook.switchCharacter('other', 'alt', 'ranged'); });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect([...hook.pending]).toEqual(['raid', 'other']);
+    await act(async () => { request.resolve(response(200, { results: [result(), result('other')] })); });
+    expect(hook.pending.size).toBe(0);
+  });
+});
 
 describe('useSignup character switches', () => {
   it('moves counts immediately, returns removed reserves and waits for the server role on refresh', async () => {

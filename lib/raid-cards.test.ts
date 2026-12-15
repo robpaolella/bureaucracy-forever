@@ -20,6 +20,19 @@ const load = async (r: object, viewer: string | null = 'd1') => { mocks.raids.mo
 beforeEach(() => mocks.raids.mockReset());
 
 describe('loadRaidCards linked night', () => {
+  it.each([
+    { status: 'LOCKED' }, { status: 'DONE' }, { cancelledAt: new Date() },
+    { locksAt: new Date(0) }, { startsAt: new Date(0) },
+  ])('computes bothOpen once for a linked pair, and closes it for %j', async (closed) => {
+    const other = { ...raid({ id: 'other', startsAt: new Date('2099-01-03T04:00:00Z') }), firstNight: null, followUp: null };
+    const first = raid({ followUp: { id: other.id, name: other.name, startsAt: other.startsAt, durationMin: other.durationMin, cancelledAt: null } });
+    mocks.raids.mockResolvedValueOnce([first]).mockResolvedValueOnce([first, other]);
+    expect((await loadRaidCards(new Date(0), 'd1'))[0].linked).toMatchObject({ id: 'other', bothOpen: true, mine: null });
+
+    mocks.raids.mockResolvedValueOnce([first]).mockResolvedValueOnce([first, { ...other, ...closed }]);
+    expect((await loadRaidCards(new Date(0), 'd1'))[0].linked).toMatchObject({ id: 'other', bothOpen: false });
+  });
+
   it('returns null standalone and serializes either partner, including a cancelled partner', async () => {
     const other = { id: 'other', name: 'Sample follow-up', startsAt: new Date('2099-01-03T04:00:00Z'), durationMin: 120, cancelledAt: null };
     expect((await load(raid())).linked).toBeNull();

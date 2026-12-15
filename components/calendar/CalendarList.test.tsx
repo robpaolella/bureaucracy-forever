@@ -173,6 +173,26 @@ describe('CalendarList linked nights', () => {
     expect(scheduledToast(instanceTitle(first.name), 'Tuesday', 'Thursday')).toBe('Scheduled Tuesday and Thursday — Molten Core');
   });
 
+  it('shows Accept both nights while the pair is open, sends the paired request, and hides it once both accepted', async () => {
+    const openFirst = { ...first, linked: { ...first.linked!, bothOpen: true } };
+    const openFollow = { ...follow, linked: { ...follow.linked!, bothOpen: true } };
+    fetcher.mockResolvedValue({ ok: true, status: 200, json: async () => ({ results: [
+      { raidId: 'first', name: openFirst.name, startsAt: openFirst.startsAt, outcome: 'saved', reason: null, message: null, place: null, placement: 'on the roster', response: 'accept', previousResponse: null, characterId: 'main', role: 'tank' },
+      { raidId: 'follow', name: openFollow.name, startsAt: openFollow.startsAt, outcome: 'saved', reason: null, message: null, place: null, placement: 'on stand-by for Healers', response: 'accept', previousResponse: null, characterId: 'main', role: 'tank' },
+    ] }) });
+    await render({ raids: [openFirst, openFollow] });
+    await click(button('Accept both nights'));
+    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({ response: 'accept', bothNights: true });
+    expect(host.textContent).toContain("You're in for Thursday and Saturday — Molten Core");
+    await render({ raids: [{ ...openFirst, mine: 'accept' }, { ...openFollow, mine: 'accept' }] });
+    expect([...host.querySelectorAll('button')].some((node) => node.textContent === 'Accept both nights')).toBe(false);
+  });
+
+  it('hides Accept both nights when either night is not open', async () => {
+    await render({ raids: [{ ...first, linked: { ...first.linked!, bothOpen: false } }, { ...follow, linked: { ...follow.linked!, bothOpen: false } }] });
+    expect([...host.querySelectorAll('button')].some((node) => node.textContent === 'Accept both nights')).toBe(false);
+  });
+
   it('keeps Past cards newest-first after grouping', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     try {
