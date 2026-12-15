@@ -19,6 +19,8 @@ export const REASONS = {
   /** An officer's change to someone else's sign-up, from the start on (SYNC-SPEC §7, Chosen role). */
   started: 'This raid has already started.',
   locked: 'Sign-ups are locked. Officers can still change answers on the web.',
+  /** A new Accept or Tentative on a raid with stand-by off, from someone with no core entry or answer there (SYNC-SPEC §7, Stand-by off). */
+  coreOnly: "This raid is core list only. Ask an officer if you'd like to join.",
 };
 
 /** Why a raid takes no answer right now, or null when it does. Withdrawals go through this too. */
@@ -39,6 +41,17 @@ export function decideRespond(actor: Actor, raid: RaidState, response: RaidRespo
   const stop = raidClosed(raid, now, officerOverride);
   if (stop) return stop;
   return { ok: true, response };
+}
+
+/**
+ * With stand-by off (SYNC-SPEC §7, Stand-by off), the refusal for a member's own new Accept or
+ * Tentative: only someone with a core entry on the raid (even an ended one) or an Accept or
+ * Tentative already there may answer them. A Decline, and an officer answering for someone, always go through.
+ */
+export function standbyOffRefusal(standbyAllowed: boolean, response: RaidResponse, ctx: { coreEntry: boolean; previous: RaidResponse | null; officerOverride: boolean }): Refusal | null {
+  if (standbyAllowed || response === 'absent' || ctx.officerOverride || ctx.coreEntry) return null;
+  if (ctx.previous === 'accept' || ctx.previous === 'tentative') return null;
+  return { ok: false, status: 409, reason: REASONS.coreOnly };
 }
 
 /**

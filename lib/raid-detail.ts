@@ -8,6 +8,7 @@ import { freshLevel } from '@/lib/character-level';
 import { CLASSES, COMPOSITION_ROLES, compositionRole, type CompositionRole, type Role, type WowClass } from '@/lib/design/class-colors';
 import type { Composition, RaidResponse, SignupSource } from '@/lib/raids';
 import { NO_SLOTS_LINE, PLACE_PILL } from '@/content/raid';
+import { REASONS } from '@/lib/signup-rules';
 import type { HoldState } from '@/lib/core-hold';
 import { placementSentence, type Placed } from '@/lib/signup-placement';
 import { compareStandby, holdsSlot, isRaider, overBy, type Rank } from '@/lib/signup-slots';
@@ -231,9 +232,12 @@ export type ViewerPlace = { tone: 'ok' | 'warn' | 'closed'; pill: string; text: 
 /**
  * Where the viewer stands, or null when there is nothing to say (declined, or unanswered with slots left).
  * `core` is the viewer's own hold; the sentence is lib/signup-placement.ts's, and an unanswered member
- * with no slot left and the raid open is invited to stand-by.
+ * with no slot left and the raid open is invited to stand-by. With stand-by off, someone with no core
+ * entry and no Accept or Tentative is told the raid is core list only instead (SYNC-SPEC §7, Stand-by off).
  */
-export function viewerPlace(row: Placed | null, core: { characterName: string; state: HoldState } | null, open: boolean, slotsLeft: boolean): ViewerPlace | null {
+export function viewerPlace(row: Placed | null, core: { characterName: string; state: HoldState } | null, open: boolean, slotsLeft: boolean, standbyAllowed = true): ViewerPlace | null {
+  const answered = row?.response === 'accept' || row?.response === 'tentative';
+  if (!standbyAllowed && !core && !answered) return open ? { tone: 'closed', pill: PLACE_PILL.coreOnly, text: REASONS.coreOnly } : null;
   const text = row ? placementSentence(row, core) : core ? placementSentence({ standing: 'ROSTER', response: null, role: null, rank: null, movedOffAt: null }, core) : null;
   if (text) {
     if (core?.state === 'unanswered') return { tone: 'warn', pill: PLACE_PILL.coreHeld, text };

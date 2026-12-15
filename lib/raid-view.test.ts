@@ -10,7 +10,7 @@ const alt = { id: 'alt', name: 'Samplealt', class: 'PRIEST', spec: 'Holy', raidR
 const raid = (character: Record<string, unknown> | null = main, mains: Record<string, unknown>[] = [main]) => ({
   id: 'raid', name: 'Sample raid', status: 'SCHEDULED', startsAt: new Date('2099-01-01'), locksAt: new Date('2099-01-01'),
   durationMin: 180, notes: null, cancelReason: null, postedAt: null, requirements: {}, templateId: null, template: null, series: null,
-  discordThreadId: null, discordMessageId: null, officerThreadId: null, lockInHours: 24, lockedInAt: null, firstNight: null, followUp: null, core: [],
+  discordThreadId: null, discordMessageId: null, officerThreadId: null, lockInHours: 24, lockedInAt: null, firstNight: null, followUp: null, core: [], standbyAllowed: true,
   signups: [{ standing: 'ROSTER', response: 'ACCEPT', attended: null, character,
     user: { discordId: 'member', characters: mains, reserves: [] } }],
 });
@@ -186,6 +186,13 @@ it('reports stand-by, slots left and the viewer\'s place and placement (SYNC-SPE
   expect((await loadRaidView('raid', 'holder'))).toMatchObject({ slotsLeft: true, viewer: { place: 'roster', placement: "You're on the roster as a Healer." } });
   mocks.raid.mockResolvedValue({ ...raid(), signups: [row('member', 'ROSTER', 'ABSENT')] });
   expect((await loadRaidView('raid', 'member'))?.viewer).toMatchObject({ place: null, placement: null });
+});
+
+it('carries standbyAllowed for the post\'s invite line (SYNC-SPEC §4, #868)', async () => {
+  expect((await loadRaidView('raid', null))?.standbyAllowed).toBe(true);
+  mocks.raid.mockResolvedValue({ ...raid(), standbyAllowed: false });
+  expect((await loadRaidView('raid', null))?.standbyAllowed).toBe(false);
+  expect(mocks.raid.mock.calls.at(-1)?.[0].select.standbyAllowed).toBe(true);
 });
 
 it('holds unanswered core characters\' slots, so the raid has no slots left for anyone else (#617)', async () => {

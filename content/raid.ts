@@ -173,6 +173,7 @@ export const PLACE_PILL = {
   roster: 'On the roster',
   standby: 'Stand-by',
   noSlots: 'No slots left',
+  coreOnly: 'Core list only',
 };
 export const NO_SLOTS_LINE = "Accept to join stand-by; we'll message you if a slot opens.";
 

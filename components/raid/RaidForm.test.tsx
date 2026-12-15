@@ -140,6 +140,30 @@ describe('RaidForm Reserves allowed switch', () => {
   });
 });
 
+describe('RaidForm Allow stand-by switch (#868)', () => {
+  const sw = () => [...host.querySelectorAll<HTMLButtonElement>('button[role=switch]')].find((b) => host.querySelector(`label[for="${b.id}"]`)?.textContent === 'Allow stand-by') ?? null;
+  const ready = { ...initial, templateId: 'mc' };
+
+  it('shows whether or not loot is on, on by default when scheduling', async () => {
+    await render([mc]);
+    expect(sw()?.getAttribute('aria-checked')).toBe('true');
+    await render([mc], { lootOn: true });
+    expect(sw()?.getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('shows the stored value on Edit', async () => {
+    await render([mc], { initial: { ...ready, standbyAllowed: false } });
+    expect(sw()?.getAttribute('aria-checked')).toBe('false');
+  });
+
+  it('sends what the officer chose', async () => {
+    await render([mc], { initial: ready });
+    await act(async () => sw()!.click());
+    await submit();
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ standbyAllowed: false }));
+  });
+});
+
 describe('RaidForm close sign-ups switch', () => {
   const sw = () => [...host.querySelectorAll<HTMLButtonElement>('button[role=switch]')].find((b) => host.querySelector(`label[for="${b.id}"]`)?.textContent === 'Close sign-ups before the start')!;
   const ready = { ...initial, templateId: 'mc' };

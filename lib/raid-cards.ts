@@ -28,6 +28,7 @@ export async function loadRaidCards(since: Date, viewerDiscordId: string | null)
       requirements: true,
       status: true,
       locksAt: true,
+      standbyAllowed: true,
       template: { select: { short: true } },
       core: { select: { userId: true, characterId: true, releasedAt: true, character: { select: { name: true, raidRole: true } }, user: { select: { discordId: true } } } },
       signups: { select: { userId: true, response: true, standing: true, movedOffAt: true, chosenRole: true, character: { select: MAIN_CHARACTER.select }, user: { select: { discordId: true, rank: true, characters: MAIN_CHARACTER } } } },
@@ -69,8 +70,8 @@ export async function loadRaidCards(since: Date, viewerDiscordId: string | null)
     const open = !signupsClosed(card, r.startsAt.getTime() + r.durationMin * 60_000 < now.getTime(), now);
     const free = freeSlots(requirements, held, signups);
     const core = myCore ? { characterName: myCore.character.name, state: holdState({ userId: myCore.userId, characterId: myCore.characterId, releasedAt: myCore.releasedAt, role: null }, me ?? null) } : null;
-    // Someone with no sign-up and no core slot is only told when there is nothing left to take.
-    const place = viewerDiscordId !== null ? viewerPlace(me ?? null, core, open, Object.values(free).some((n) => n > 0)) : null;
+    // Someone with no sign-up and no core slot is only told when there is nothing left to take, or the raid is core list only.
+    const place = viewerDiscordId !== null ? viewerPlace(me ?? null, core, open, Object.values(free).some((n) => n > 0), r.standbyAllowed) : null;
     return {
       id: r.id,
       name: r.name,

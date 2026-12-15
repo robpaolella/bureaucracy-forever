@@ -91,6 +91,7 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
         seriesId: true,
         templateId: true,
         reservesAllowed: true,
+        standbyAllowed: true,
         titleAddition: true,
         lockInHours: true,
         lockedInAt: true,
@@ -189,6 +190,7 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
     short: raid.template?.short ?? null,
     onRoster: mine?.standing === 'ROSTER',
     reservesAllowed: raid.reservesAllowed,
+    standbyAllowed: raid.standbyAllowed,
     coreHold: activeHold !== undefined,
     coreCharacterId: activeHold?.characterId ?? null,
     titleAddition: raid.titleAddition,
@@ -206,6 +208,7 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
         myHold ? { characterName: myHold.character.name, state: holdState({ userId: myHold.userId, characterId: myHold.characterId, releasedAt: myHold.releasedAt, role: null }, holdSignups.find((s) => s.userId === myHold.userId) ?? null) } : null,
         open,
         Object.values(freeSlots(requirements, held, rows)).some((n) => n > 0),
+        raid.standbyAllowed,
       );
   const addable: Addable[] | null = plannerAccess && !past && !card.cancelled ? addableMembers(members, rows) : null;
   // The Remove window only offers both nights when this member has a sign-up or live core entry on the partner.

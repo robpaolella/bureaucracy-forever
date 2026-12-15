@@ -44,6 +44,8 @@ export type RaidView = {
   counts: { accepted: number; tentative: number; declined: number; unanswered: number; standby: number; bench: number; roster: number; attended: number };
   /** At least one role has a free slot for a member who isn't core. */
   slotsLeft: boolean;
+  /** False when the raid is core list only: the post shows no stand-by invite (SYNC-SPEC §7, Stand-by off). */
+  standbyAllowed: boolean;
   discord: { threadId: string | null; messageId: string | null };
   /** The officers' raid thread in #officer-chat, null until its first post's ack (SYNC-SPEC §8). */
   officerThreadId: string | null;
@@ -63,7 +65,7 @@ export async function loadRaidView(id: string, viewerDiscordId: string | null): 
   const r = await db.raid.findUnique({
     where: { id },
     select: {
-      id: true, templateId: true, reservesAllowed: true, name: true, status: true, startsAt: true, locksAt: true, durationMin: true, cancelledAt: true, notes: true, cancelReason: true, requirements: true, postedAt: true, discordThreadId: true, discordMessageId: true, officerThreadId: true, lockInHours: true, lockedInAt: true,
+      id: true, templateId: true, reservesAllowed: true, standbyAllowed: true, name: true, status: true, startsAt: true, locksAt: true, durationMin: true, cancelledAt: true, notes: true, cancelReason: true, requirements: true, postedAt: true, discordThreadId: true, discordMessageId: true, officerThreadId: true, lockInHours: true, lockedInAt: true,
       firstNight: { select: { id: true, name: true, startsAt: true, durationMin: true, cancelledAt: true } },
       followUp: { select: { id: true, name: true, startsAt: true, durationMin: true, cancelledAt: true } },
       template: { select: { name: true, short: true, size: true } },
@@ -129,6 +131,7 @@ export async function loadRaidView(id: string, viewerDiscordId: string | null): 
       attended: rows.filter((s) => s.attended === true).length,
     },
     slotsLeft: COMPOSITION_ROLES.some((role) => free[role] > 0),
+    standbyAllowed: r.standbyAllowed,
     discord: { threadId: r.discordThreadId, messageId: r.discordMessageId },
     officerThreadId: r.officerThreadId,
     lockInAt: lockInAt(r).toISOString(),
