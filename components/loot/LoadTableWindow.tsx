@@ -300,6 +300,7 @@ export function LoadTableWindow({ open, onClose, templateId, templateName, onLoa
         <div className="flex flex-col gap-4">
           {/* Robert, 2026-10-08: ids still missing keep their box and Try again above "Nothing to change". */}
           <NotFound ready={ready} loadFile={loadFile} busy={busy} onRetry={() => void startPreview(true)} />
+          <ImportNotes notes={loadFile.notes} focus />
           <BossNames check={ready.bossCheck} />
           <div role="status" tabIndex={-1} data-step-focus className="flex flex-col gap-1.5 rounded-card border border-dashed border-line-strong p-5 text-center outline-none">
             <strong className="font-display text-xl font-medium text-fg">{LOOT_LOAD.nothingTitle}</strong>
@@ -486,6 +487,7 @@ function PreviewView({ ready, loadFile, replace, stale, busy, onRetry }: { ready
           <span>{LOAD_TABLE_MESSAGES.STALE_HINT}</span>
         </div>
       )}
+      <ImportNotes notes={loadFile.notes} focus={!stale} />
       <p tabIndex={-1} data-step-focus={stale ? undefined : true} className="text-[15px] text-fg outline-none">
         {LOOT_LOAD.summaryAdds} <b className="font-semibold">{LOOT_LOAD.summaryItems(preview.added)}</b>
         {LOOT_LOAD.summaryRest(preview.newBosses, bosses.filter((boss) => !boss.isNew).length)}{' '}
@@ -583,6 +585,11 @@ function NotFound({ ready, loadFile, busy, onRetry }: { ready: Ready; loadFile: 
       <span><Button variant="secondary" size="sm" loading={busy === 'retry'} disabled={busy === 'apply'} onClick={onRetry}>{LOOT_LOAD.tryAgain}</Button></span>
     </div>
   );
+}
+
+function ImportNotes({ notes, focus }: { notes?: string[]; focus?: boolean }) {
+  if (!notes?.length) return null;
+  return <div tabIndex={-1} data-step-focus={focus || undefined} className="flex flex-col gap-1.5 rounded-card border border-warn-line bg-warn-wash px-3.5 py-3 text-fg outline-none">{notes.map((note, index) => <span key={index}>{note}</span>)}</div>;
 }
 
 /** Warnings, not errors: the officer can still load, then rename with Edit boss. */

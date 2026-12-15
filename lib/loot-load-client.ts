@@ -22,7 +22,7 @@ type Preview = {
 export type PreviewItem = { id: number; name: string; quality: number; icon: string };
 
 type Upload = Pick<File, 'name' | 'text'>;
-export type LoadFile = { name: string; file: ParsedTable; total: number };
+export type LoadFile = { name: string; file: ParsedTable; total: number; notes?: string[] };
 export type ReadFileResult = { ok: true; value: LoadFile } | { ok: false; error: string };
 export type PreviewResult =
   | { kind: 'preview'; preview: Preview; items: PreviewItem[]; failed: FailedItem[]; nothingToChange: boolean; bossCheck: BossNameCheck | null }
@@ -134,7 +134,7 @@ async function fetchTable(fetcher: Fetcher, url: string, body: unknown): Promise
   if (!json || !isSource(json.source) || typeof json.name !== 'string') return { kind: 'error', error: UNREACHABLE };
   try {
     const file = parseIdsFile(json.file);
-    return { kind: 'ok', source: json.source, value: { name: json.name, file, total: allItemIds(file).length } };
+    return { kind: 'ok', source: json.source, value: { name: json.name, file, total: allItemIds(file).length, ...(Array.isArray(json.notes) && json.notes.every((note) => typeof note === 'string') && { notes: json.notes }) } };
   } catch {
     return { kind: 'error', error: UNREACHABLE };
   }
