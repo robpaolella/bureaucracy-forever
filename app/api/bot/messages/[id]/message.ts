@@ -4,6 +4,7 @@ import { SITE_URL } from '@/lib/config';
 import { db } from '@/lib/db';
 import type { Prisma } from '@/lib/generated/prisma/client';
 import { relayPing } from '@/lib/relay';
+import { storedUserHasOfficerAccess } from '@/lib/raid-lead';
 
 /**
  * A relay message with what the bot needs to render it, including the `ping` rule (SYNC-SPEC
@@ -23,7 +24,7 @@ export async function readMessage(id: string, client: Prisma.TransactionClient |
       ? client.applicantMessage.findFirst({ where: { applicationId: app.id, direction: 'TO_APPLICANT', authorUserId: { not: null } }, orderBy: { createdAt: 'desc' }, select: { authorUserId: true } })
       : null,
   ]);
-  const officer = lastSent?.authorUserId ? await client.user.findUnique({ where: { id: lastSent.authorUserId }, select: { discordId: true, role: true } }) : null;
+  const officer = lastSent?.authorUserId ? await client.user.findUnique({ where: { id: lastSent.authorUserId }, select: { discordId: true, role: true, rank: true, inGuild: true } }) : null;
   return {
     id: m.id,
     direction: m.direction,
@@ -41,6 +42,6 @@ export async function readMessage(id: string, client: Prisma.TransactionClient |
     applicant: { discordId: app.discordId, characterName: app.character },
     application: { id: app.id, status: app.status, threadId: app.discordThreadId },
     pageUrl: `${SITE_URL}/officers/applications/${app.id}`,
-    ping: relayPing({ direction: m.direction, copyMessageId: m.copyMessageId, relayPingAt: app.relayPingAt, lastOfficer: officer }),
+    ping: relayPing({ direction: m.direction, copyMessageId: m.copyMessageId, relayPingAt: app.relayPingAt, lastOfficer: officer, lastOfficerHasAccess: storedUserHasOfficerAccess(officer) }),
   };
 }
