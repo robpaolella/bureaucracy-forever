@@ -238,7 +238,7 @@ export type ViewerPlace = { tone: 'ok' | 'warn' | 'closed'; pill: string; text: 
 export function viewerPlace(row: Placed | null, core: { characterName: string; state: HoldState } | null, open: boolean, slotsLeft: boolean, standbyAllowed = true): ViewerPlace | null {
   const answered = row?.response === 'accept' || row?.response === 'tentative';
   if (!standbyAllowed && !core && !answered) return open ? { tone: 'closed', pill: PLACE_PILL.coreOnly, text: REASONS.coreOnly } : null;
-  const text = row ? placementSentence(row, core) : core ? placementSentence({ standing: 'ROSTER', response: null, role: null, rank: null, movedOffAt: null }, core) : null;
+  const text = row ? placementSentence({ ...row, standbyAllowed }, core) : core ? placementSentence({ standing: 'ROSTER', response: null, role: null, rank: null, movedOffAt: null }, core) : null;
   if (text) {
     if (core?.state === 'unanswered') return { tone: 'warn', pill: PLACE_PILL.coreHeld, text };
     const place = row && holdsSlot(row) ? 'roster' : 'standby';

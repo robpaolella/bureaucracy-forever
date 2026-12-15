@@ -151,9 +151,13 @@ describe('RaidForm Allow stand-by switch (#868)', () => {
     expect(sw()?.getAttribute('aria-checked')).toBe('true');
   });
 
-  it('shows the stored value on Edit', async () => {
+  it('shows the stored value on Edit, and says what off means only while off', async () => {
+    const hint = 'Core list only: only core members and people already signed up can Accept or be Tentative. Nobody moves in from stand-by; officers fill open slots.';
     await render([mc], { initial: { ...ready, standbyAllowed: false } });
     expect(sw()?.getAttribute('aria-checked')).toBe('false');
+    expect(host.textContent).toContain(hint);
+    await act(async () => sw()!.click());
+    expect(host.textContent).not.toContain(hint);
   });
 
   it('sends what the officer chose', async () => {

@@ -1716,6 +1716,7 @@ accepted, roster or stand-by).
     can make the whole raid."
   - stand-by, a social, or someone an officer moved off: "You're on stand-by; we'll message
     you if an officer gives you a slot."
+    **Changed (868):** also a raider's Accept on a raid with stand-by off (§7), where nothing fills.
   - stand-by, no character: "You're on stand-by until you add a character on the site."
 - **Answer anyway / Go back (new, 736).** When the 409 carries `overlap: true`, the bot labels the
   buttons **Answer anyway** (red, sends the request again with `confirm: true`) and **Go back**
@@ -2014,7 +2015,8 @@ are in §13 Rendering, so the contract reads in one place.
    earlier raids keep theirs. Changing only the core list never detaches a raid from its
    series. Lock-in hours follow the series as its other fields do.
    **New (868):** Schedule a raid and Edit raid gain an **Allow stand-by** switch, on by default
-   (§7, Stand-by off); the series form doesn't have it.
+   (§7, Stand-by off); while it is off, a line under it says who can still answer and that
+   nobody moves in from stand-by. The series form doesn't have it.
 4. **Calendar** — month grid + list toggle (list is the mobile default). Chips show
    `short · time`, a sand edge when the viewer has answered. Upcoming list beside the grid,
    sorted with "needs your answer" first. **Changed (609):** each list line shows the viewer's place (on the roster, on stand-by, a held
@@ -2035,7 +2037,9 @@ are in §13 Rendering, so the contract reads in one place.
    **Changed (868):** on a raid with stand-by off, someone with no core entry and no Accept or
    Tentative there sees the pill **Core list only** and "This raid is core list only. Ask an
    officer if you'd like to join." instead, whether or not slots are left, and never the stand-by invite, and the
-   Stand-by card's line says nobody moves onto the roster unless an officer moves them.
+   Stand-by card's line says nobody moves onto the roster unless an officer gives them a slot. A
+   raider's Accept waiting on stand-by there gets the placement sentence "You're on stand-by; we'll
+   message you if an officer gives you a slot." (§8), on the site and in the `viewer` block.
    The role groups show each role's slots, filled and open ("Healer 12 of 12 slots", "· 2 open"),
    with core characters tagged **Core** for everyone and core slots that haven't answered shown as
    "Not answered", and members who haven't answered and aren't core not listed at all (**changed (731):** there is no No response

@@ -24,6 +24,13 @@ describe('placement sentences', () => {
     expect(placementSentence(row({ standing: 'BENCH', role: ranged }))).toBe("DPS are full. You're on stand-by; we'll message you if a slot opens.");
   });
 
+  it('with stand-by off, promises a raider\'s Accept only an officer\'s slot, since nothing fills (#868)', () => {
+    expect(placementSentence(row({ standing: 'BENCH', standbyAllowed: false }))).toBe("You're on stand-by; we'll message you if an officer gives you a slot.");
+    expect(placementSentence(row({ standing: 'BENCH', standbyAllowed: true }))).toBe("Healers are full. You're on stand-by; we'll message you if a slot opens.");
+    expect(placementSentence(row({ standing: 'BENCH', response: 'tentative', standbyAllowed: false }))).toMatch(/^You're Tentative, so you're on stand-by/);
+    expect(placementSentence(row({ standbyAllowed: false }))).toBe("You're on the roster as a Healer.");
+  });
+
   it('tells a Tentative on stand-by to switch to Accept', () => {
     expect(placementSentence(row({ standing: 'BENCH', response: 'tentative' }))).toBe("You're Tentative, so you're on stand-by. Switch to Accept when you can make the whole raid.");
   });

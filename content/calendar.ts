@@ -46,6 +46,7 @@ export const SCHEDULE_FORM = {
   preview: 'Members will see',
   reservesAllowed: 'Reserves allowed',
   standbyAllowed: 'Allow stand-by',
+  standbyOff: 'Core list only: only core members and people already signed up can Accept or be Tentative. Nobody moves in from stand-by; officers fill open slots.',
   closeSignups: 'Close sign-ups before the start',
   closeSignupsOn: (guild: string, mine: string | null, before: string) => `Sign-ups close at ${guild} guild time${mine ? ` (${mine} yours)` : ''}, ${before} before the start.`,
   closeSignupsOff: 'Sign-ups stay open until the start.',

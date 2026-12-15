@@ -138,7 +138,7 @@ export async function loadRaidView(id: string, viewerDiscordId: string | null): 
     lockedInAt: r.lockedInAt?.toISOString() ?? null,
     url: `${SITE_URL}/members/calendar/${r.id}`,
     linked,
-    viewer: mine ? { standing: mine.standing, response: mine.response, ...placement(mine, corePlace), core, character: mine.character ? { ...viewerCharacter(mine.character), ...levelForBot(mine.character) } : null,
+    viewer: mine ? { standing: mine.standing, response: mine.response, ...placement({ ...mine, standbyAllowed: r.standbyAllowed }, corePlace), core, character: mine.character ? { ...viewerCharacter(mine.character), ...levelForBot(mine.character) } : null,
       // A stored choice the character can't play counts as the default (signupRole).
       role: mine.role, roleChosen: mine.role !== null && mine.chosenRole?.toLowerCase() === mine.role,
       ...(choices.reduce((n, c) => n + c.roles.length, 0) > 1 ? { characters: choices } : {}), ...viewerReserves({ id: r.id, startsAt: r.startsAt, hasLootTable }, mine.kinds, new Date(), lootEnabled()) } : null,

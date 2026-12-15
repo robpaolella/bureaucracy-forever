@@ -392,7 +392,10 @@ export function RaidForm({ initial, templates, templateLocked = false, lootOn = 
 
       {lootOn && <Toggle label={SCHEDULE_FORM.reservesAllowed} checked={input.reservesAllowed ?? true} onChange={(on) => set('reservesAllowed', on)} />}
 
-      <Toggle label={SCHEDULE_FORM.standbyAllowed} checked={input.standbyAllowed ?? true} onChange={(on) => set('standbyAllowed', on)} />
+      <div className="flex flex-col">
+        <Toggle label={SCHEDULE_FORM.standbyAllowed} checked={input.standbyAllowed ?? true} onChange={(on) => set('standbyAllowed', on)} />
+        {input.standbyAllowed === false && <span className="text-xs text-fg-3" aria-live="polite">{SCHEDULE_FORM.standbyOff}</span>}
+      </div>
 
       <div className="flex flex-col">
         <Toggle label={SCHEDULE_FORM.closeSignups} checked={input.closeBeforeStart ?? true} onChange={(on) => set('closeBeforeStart', on)} />

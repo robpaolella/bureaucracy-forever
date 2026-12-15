@@ -135,6 +135,8 @@ describe.skipIf(process.env.STANDBY_ANSWERS_INTEGRATION !== '1')('stand-by off o
     await seed(2, { standing: 'ROSTER', response: 'ACCEPT', queuedAt: at(100) });
     const answered = await web(1, { response: 'accept', forUserId: 'u1' }, 9);
     expect(answered.status).toBe(200);
+    // Nothing fills on this raid, so the sentence promises only an officer's slot.
+    expect(await answered.json()).toMatchObject({ place: 'standby', placement: "You're on stand-by; we'll message you if an officer gives you a slot." });
     expect(await row(1)).toMatchObject({ standing: 'BENCH', response: 'ACCEPT' });
     expect(await db.$transaction((tx) => moveSignup(tx, { raidId: 'raid', userId: 'u1', standing: 'ROSTER', replacementUserId: null }))).toEqual({ ok: true, changed: true });
     expect(await row(1)).toMatchObject({ standing: 'ROSTER' });

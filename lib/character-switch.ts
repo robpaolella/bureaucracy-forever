@@ -381,7 +381,7 @@ async function placeSignup(tx: Tx, raidId: string, userId: string, before: SlotR
   own.queuedAt = queuedAt;
   // A hold answered in another role leaves its core character's own role, held until now, to fill.
   const filled = await fillSlots(tx, raid, rows, [before?.role ?? null, role, freed, hold && characterSlotRole(hold.role)], now, { ended: [ended], fill, ...(byOfficer && { quietUserId: userId }) });
-  return { standing, changed: standing !== before?.standing || filled > 0, ...placement(own, corePlace(hold, own)) };
+  return { standing, changed: standing !== before?.standing || filled > 0, ...placement({ ...own, standbyAllowed: raid.standbyAllowed }, corePlace(hold, own)) };
 }
 
 /**
@@ -468,7 +468,7 @@ async function bringCharacter(tx: Tx, input: SwitchInput, place: boolean) {
   if (same && role === signupRole(signup.chosenRole, previous)) {
     if (input.role !== undefined && chosen !== signup.chosenRole) await tx.signup.update({ where: { id: signup.id }, data: { chosenRole: chosen } });
     const response = signupAnswer(signup.response).response;
-    return { ok: true as const, character, removed, role, roleChosen, ...placement({ ...signup, response, role, rank: signup.user.rank }, corePlace(hold, { userId: input.userId, response, characterId: character.id })) };
+    return { ok: true as const, character, removed, role, roleChosen, ...placement({ ...signup, response, role, rank: signup.user.rank, standbyAllowed: raid.standbyAllowed }, corePlace(hold, { userId: input.userId, response, characterId: character.id })) };
   }
   const now = new Date();
   const status = raid.cancelledAt ? 'CANCELLED' : raid.startsAt.getTime() + raid.durationMin * 60_000 < now.getTime() ? 'DONE' : raid.status;
