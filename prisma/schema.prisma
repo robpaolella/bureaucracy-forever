@@ -385,7 +385,8 @@ model Raid {
   postedAt         DateTime?
   /// Who the first Discord post pings, decided once when tick queues it (SYNC-SPEC §6 step 2); null = queued before 808, read as RAIDER.
   postPing         PostPing?
-  postPingAlone    Boolean       @default(false) // Linked post decided for this night only, not the pair.
+  /// Linked post decided for this night only, not the pair.
+  postPingAlone    Boolean       @default(false)
   /// Set when each reminder was enqueued.
   remind72At       DateTime?
   remind24At       DateTime?

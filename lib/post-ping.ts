@@ -34,6 +34,8 @@ export type PostPingView = {
   postPing: 'raider' | 'core' | 'none' | null;
   /** For `core`: this night's active members, plus its uncancelled partner unless decided alone; unique, oldest first. */
   postPingDiscordIds: string[];
+  /** True only when this CORE post currently supplies both linked nights' members. */
+  postPingPair: boolean;
 };
 
 /** The recorded decision and, for CORE, who to mention, for the bot's raid read. Null for an unknown raid. */
@@ -41,12 +43,14 @@ export async function loadPostPing(client: Reader, raidId: string): Promise<Post
   const raid = await client.raid.findUnique({ where: { id: raidId }, select: { postPing: true, postPingAlone: true, firstNight: { select: { id: true, cancelledAt: true } }, followUp: { select: { id: true, cancelledAt: true } } } });
   if (!raid) return null;
   const other = raid.firstNight ?? raid.followUp;
-  const raidIds = other && !other.cancelledAt && !raid.postPingAlone ? [raidId, other.id] : [raidId];
+  const postPingPair = raid.postPing === 'CORE' && !!other && !other.cancelledAt && !raid.postPingAlone;
+  const raidIds = postPingPair && other ? [raidId, other.id] : [raidId];
   const core = raid.postPing === 'CORE'
     ? await client.raidCore.findMany({ where: { raidId: raidIds.length === 1 ? raidId : { in: raidIds }, releasedAt: null }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], select: { user: { select: { discordId: true } } } })
     : [];
   return {
     postPing: raid.postPing ? (raid.postPing.toLowerCase() as PostPingView['postPing']) : null,
     postPingDiscordIds: [...new Set(core.map((c) => c.user.discordId))],
+    postPingPair,
   };
 }

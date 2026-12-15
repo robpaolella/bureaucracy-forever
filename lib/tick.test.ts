@@ -456,6 +456,20 @@ describe('tick posting step (step 2): who the first post pings (#808)', () => {
     expect(posts()).toEqual([['raid.post', { raidId: 'r', late: true }, mocks]]);
   });
 
+  it.each([
+    ['cancelled', { cancelledAt: now, postedAt: null, postPingAlone: false }, 'CORE', true],
+    ['posted alone', { cancelledAt: null, postedAt: now, postPingAlone: true }, 'CORE', true],
+    ['posted for pair', { cancelledAt: null, postedAt: now, postPingAlone: false }, 'NONE', false],
+  ])('partner %s records %s with the correct alone flag', async (_label, other, postPing, postPingAlone) => {
+    mocks.raid.findUnique.mockImplementation(async (args) => args.where.id === 'partner'
+      ? { id: 'partner', requirements: hyjal, ...other }
+      : { status: 'SCHEDULED', startsAt: due.startsAt, postedAt: null, requirements: hyjal, followUp: { id: 'partner' } });
+    mocks.raidCore.count.mockResolvedValue(20);
+    expect((await runTick(now)).posted).toBe(1);
+    expect(recorded()).toEqual([{ where: { id: 'r', postedAt: null }, data: { postedAt: now, postPing, postPingAlone } }]);
+    expect(mocks.raidCore.count).toHaveBeenCalledTimes(postPing === 'NONE' ? 0 : 1);
+  });
+
   it('takes the slot lock an officer\'s edit takes, then decides from the slots as they are now', async () => {
     // Read with 20 slots; an officer raised it to 40 before the lock was granted.
     fresh({ requirements: { tank: 4, healer: 8, dps: 28 } });
