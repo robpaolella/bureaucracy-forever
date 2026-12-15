@@ -65,7 +65,7 @@ describe.skipIf(process.env.RAID_EDIT_BOTH_NIGHTS_INTEGRATION !== '1')('linked r
       expect((await raid())[storedKey]).toEqual(storedKey === 'locksAt' ? first : expected);
     }
     const jobs = await db.outboxJob.findMany({ where: { type: 'raid.update' } });
-    expect(new Set(jobs.map((j) => (j.payload as { raidId: string }).raidId))).toEqual(new Set(['z-first', 'a-follow']));
+    expect(jobs.map((j) => (j.payload as { raidId: string }).raidId).sort()).toEqual(['a-follow', 'z-first']);
   });
 
   it.each(changes)('a changed %s without scope refuses the entire save', async (key, value) => {
@@ -117,6 +117,20 @@ describe.skipIf(process.env.RAID_EDIT_BOTH_NIGHTS_INTEGRATION !== '1')('linked r
   it('can skip the requested closed night and still save the other', async () => {
     await db.raid.update({ where: { id: 'z-first' }, data: { cancelledAt: new Date() } });
     const res = await patch({ notes: 'Changed', scope: 'both' }); expect(res.status).toBe(200); expect(await res.json()).toMatchObject({ results: [{ outcome: 'skipped', reason: 'closed' }, { outcome: 'saved' }] });
+  });
+  it('queues one refresh per posted night when one night is refused and the other saves', async () => {
+    await db.raid.update({ where: { id: 'z-first' }, data: { cancelledAt: new Date() } });
+    expect((await patch({ notes: 'Changed', scope: 'both' })).status).toBe(200);
+    const jobs = await db.outboxJob.findMany({ where: { type: 'raid.update' } });
+    expect(jobs.map((j) => (j.payload as { raidId: string }).raidId).sort()).toEqual(['a-follow', 'z-first']);
+  });
+  it('queues no refresh when neither night changed, and none for a night without a post', async () => {
+    expect((await patch({ scope: 'both' })).status).toBe(200);
+    expect(await db.outboxJob.count({ where: { type: 'raid.update' } })).toBe(0);
+    await db.raid.update({ where: { id: 'a-follow' }, data: { discordThreadId: null } });
+    expect((await patch({ notes: 'Changed', scope: 'both' })).status).toBe(200);
+    const jobs = await db.outboxJob.findMany({ where: { type: 'raid.update' } });
+    expect(jobs.map((j) => (j.payload as { raidId: string }).raidId)).toEqual(['z-first']);
   });
   it('a partner’s own lock-in refusal skips it rather than changing the single-night rules', async () => {
     await db.raid.update({ where: { id: 'a-follow' }, data: { locksAt: new Date(second.getTime() - 36 * 3600_000), lockInHours: 48 } });
