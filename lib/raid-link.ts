@@ -25,6 +25,22 @@ export function raidLinkError(first: { startsAt: Date; durationMin: number }, fo
   return null;
 }
 
+/** Edit wording differs from scheduling; an untouched legacy week is never rechecked. */
+export function raidLinkEditError(first: { startsAt: Date; durationMin: number }, followUp: { startsAt: Date }, editingFollowUp: boolean, checkWeek: boolean): string | null {
+  const end = new Date(first.startsAt.getTime() + first.durationMin * 60_000);
+  if (followUp.startsAt.getTime() <= end.getTime()) {
+    if (editingFollowUp) return `The follow-up night has to start after the first night ends (${formatClock(end, GUILD_TIMEZONE)} guild time).`;
+    const date = new Intl.DateTimeFormat('en-US', { timeZone: GUILD_TIMEZONE, weekday: 'long', month: 'short', day: 'numeric' }).format(followUp.startsAt);
+    return `This night has to end before the follow-up night starts (${date}, ${formatClock(followUp.startsAt, GUILD_TIMEZONE)} guild time).`;
+  }
+  const reset = raidWeekReset(first.startsAt);
+  if (checkWeek && reset.getTime() !== raidWeekReset(followUp.startsAt).getTime()) {
+    const date = new Intl.DateTimeFormat('en-US', { timeZone: GUILD_TIMEZONE, weekday: 'long', month: 'short', day: 'numeric' }).format(reset);
+    return `Both nights have to be in the same raid week. Raids reset ${date} at ${formatClock(reset, GUILD_TIMEZONE)} guild time.`;
+  }
+  return null;
+}
+
 const OTHER_NIGHT = { id: true, name: true, startsAt: true, durationMin: true, cancelledAt: true } as const;
 /** Keep card and detail reads identical; fetching the relation also covers an off-calendar partner. */
 export const LINKED_NIGHTS = { firstNight: { select: OTHER_NIGHT }, followUp: { select: OTHER_NIGHT } } as const;
