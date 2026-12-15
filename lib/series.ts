@@ -83,6 +83,11 @@ export function instanceName(templateName: string, startsAt: Date, addition: str
   return `${titleBase(templateName, addition)} — ${day} ${month} ${p.day}`;
 }
 
+/** The generated date suffix removed for a linked-pair heading or toast; other names stay intact. */
+export function instanceTitle(name: string): string {
+  return name.replace(/ — (?:Sun|Mon|Tue|Wed|Thu|Fri|Sat) (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{1,2}$/, '');
+}
+
 /** "Upper Blackrock Spire: Key Run": the title without its date, as the forms' hint shows it. */
 export function titleBase(templateName: string, addition: string | null): string {
   return addition ? `${templateName}: ${addition}` : templateName;
