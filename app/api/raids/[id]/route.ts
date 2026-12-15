@@ -6,6 +6,8 @@ import { queueLinkedPostUpdate } from '@/lib/raid-link-outbox';
 import { queueClosingPost } from '@/lib/officer-thread';
 import { db } from '@/lib/db';
 import { editRoleNumbers } from '@/lib/raid-edit';
+import { editLinkedNights } from '@/lib/raid-edit-both-nights';
+import { LINKED_NIGHTS, linkedNight } from '@/lib/raid-link';
 import { lockInError, lockMinutesFor, lockOffsetMinutes, locksAtFor, neededError, parseRaidInput, PICK_TEMPLATE, toComposition } from '@/lib/raids';
 import { instanceName, raidNameError, skippedDatesFor } from '@/lib/series';
 import { getSession } from '@/lib/session';
@@ -22,7 +24,9 @@ const LOOT_RECORDED = 'This raid has loot recorded. Cancel it instead.';
  * for POST /api/raids; left out, the stored ones stay. A change to the core list follows
  * lib/core-list.ts editCoreList, and the reply's `warnings` never stop the save. On a raid
  * of a series, a change to the core list needs `coreScope`: "this" (this raid only) or "future"
- * (this raid, every later one and the series' own list); other edits ignore it.
+ * (this raid, every later one and the series' own list); other edits ignore it. Linked
+ * nights instead require `scope: 'both' | 'this'` for a shared-field change, and return
+ * per-night `results`. Date/time always stay on the requested night.
  */
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const session = await getSession();
@@ -30,14 +34,19 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   if (session.role !== 'officer') return NextResponse.json({ error: 'Officers manage raids.' }, { status: 403, headers: NO_STORE });
 
   const { id } = await params;
-  const raid = await db.raid.findUnique({ where: { id }, select: { id: true, seriesId: true, startsAt: true, durationMin: true, cancelledAt: true, discordThreadId: true, locksAt: true, templateId: true, titleAddition: true, notes: true, requirements: true, lockInHours: true, reservesAllowed: true, template: { select: { name: true, size: true } } } });
+  const raid = await db.raid.findUnique({ where: { id }, select: { id: true, seriesId: true, startsAt: true, durationMin: true, cancelledAt: true, discordThreadId: true, locksAt: true, templateId: true, titleAddition: true, notes: true, requirements: true, lockInHours: true, reservesAllowed: true, template: { select: { name: true, size: true } }, ...LINKED_NIGHTS } });
   if (!raid) return NextResponse.json({ error: 'No such raid.' }, { status: 404, headers: NO_STORE });
+  const body: unknown = await request.json().catch(() => null);
+  const b = body && typeof body === 'object' ? (body as Record<string, unknown>) : {};
+  // Linked form edits are checked again under both nights' ordered locks. Cancellation
+  // keeps its existing single-night contract; scope never turns a cancel into two cancels.
+  if (typeof b.cancelled !== 'boolean' && (linkedNight(raid) || b.scope === 'both')) {
+    const result = await editLinkedNights(id, b);
+    return NextResponse.json(result.body, { status: result.status, headers: NO_STORE });
+  }
   if (raid.startsAt.getTime() + raid.durationMin * 60_000 < Date.now()) {
     return NextResponse.json({ error: 'This raid has already happened.' }, { status: 409, headers: NO_STORE });
   }
-
-  const body: unknown = await request.json().catch(() => null);
-  const b = body && typeof body === 'object' ? (body as Record<string, unknown>) : {};
 
   if (typeof b.cancelled === 'boolean') {
     // Already in the requested state: answer without queuing a duplicate job.

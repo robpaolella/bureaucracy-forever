@@ -1,0 +1,176 @@
+import { execFileSync } from 'node:child_process';
+import { readdirSync, readFileSync } from 'node:fs';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Pool } from 'pg';
+import { PrismaPg } from '@prisma/adapter-pg';
+import { PrismaClient } from '@/lib/generated/prisma/client';
+import { startTestDatabase } from '@/lib/test-db';
+
+const state = vi.hoisted(() => ({ db: null as unknown as PrismaClient, role: 'officer' }));
+vi.mock('@/lib/db', () => ({ get db() { return state.db; } }));
+vi.mock('@/lib/session', () => ({ getSession: async () => ({ role: state.role }) }));
+vi.mock('@/lib/flags', () => ({ lootEnabled: () => false, openUntilStart: () => false }));
+vi.mock('next/server', async (orig) => ({ ...(await orig<typeof import('next/server')>()), after: vi.fn() }));
+import { PATCH } from '@/app/api/raids/[id]/route';
+import { lockRaidSlots } from './character-switch';
+import { editLinkedNights, NO_LONGER_LINKED } from './raid-edit-both-nights';
+
+// RAID_EDIT_BOTH_NIGHTS_INTEGRATION=1 npx vitest run lib/raid-edit-both-nights.integration.test.ts
+// Own loopback-only throwaway PostgreSQL; never uses an existing database.
+describe.skipIf(process.env.RAID_EDIT_BOTH_NIGHTS_INTEGRATION !== '1')('linked raid edits on PostgreSQL', () => {
+  let container: string, pool: Pool, db: PrismaClient;
+  const first = new Date('2099-06-03T03:00:00Z'), second = new Date('2099-06-05T03:00:00Z');
+  const form = { date: '2099-06-02', time: '20:00', durationMin: 180, requirements: { tank: 1, healer: 1, dps: 8 }, notes: '', core: [] as string[], closeBeforeStart: true, lockInHours: 24, reservesAllowed: true, titleAddition: null };
+  const patch = (over: Record<string, unknown> = {}, id = 'z-first') => PATCH(new Request('http://localhost', { method: 'PATCH', body: JSON.stringify({ ...form, ...over }) }), { params: Promise.resolve({ id }) });
+  const raid = (id = 'z-first') => db.raid.findUniqueOrThrow({ where: { id } });
+  const snapshot = async () => ({ raids: await db.raid.findMany({ orderBy: { id: 'asc' } }), cores: await db.raidCore.findMany({ orderBy: { raidId: 'asc' } }), jobs: await db.outboxJob.findMany() });
+  beforeAll(async () => {
+    const started = await startTestDatabase('raid_edit_pair_test'); container = started.container;
+    pool = new Pool({ connectionString: `postgresql://worker:worker@${started.binding}/raid_edit_pair_test` });
+    for (const folder of readdirSync('prisma/migrations').filter((f) => /^\d/.test(f)).sort()) await pool.query(readFileSync(`prisma/migrations/${folder}/migration.sql`, 'utf8'));
+    db = new PrismaClient({ adapter: new PrismaPg(pool) }); state.db = db;
+  }, 120_000);
+  afterAll(async () => { await db?.$disconnect(); await pool?.end(); if (container) execFileSync('docker', ['stop', container], { timeout: 120_000 }); });
+  beforeEach(async () => {
+    state.role = 'officer';
+    await pool.query('TRUNCATE "User", "Raid", "RaidTemplate", "OutboxJob" CASCADE');
+    await db.raidTemplate.create({ data: { id: 'tier', name: 'Onyxia', short: 'ONY', size: 10, requirements: form.requirements } });
+    for (const id of ['member', 'other']) {
+      await db.user.create({ data: { id, discordId: id, discordName: id, role: 'MEMBER', rank: 'RAIDER', inGuild: true } });
+      await db.character.create({ data: { id, userId: id, name: `${id} Sample`, isMain: true, raidRole: 'TANK', class: 'WARRIOR', spec: 'Sample' } });
+    }
+    for (const [id, startsAt] of [['z-first', first], ['a-follow', second]] as const) await db.raid.create({ data: { id, templateId: 'tier', name: `Onyxia — ${id === 'z-first' ? 'Tue Jun 2' : 'Thu Jun 4'}`, startsAt, durationMin: 180, locksAt: new Date(startsAt.getTime() - 120 * 60_000), lockInHours: 24, requirements: form.requirements, discordThreadId: `${id}-thread`, ...(id === 'a-follow' && { firstNightId: 'z-first' }) } });
+  });
+
+  const changes = [
+    ['titleAddition', 'Progression', 'titleAddition', 'Progression'],
+    ['durationMin', 240, 'durationMin', 240],
+    ['requirements', { tank: 2, healer: 1, dps: 7 }, 'requirements', { tank: 2, healer: 1, dps: 7 }],
+    ['notes', 'Bring flasks.', 'notes', 'Bring flasks.'],
+    ['reservesAllowed', false, 'reservesAllowed', false],
+    ['closeBeforeStart', false, 'locksAt', second],
+    ['lockInHours', 36, 'lockInHours', 36],
+    ['core', ['member'], 'core', ['member']],
+  ] as const;
+  for (const scope of ['both', 'this']) it.each(changes)(`%s uses the ${scope} scope`, async (key, value, storedKey, expected) => {
+    const before = await raid('a-follow');
+    const res = await patch({ [key]: value, scope }); expect(res.status).toBe(200);
+    const reply = await res.json();
+    expect(reply).toMatchObject({ id: 'z-first', warnings: [], results: scope === 'both' ? [{ raidId: 'z-first', outcome: 'saved', reason: null, message: null }, { raidId: 'a-follow', outcome: 'saved', reason: null, message: null }] : [{ raidId: 'z-first', outcome: 'saved' }] });
+    if (storedKey === 'core') {
+      expect((await db.raidCore.findMany({ where: { raidId: 'a-follow' } })).map((c) => c.characterId)).toEqual(scope === 'both' ? expected : []);
+      expect((await db.raidCore.findMany({ where: { raidId: 'z-first' } })).map((c) => c.characterId)).toEqual(expected);
+    } else {
+      expect((await raid('a-follow'))[storedKey]).toEqual(scope === 'both' ? expected : before[storedKey]);
+      expect((await raid())[storedKey]).toEqual(storedKey === 'locksAt' ? first : expected);
+    }
+    const jobs = await db.outboxJob.findMany({ where: { type: 'raid.update' } });
+    expect(new Set(jobs.map((j) => (j.payload as { raidId: string }).raidId))).toEqual(new Set(['z-first', 'a-follow']));
+  });
+
+  it.each(changes)('a changed %s without scope refuses the entire save', async (key, value) => {
+    const before = await snapshot(); const res = await patch({ [key]: value });
+    expect(res.status).toBe(400); expect(await res.json()).toEqual({ error: 'Choose whether to change both nights or this night only.' }); expect(await snapshot()).toEqual(before);
+  });
+  it('keeps a different untouched list, notes and lock-in on the partner', async () => {
+    await db.raidCore.create({ data: { raidId: 'a-follow', userId: 'other', characterId: 'other' } });
+    await db.raid.update({ where: { id: 'a-follow' }, data: { notes: 'Different', lockInHours: 48 } });
+    expect((await patch({ titleAddition: 'Progression', scope: 'both' })).status).toBe(200);
+    expect(await raid('a-follow')).toMatchObject({ notes: 'Different', lockInHours: 48 });
+    expect(await db.raidCore.findMany()).toMatchObject([{ raidId: 'a-follow', characterId: 'other' }]);
+  });
+  it('no shared change keeps today’s reply even with a scope; date changes only this night', async () => {
+    const res = await patch({ date: '2099-06-03', scope: 'both' }); expect(res.status).toBe(200);
+    expect(Object.keys(await res.json()).sort()).toEqual(['id', 'name', 'startsAt', 'warnings']);
+    expect((await raid()).startsAt).toEqual(new Date('2099-06-04T03:00:00Z')); expect((await raid('a-follow')).startsAt).toEqual(second);
+  });
+  it('a repeated unchanged save returns the old reply and queues nothing', async () => {
+    expect((await patch()).status).toBe(200); expect(await db.outboxJob.count()).toBe(0);
+  });
+  it('both changes length on both before checking order, and refuses everything on overlap', async () => {
+    await db.raid.update({ where: { id: 'a-follow' }, data: { startsAt: new Date(first.getTime() + 210 * 60_000) } });
+    const before = await snapshot(); const res = await patch({ durationMin: 240, scope: 'both' });
+    expect(res.status).toBe(400); expect((await res.json()).error).toContain('This night has to end before the follow-up night starts'); expect(await snapshot()).toEqual(before);
+  });
+  it('refuses a follow-up move before the first ends, including equality', async () => {
+    const before = await snapshot(); const res = await patch({ date: '2099-06-02', time: '23:00' }, 'a-follow');
+    expect(res.status).toBe(400); expect(await res.json()).toEqual({ error: 'The follow-up night has to start after the first night ends (11:00 PM guild time).' }); expect(await snapshot()).toEqual(before);
+  });
+  it('refuses crossing the weekly reset, names it, and rolls back all shared changes', async () => {
+    const before = await snapshot(); const res = await patch({ date: '2099-06-09', notes: 'Changed', scope: 'both' }, 'a-follow');
+    expect(res.status).toBe(400); expect(await res.json()).toEqual({ error: 'Both nights have to be in the same raid week. Raids reset Tuesday, Jun 9 at 7:00 AM guild time.' }); expect(await snapshot()).toEqual(before);
+  });
+  it('does not recheck a legacy pair’s week for a title or duration-only change', async () => {
+    await db.raid.update({ where: { id: 'a-follow' }, data: { startsAt: new Date('2099-06-10T03:00Z') } });
+    expect((await patch({ titleAddition: 'Progression', durationMin: 240, scope: 'both' })).status).toBe(200);
+  });
+  it('allows a within-week move across daylight saving', async () => {
+    await db.raid.update({ where: { id: 'z-first' }, data: { startsAt: new Date('2099-03-07T04:00Z'), locksAt: new Date('2099-03-07T02:00Z') } });
+    await db.raid.update({ where: { id: 'a-follow' }, data: { startsAt: new Date('2099-03-08T04:00Z'), locksAt: new Date('2099-03-08T02:00Z') } });
+    const res = await patch({ date: '2099-03-08' }, 'a-follow'); expect(res.status).toBe(200); expect((await raid('a-follow')).startsAt).toEqual(new Date('2099-03-09T03:00Z'));
+  });
+  it.each(['cancelled', 'ended'])('skips the %s partner with its sentence and saves the requested night', async (closed) => {
+    await db.raid.update({ where: { id: 'z-first' }, data: closed === 'cancelled' ? { cancelledAt: new Date(), status: 'CANCELLED' } : { startsAt: new Date('2000-01-01'), status: 'DONE' } });
+    const before = await raid(); const res = await patch({ date: '2099-06-04', notes: 'Changed', scope: 'both' }, 'a-follow');
+    expect(res.status).toBe(200); expect(await res.json()).toMatchObject({ id: 'a-follow', results: [{ raidId: 'z-first', outcome: 'skipped', reason: 'closed', message: expect.stringMatching(/wasn't changed: (it was cancelled while you were editing|it has ended)\./), warnings: [] }, { raidId: 'a-follow', outcome: 'saved' }] }); expect(await raid()).toEqual(before);
+  });
+  it('can skip the requested closed night and still save the other', async () => {
+    await db.raid.update({ where: { id: 'z-first' }, data: { cancelledAt: new Date() } });
+    const res = await patch({ notes: 'Changed', scope: 'both' }); expect(res.status).toBe(200); expect(await res.json()).toMatchObject({ results: [{ outcome: 'skipped', reason: 'closed' }, { outcome: 'saved' }] });
+  });
+  it('a partner’s own lock-in refusal skips it rather than changing the single-night rules', async () => {
+    await db.raid.update({ where: { id: 'a-follow' }, data: { locksAt: new Date(second.getTime() - 36 * 3600_000), lockInHours: 48 } });
+    const res = await patch({ lockInHours: 30, scope: 'both' }); expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ results: [{ outcome: 'saved' }, { outcome: 'skipped', reason: 'refused', message: expect.stringContaining("lock-in can't be later") }] }); expect((await raid('a-follow')).lockInHours).toBe(48);
+  });
+  it('copies a changed core list, with each night’s own warnings', async () => {
+    await db.raidCore.create({ data: { raidId: 'a-follow', userId: 'other', characterId: 'other' } });
+    await db.signup.create({ data: { raidId: 'a-follow', userId: 'member', characterId: 'member', response: 'ABSENT', source: 'WEB' } });
+    const res = await patch({ core: ['member'], scope: 'both' }); expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ warnings: [], results: [{ warnings: [] }, { warnings: [{ kind: 'declined', characterId: 'member' }] }] });
+    expect((await db.raidCore.findMany({ orderBy: { raidId: 'asc' } })).map((c) => c.characterId)).toEqual(['member', 'member']);
+  });
+  it('an unchanged partner field is reported unchanged, and results stay in start order from the follow-up', async () => {
+    await db.raid.update({ where: { id: 'z-first' }, data: { notes: 'Changed' } });
+    const res = await patch({ date: '2099-06-04', notes: 'Changed', scope: 'both' }, 'a-follow');
+    expect(await res.json()).toMatchObject({ id: 'a-follow', results: [{ raidId: 'z-first', outcome: 'unchanged' }, { raidId: 'a-follow', outcome: 'saved' }] });
+  });
+  it('unlinked edits keep today’s reply; both on an unlinked raid refuses without saving', async () => {
+    await db.raid.update({ where: { id: 'a-follow' }, data: { firstNightId: null } });
+    const before = await snapshot(); const res = await patch({ notes: 'Changed', scope: 'both' }); expect(res.status).toBe(400); expect(await res.json()).toEqual({ error: NO_LONGER_LINKED }); expect(await snapshot()).toEqual(before);
+    const single = await patch({ notes: 'Changed' }); expect(single.status).toBe(200); expect(Object.keys(await single.json()).sort()).toEqual(['id', 'name', 'startsAt', 'warnings']);
+  });
+  it('keeps single-night validation status if the link disappeared before a this-only edit', async () => {
+    await db.raid.update({ where: { id: 'a-follow' }, data: { firstNightId: null } });
+    const before = await snapshot();
+    const res = await editLinkedNights('z-first', { ...form, scope: 'this', core: ['member'], lockInHours: 1 });
+    expect(res).toEqual({ status: 400, body: { error: "Lock-in can't be later than sign-ups close, 2 hours before the start. Use 2 hours or more." } });
+    expect(await snapshot()).toEqual(before);
+    await db.raid.update({ where: { id: 'z-first' }, data: { startsAt: new Date('2000-01-01'), cancelledAt: new Date() } });
+    expect(await editLinkedNights('z-first', { ...form, scope: 'this' })).toEqual({ status: 409, body: { error: 'This raid has already happened.' } });
+  });
+  it('rechecks the link after waiting for both slot locks', async () => {
+    let pending: ReturnType<typeof editLinkedNights> | undefined;
+    await db.$transaction(async (tx) => {
+      await lockRaidSlots(tx, 'a-follow');
+      await tx.raid.update({ where: { id: 'a-follow' }, data: { firstNightId: null } });
+      pending = editLinkedNights('z-first', { ...form, notes: 'Changed', scope: 'both' });
+      let waiting = false;
+      for (let attempt = 0; attempt < 100; attempt++) {
+        const locks = await pool.query(`SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND objid = hashtext('a-follow')::oid`);
+        if (locks.rowCount) { waiting = true; break; }
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(waiting).toBe(true);
+    });
+    expect(await pending).toEqual({ status: 400, body: { error: NO_LONGER_LINKED } }); expect((await raid()).notes).toBeNull();
+  });
+  it('opposite-end core edits finish without deadlock and leave one complete list on both nights', async () => {
+    const responses = await Promise.all([patch({ core: ['member'], scope: 'both' }), patch({ date: '2099-06-04', core: ['other'], scope: 'both' }, 'a-follow')]);
+    expect(responses.map((r) => r.status)).toEqual([200, 200]);
+    const lists = await db.raidCore.findMany({ orderBy: { raidId: 'asc' } }); expect(lists).toHaveLength(2); expect(lists[0].characterId).toBe(lists[1].characterId);
+  });
+  it('respects officer authorization before any paired write', async () => {
+    state.role = 'member'; const before = await snapshot(); expect((await patch({ notes: 'Changed', scope: 'both' })).status).toBe(403); expect(await snapshot()).toEqual(before);
+  });
+});
