@@ -6,10 +6,11 @@
  *     --zone 16597 (--from 278200 --to 278210 | --candidates ids.json) [--out prisma/loot-data/x.json]
  *
  * --candidates is a JSON list of ids or { id, name }; named candidates skip the tooltip request.
+ * Output must be a new file; use --out for trial scans rather than replacing a checked inventory.
  * Every request is one at a time, WOWHEAD_GAP_MS apart across both endpoints. A 403, any other bad
  * answer or a network failure stops the run before anything is written.
  */
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { allItemIds, parseForeverDungeon, type ParsedTable } from '@/lib/loot-import';
@@ -98,7 +99,7 @@ export async function findAdditions(
   const unplaced: Unplaced[] = [];
   let checked = 0;
   const levels: Record<number, number | null> = {};
-  for (const c of candidates.filter((c) => !have.has(c.id))) {
+  for (const c of candidates) {
     if (have.has(c.id)) continue;
     have.add(c.id);
     let name = c.name;
@@ -140,6 +141,11 @@ export function safeOutPath(out: string, cwd = process.cwd()): string {
   return full;
 }
 
+/** Never replace a checked inventory with the results of a partial trial scan. */
+export function writeNewInventory(out: string, file: Result['file']) {
+  writeFileSync(out, JSON.stringify(file, null, 2) + '\n', { flag: 'wx' });
+}
+
 async function main() {
   const { values } = parseArgs({ options: { slug: { type: 'string' }, page: { type: 'string' }, zone: { type: 'string' }, from: { type: 'string' }, to: { type: 'string' }, candidates: { type: 'string' }, out: { type: 'string' } } });
   const { slug, page, zone } = values;
@@ -149,8 +155,9 @@ async function main() {
   if (!values.candidates === !(values.from && values.to)) throw new Error('Pass --candidates <file> or both --from and --to.');
   const candidates = values.candidates ? parseCandidates(JSON.parse(readFileSync(values.candidates, 'utf8'))) : rangeCandidates(Number(values.from), Number(values.to));
   const out = safeOutPath(values.out ?? `prisma/loot-data/${slug}-wowhead-additions.json`);
+  if (existsSync(out)) throw new Error('Output already exists. Use --out with a new filename for this scan.');
   const { file, checked, levels } = await findAdditions({ page: parseForeverDungeon(readFileSync(page, 'utf8')), zone: Number(zone), candidates, map, fetcher: pacedFetcher() });
-  writeFileSync(out, JSON.stringify(file, null, 2) + '\n');
+  writeNewInventory(out, file);
   console.log(`Searched ${checked} items; wrote ${out}. Tooltip item levels: ${JSON.stringify(levels)}`);
 }
 

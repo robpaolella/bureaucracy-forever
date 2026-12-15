@@ -1,8 +1,10 @@
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { parseIdsFile } from '@/lib/loot-import';
 import { parseTooltipJson, WOWHEAD_GAP_MS } from '@/lib/wowhead';
-import { BlockedError, findAdditions, pacedFetcher, parseCandidates, parseSearchItems, placeDrop, rangeCandidates, safeOutPath, searchUrl, tooltipItemLevel, type BossMap } from './wowhead-additions';
+import { BlockedError, findAdditions, pacedFetcher, parseCandidates, parseSearchItems, placeDrop, rangeCandidates, safeOutPath, searchUrl, tooltipItemLevel, writeNewInventory, type BossMap } from './wowhead-additions';
 import bossMaps from './loot-data/wowhead-boss-map.json';
 
 const fixture = (name: string) => readFileSync(`lib/__fixtures__/foreverchanges/${name}`, 'utf8');
@@ -139,6 +141,16 @@ describe('pacedFetcher', () => {
 });
 
 describe('inputs', () => {
+  it('never overwrites an inventory with a partial scan', () => {
+    const dir = mkdtempSync(join(tmpdir(), '859-inventory-'));
+    try {
+      const path = join(dir, 'inventory.json');
+      const file = { bosses: [{ name: 'Boss', items: [1, 2] }] };
+      writeNewInventory(path, file);
+      expect(() => writeNewInventory(path, { bosses: [{ name: 'Boss', items: [1] }] })).toThrow();
+      expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual(file);
+    } finally { rmSync(dir, { recursive: true }); }
+  });
   it('parses candidates and ranges, rejecting bad ones', () => {
     expect(parseCandidates([5, { id: 6, name: 'Six' }])).toEqual([{ id: 5 }, { id: 6, name: 'Six' }]);
     expect(() => parseCandidates([{ id: 'x' }])).toThrow(/Bad candidate/);

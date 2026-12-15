@@ -22,9 +22,14 @@ describe('Wowhead additions', () => {
     const original = structuredClone(page);
     const { table, unplaced } = mergeWowheadAdditions(page, { bosses: [{ name: 'Boss', items: [3, 4] }, { name: 'Trash', trash: true, items: [1, 5] }, { name: 'Absent', items: [6] }], unplaced: [{ id: 7, name: 'Seven', wowheadBoss: 'Unknown' }] });
     expect(table.bosses).toEqual([{ name: 'Boss', isTrash: false, itemIds: [2, 1, 4] }, { name: 'Rubbish', isTrash: true, itemIds: [3, 5] }]);
-    expect(unplaced).toEqual([{ id: 7, name: 'Seven', wowheadBoss: 'Unknown' }, { id: 6, name: 'Name not on file', wowheadBoss: 'Absent' }]);
+    expect(unplaced).toEqual([{ id: 6, name: 'Name not on file', wowheadBoss: 'Absent' }, { id: 7, name: 'Seven', wowheadBoss: 'Unknown' }]);
     expect(page).toEqual(original);
     expect(parseIdsFile(toIdsFile(table))).toEqual(table);
+  });
+  it('suppresses stale, duplicate and successfully placed unplaced entries', () => {
+    const result = withWowheadAdditions(page, 'test', { test: { bosses: [{ name: 'Boss', items: [4] }], unplaced: [2, 4, 7, 7].map((id) => ({ id, name: 'Drop', wowheadBoss: 'Unknown' })) } });
+    expect(result.notes?.[0].match(/7 — Drop/g)).toHaveLength(1);
+    expect(result.notes?.[0]).not.toMatch(/[24] — Drop/);
   });
   it('returns an unchanged page and plain note when absent or malformed, without partial additions', () => {
     expect(withWowheadAdditions(page, 'unknown').table).toBe(page);

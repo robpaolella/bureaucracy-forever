@@ -12,9 +12,9 @@ export function mergeWowheadAdditions(table: ParsedTable, file: unknown): { tabl
   if (raw !== undefined && (!Array.isArray(raw) || !raw.every((entry) => entry && Number.isSafeInteger(entry.id) && entry.id > 0 && typeof entry.name === 'string' && typeof entry.wowheadBoss === 'string'))) {
     throw new Error('Invalid unplaced drops.');
   }
-  const unplaced: UnplacedDrop[] = [...(raw as UnplacedDrop[] | undefined ?? [])];
   const bosses = table.bosses.map((boss) => ({ ...boss, itemIds: [...boss.itemIds] }));
   const seen = new Set(allItemIds(table));
+  const unplaced: UnplacedDrop[] = [];
   for (const addition of additions.bosses) {
     const target = bosses.find((boss) => addition.isTrash ? boss.isTrash : !boss.isTrash && boss.name === addition.name);
     for (const id of addition.itemIds) {
@@ -23,6 +23,11 @@ export function mergeWowheadAdditions(table: ParsedTable, file: unknown): { tabl
       if (target) target.itemIds.push(id);
       else unplaced.push({ id, name: 'Name not on file', wowheadBoss: addition.name });
     }
+  }
+  for (const drop of raw as UnplacedDrop[] | undefined ?? []) {
+    if (seen.has(drop.id)) continue;
+    seen.add(drop.id);
+    unplaced.push(drop);
   }
   return { table: { ...table, bosses }, unplaced };
 }
