@@ -2034,7 +2034,8 @@ are in §13 Rendering, so the contract reads in one place.
    stand-by; we'll message you if a slot opens." (site only: Discord has no line before an answer).
    **Changed (868):** on a raid with stand-by off, someone with no core entry and no Accept or
    Tentative there sees the pill **Core list only** and "This raid is core list only. Ask an
-   officer if you'd like to join." instead, whether or not slots are left, and never the stand-by invite.
+   officer if you'd like to join." instead, whether or not slots are left, and never the stand-by invite, and the
+   Stand-by card's line says nobody moves onto the roster unless an officer moves them.
    The role groups show each role's slots, filled and open ("Healer 12 of 12 slots", "· 2 open"),
    with core characters tagged **Core** for everyone and core slots that haven't answered shown as
    "Not answered", and members who haven't answered and aren't core not listed at all (**changed (731):** there is no No response

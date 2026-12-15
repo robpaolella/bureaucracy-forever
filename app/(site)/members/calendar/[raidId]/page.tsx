@@ -324,7 +324,7 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
           </div>
           <div className="order-1 flex flex-col gap-6 md:order-2">
             <RaidSummary accepted={accepted} tentative={tentative} coreUnanswered={lockedIn ? 0 : coreUnanswered} classes={classes} requirements={requirements} standby={standby.length} split={sourceSplit(answered)} notes={raid.notes} cancelled={card.cancelled} status={raid.status} locksAt={raid.locksAt.toISOString()} core={raid.core.length > 0} lockedIn={raid.lockedInAt !== null} lockInAt={lockInAt(raid).toISOString()} over={over} />
-            <StandbyCard raidId={raid.id} rows={standby} showOrder={plannerAccess} officer={plannerAccess && !past && !card.cancelled} me={mine?.userId} remove={remove} linked={card.linked} startsAt={card.startsAt} />
+            <StandbyCard raidId={raid.id} rows={standby} showOrder={plannerAccess} officer={plannerAccess && !past && !card.cancelled} me={mine?.userId} remove={remove} linked={card.linked} startsAt={card.startsAt} standbyAllowed={raid.standbyAllowed} />
           </div>
         </div>
         </ManageSignupsProvider>

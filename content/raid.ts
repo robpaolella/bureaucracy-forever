@@ -133,6 +133,9 @@ export const STANDBY = {
   heading: 'Stand-by',
   ledeMember: 'Signed up but not in a slot. Members who accepted move onto the roster automatically when a slot opens, and get a message. Tentative members stay on stand-by until they accept.',
   ledeOfficer: 'Signed up but not in a slot, in line order for each role. The first Accept moves in when a slot opens; officers move Tentatives and socials.',
+  /** Stand-by off (SYNC-SPEC §7): nothing fills, so the ledes don't promise a move. */
+  ledeOffMember: 'Signed up but not in a slot. This raid is core list only, so nobody moves onto the roster unless an officer moves them.',
+  ledeOffOfficer: 'Signed up but not in a slot, in line order for each role. Stand-by is off for this raid: nobody moves in when a slot opens, so officers move people in.',
   empty: 'Nobody on stand-by.',
   social: 'Social',
   place: (n: number) => `Place ${n}`,
