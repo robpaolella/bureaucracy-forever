@@ -137,12 +137,55 @@ describe.skipIf(process.env.RAID_VIEW_INTEGRATION !== '1')('GET /api/bot/raids/:
     expect(await viewer('r-unsigned')).toBeNull();
   });
 
+  it('sends the other linked night and bothOpen without a viewer', async () => {
+    const first = new Date('2099-08-01T20:00:00Z'), followUp = new Date('2099-08-02T20:00:00Z');
+    await client.raid.create({ data: { id: 'linked-first', name: 'Linked first', templateId: 't-table', startsAt: first, locksAt: first, requirements: {} } });
+    await client.raid.create({ data: { id: 'linked-follow', name: 'Linked follow-up', templateId: 't-table', startsAt: followUp, locksAt: followUp, firstNightId: 'linked-first', requirements: {} } });
+    const read = async (id: string) => (await GET(new Request(`http://localhost/api/bot/raids/${id}`, { headers: { authorization: `Bearer ${SECRET}` } }), { params: Promise.resolve({ id }) })).json();
+    expect((await read('linked-first')).linked).toEqual({ id: 'linked-follow', name: 'Linked follow-up', startsAt: followUp.toISOString(), night: 'first', bothOpen: true });
+    expect((await read('linked-follow')).linked).toEqual({ id: 'linked-first', name: 'Linked first', startsAt: first.toISOString(), night: 'follow_up', bothOpen: true });
+    await client.raid.update({ where: { id: 'linked-follow' }, data: { cancelledAt: new Date() } });
+    expect((await read('linked-first')).linked).toMatchObject({ bothOpen: false });
+  });
+
   const answer = (id: string, body: object = {}, key?: string, bench = false) => (bench ? BENCH : POST)(new Request(`http://localhost/api/bot/raids/${id}/${bench ? 'bench' : 'respond'}`, {
     method: 'POST', headers: { authorization: `Bearer ${SECRET}`, ...(key ? { 'Idempotency-Key': key } : {}) },
     body: JSON.stringify({ discordId: ME, response: 'ACCEPT', ...body }),
   }), { params: Promise.resolve({ id }) });
   const saved = (raidId: string) => client.signup.findUniqueOrThrow({ where: { raidId_userId: { raidId, userId: 'u1' } } });
   const fresh = (id: string) => client.raid.create({ data: { id, name: id, templateId: 't-table', startsAt: new Date('2099-06-01'), locksAt: new Date('2099-06-01'), requirements: { tank: 5, healer: 5, dps: 5 }, discordThreadId: `${id}-thread` } });
+
+  it('answers linked nights atomically and replays the complete per-night reply', async () => {
+    await fresh('pair-first');
+    await client.raid.create({ data: { id: 'pair-follow', name: 'pair-follow', templateId: 't-table', startsAt: new Date('2099-06-02'), locksAt: new Date('2099-06-02'), firstNightId: 'pair-first', requirements: { tank: 5, healer: 5, dps: 5 }, discordThreadId: 'pair-follow-thread' } });
+    const first = await answer('pair-first', { bothNights: true }, 'pair-answer');
+    expect(first.status).toBe(200);
+    const body = await first.json();
+    expect(body.results).toHaveLength(2);
+    expect(body.results).toEqual(expect.arrayContaining([expect.objectContaining({ raidId: 'pair-first', outcome: 'saved' }), expect.objectContaining({ raidId: 'pair-follow', outcome: 'saved' })]));
+    const before = await client.signup.findMany({ where: { raidId: { in: ['pair-first', 'pair-follow'] } }, orderBy: { raidId: 'asc' } });
+    const replay = await answer('pair-first', { bothNights: true }, 'pair-answer');
+    expect(replay.headers.get('Idempotent-Replay')).toBe('true');
+    expect(await replay.json()).toEqual(body);
+    expect(await client.signup.findMany({ where: { raidId: { in: ['pair-first', 'pair-follow'] } }, orderBy: { raidId: 'asc' } })).toEqual(before);
+  });
+
+  it('rolls back both nights and releases the idempotency key when storing the pair reply fails', async () => {
+    await fresh('hook-first');
+    await client.raid.create({ data: { id: 'hook-follow', name: 'hook-follow', templateId: 't-table', startsAt: new Date('2099-06-02'), locksAt: new Date('2099-06-02'), firstNightId: 'hook-first', requirements: { tank: 5, healer: 5, dps: 5 }, discordThreadId: 'hook-follow-thread' } });
+    await pool.query(`CREATE SEQUENCE bot_reply_failure; CREATE FUNCTION fail_first_bot_reply() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+      IF NEW.key = 'pair-hook-failure' AND nextval('bot_reply_failure') = 1 THEN RAISE EXCEPTION 'reply storage failure'; END IF;
+      RETURN NEW;
+    END $$; CREATE TRIGGER fail_first_bot_reply BEFORE UPDATE ON "BotRequest" FOR EACH ROW EXECUTE FUNCTION fail_first_bot_reply()`);
+    try {
+      await expect(answer('hook-first', { bothNights: true }, 'pair-hook-failure')).rejects.toThrow('reply storage failure');
+      expect(await client.signup.count({ where: { raidId: { in: ['hook-first', 'hook-follow'] } } })).toBe(0);
+      expect(await client.botRequest.count({ where: { key: 'pair-hook-failure' } })).toBe(0);
+      expect((await answer('hook-first', { bothNights: true }, 'pair-hook-failure')).status).toBe(200);
+    } finally {
+      await pool.query('DROP TRIGGER fail_first_bot_reply ON "BotRequest"; DROP FUNCTION fail_first_bot_reply(); DROP SEQUENCE bot_reply_failure');
+    }
+  });
 
   it('creates with the main, preserves a saved choice when omitted, and exposes alts only to their viewer', async () => {
     await fresh('choice');

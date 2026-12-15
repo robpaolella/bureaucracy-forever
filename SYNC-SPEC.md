@@ -164,7 +164,7 @@ model Raid {
   series            RaidSeries?   @relation(fields: [seriesId], references: [id], onDelete: SetNull)
   firstNightId      String?   @unique          // new (810): only the follow-up points to the first night
   firstNight        Raid?     @relation("LinkedNights", fields: [firstNightId], references: [id], onDelete: SetNull)
-  followUpNight     Raid?     @relation("LinkedNights")
+  followUp          Raid?     @relation("LinkedNights")
   detached          Boolean   @default(false)  // edited individually; series edits skip it
   status            RaidStatus @default(SCHEDULED)
   locksAt           DateTime

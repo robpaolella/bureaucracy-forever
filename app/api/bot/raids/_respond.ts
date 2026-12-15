@@ -1,12 +1,41 @@
 import { db } from '@/lib/db';
 import { answerSignup } from '@/lib/character-switch';
-import { reply, type Reply } from '@/lib/idempotency';
+import { reply, type Complete, type Reply } from '@/lib/idempotency';
 import { loadRaidView } from '@/lib/raid-view';
 import { isRaidResponse, type RaidResponse } from '@/lib/raids';
-import { decideRespond, type Actor } from '@/lib/signup-rules';
+import { decideRespond, REASONS, type Actor } from '@/lib/signup-rules';
+import { answerBothNights, type BothNightsResult } from '@/lib/signup-both-nights';
 import { userByDiscordId } from '../_lib';
 
 const RESPONSE_ENUM = { accept: 'ACCEPT', tentative: 'TENTATIVE', absent: 'ABSENT' } as const;
+
+function bothNightsReply(result: BothNightsResult): Reply {
+  switch (result.kind) {
+    case 'not_found': return reply(404, { error: 'No such raid.' });
+    case 'not_linked': return reply(409, { reason: 'These raids are no longer linked. Answer for this night on its raid post.' });
+    case 'needs_confirm': return reply(409, { reason: result.reason, needsConfirm: true, ...(result.overlap ? { overlap: true } : {}) });
+    case 'refused': return reply(409, { reason: result.reason });
+    case 'results': return reply(200, { results: result.results.map((night) => ({
+      raidId: night.raidId, name: night.name, startsAt: night.startsAt, outcome: night.outcome,
+      reason: night.reason, message: night.message, place: night.place, placement: night.placement,
+      removedReserves: night.removedReserves,
+    })) });
+  }
+}
+
+/** Answer both linked nights for the clicking member, storing the mapped reply in the helper transaction. */
+export async function applyDiscordBothNightsAnswer(raidId: string, discordId: string, confirmed: boolean, complete: Complete): Promise<Reply> {
+  const user = await userByDiscordId(discordId);
+  if (!user) return reply(404, { reason: "You're not on the site yet. Log in at the site once with Discord, then try again." });
+  const actor: Actor = { role: user.role.toLowerCase() as Actor['role'] };
+  // The pair helper treats ordinary per-night refusals as skipped results. Social members
+  // retain the single-answer surface's immediate 403 and wording instead.
+  if (actor.role === 'social') return reply(403, { reason: REASONS.social });
+  return answerBothNights({
+    raidId, userId: user.id, actor, response: 'accept', source: 'DISCORD', confirmed,
+    complete: async (tx, result) => { await complete(tx, bothNightsReply(result)); },
+  }).then(bothNightsReply);
+}
 
 /** ACCEPT / TENTATIVE / ABSENT in either case, or the bot's DECLINE alias. */
 export function parseResponse(v: unknown): RaidResponse | null {
