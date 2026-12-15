@@ -1215,7 +1215,7 @@ https://github.com/robpaolella/bureaucracy-forever/issues/713.
   role keeps it.
 - A rank change moves the member between the raider and social groups without changing
   `queuedAt`.
-- Members see who is on stand-by but not the order; officers see the order. The order rule is
+- Members see who is on stand-by but not the order; officers and Raid Leads see the order. The order rule is
   never explained to members, in any reply or message.
 
 **When a slot opens** (decisions 9–11, 16, 20, findings 2 and 10)
@@ -1832,7 +1832,7 @@ closing line and is archived when the raid is cancelled or finishes.
   so nothing is lost.
 - **Mentions.** `@Officer` is a ping of `ROLE_OFFICER_ID` (allowed mentions limited to that
   role; unset: no ping and a logged warning), sent only when `mentionOfficers` is true. The site
-  sets it: on a lock-in summary that lists something only an officer can settle (a free slot
+  sets it: on a lock-in summary that lists something only an officer or Raid Lead can settle (a free slot
   with only Tentatives or socials waiting, a core member still Tentative, a role over its
   number); on every `slot_free` post; and on a `core_slot` post only when the slot is left open
   after lock-in. Members are named by character, never mentioned; an entry with no character
