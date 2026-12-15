@@ -1,0 +1,13 @@
+{
+  "hyjal-summit": {
+    "bosses": {
+      "Bandalar, Summit Guardian": "Bandalar",
+      "Kathris": "Kathris the Haunted",
+      "Vaelorian": "Time-Lost Battalion",
+      "Lady Starsong": "Council of Thorns",
+      "Mave Whisperwind": "Council of Thorns",
+      "Valdrus Blackthorne": "The Wild King"
+    },
+    "trashIds": [278520, 279513, 279515, 279517, 279518, 279519]
+  }
+}

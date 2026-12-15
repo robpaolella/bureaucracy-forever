@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { fetchForeverPage, isForeverSlug } from '@/lib/foreverchanges';
 import { listForeverDungeons, listForeverRaids, mergeForeverPlaces, parseForeverDungeon, type ForeverPlace } from '@/lib/loot-import';
+import { withWowheadAdditions } from '@/lib/loot-wowhead-additions';
 import { toIdsFile } from '@/lib/loot-load-client';
 import { requireLootOfficer } from '../../_loot';
 import { jsonBody, NO_STORE } from '../../_officer';
@@ -55,8 +56,8 @@ export async function POST(request: Request) {
   const page = await fetchForeverPage(`/${place.section}/${place.slug}`);
   if (!page.ok) return pageFailure(page.reason);
   try {
-    const table = parseForeverDungeon(page.html);
-    return NextResponse.json({ source: 'FOREVER', name: `foreverchanges.pro: ${place.name}`, file: toIdsFile(table) }, { headers: NO_STORE });
+    const { table, notes } = withWowheadAdditions(parseForeverDungeon(page.html), place.slug);
+    return NextResponse.json({ source: 'FOREVER', name: `foreverchanges.pro: ${place.name}`, file: toIdsFile(table), ...(notes && { notes }) }, { headers: NO_STORE });
   } catch (error) {
     return fail(`${place.name} on foreverchanges.pro couldn’t be read: ${(error as Error).message} ${FALLBACK}`, 422);
   }

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { allItemIds, parseIdsFile } from '@/lib/loot-import';
 import { FOREVERCHANGES_MAX_BYTES } from '@/lib/foreverchanges';
 
 const session = vi.hoisted(() => ({ role: 'officer' as string | null }));
@@ -60,6 +61,19 @@ describe('foreverchanges route', () => {
     expect(body.file.bosses.map((b: { name: string }) => b.name)).toContain('Trash');
     expect(body.file.bosses[0]).toMatchObject({ name: 'Rhahk\'Zor', trash: false });
     expect(fetcher.mock.calls.map(([url]) => String(url))).toEqual(['https://foreverchanges.pro/dungeons', 'https://foreverchanges.pro/raids', 'https://foreverchanges.pro/dungeons/the-deadmines']);
+  });
+
+  it('merges Hyjal’s static additions, omits empty notes and never calls Wowhead', async () => {
+    pages['/raids/hyjal-summit'] = fixture('hyjal-summit');
+    const body = await (await post({ slug: 'hyjal-summit' })).json();
+    expect(allItemIds(parseIdsFile(body.file))).toHaveLength(191);
+    expect(body).not.toHaveProperty('notes');
+    expect(fetcher.mock.calls.map(([url]) => String(url)).sort()).toEqual(['https://foreverchanges.pro/dungeons', 'https://foreverchanges.pro/raids', 'https://foreverchanges.pro/raids/hyjal-summit']);
+  });
+
+  it('explains when extra drops are not on file', async () => {
+    const body = await (await post({ slug: 'the-deadmines' })).json();
+    expect(body.notes).toEqual(['Wowhead’s extra drops aren’t on file for this dungeon or raid. This import includes only foreverchanges.pro’s items.']);
   });
 
   it('only fetches dungeons that are on the index', async () => {

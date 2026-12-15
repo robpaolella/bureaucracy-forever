@@ -56,6 +56,26 @@ const toPreview = async (result = ready()) => {
   await render(); await choose(); await click('Preview');
 };
 
+describe('import notes', () => {
+  it.each([false, true])('shows notes in the existing warning panel above the summary (nothing=%s)', async (nothing) => {
+    const notes = ['These drops couldn’t be placed: 8 — Eight (Wowhead: Elsewhere). Add them to the right boss after loading this table.', 'Wowhead’s extra drops aren’t on file for this dungeon or raid. This import includes only foreverchanges.pro’s items.'];
+    client.fetchForeverTable.mockResolvedValue({ kind: 'ok', source: 'FOREVER', value: { ...loadFile, notes } });
+    client.previewLoadTable.mockResolvedValue(ready([], nothing ? 0 : 4));
+    await render();
+    await act(async () => host.querySelector<HTMLInputElement>('input[value="forever"]')!.click());
+    await click('Preview');
+    for (const note of notes) {
+      const span = [...host.querySelectorAll('span')].find((el) => el.textContent === note)!;
+      expect(span.parentElement!.className).toContain('border-warn-line bg-warn-wash');
+    }
+    const panel = [...host.querySelectorAll('span')].find((el) => el.textContent === notes[0])!.parentElement!;
+    const summary = host.querySelector(nothing ? '[role="status"][data-step-focus]' : 'p[data-step-focus]')!;
+    expect(panel.compareDocumentPosition(summary) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(document.activeElement).toBe(panel);
+    expect(client.previewLoadTable).toHaveBeenCalledWith(expect.objectContaining({ loadFile: expect.objectContaining({ notes }) }));
+  });
+});
+
 describe('LoadTableWindow step 1', () => {
   it('keeps Preview disabled until a valid file is chosen', async () => {
     await render();
