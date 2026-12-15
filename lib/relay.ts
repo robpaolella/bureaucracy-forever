@@ -68,18 +68,20 @@ export type PingInput = {
   relayPingAt: Date | null;
   /** The officer who most recently messaged this applicant, if any. */
   lastOfficer: { discordId: string; role: string } | null;
+  /** Current shared officer-or-Raid-Lead authority, read with the message. */
+  lastOfficerHasAccess?: boolean;
 };
 
 /**
  * What an applicant-message copy may mention (§13): `null` for an officer's message, a message
  * that already has a copy (edits and deletes never re-ping) or a ping under 10 minutes ago;
- * otherwise the last messaging officer's Discord id while they are still an OFFICER, else
+ * otherwise the last messaging officer's Discord id while they are still an officer or Raid Lead, else
  * `"role"` (the Officer role).
  */
 export function relayPing(m: PingInput, now = new Date()): string | null {
   if (m.direction === 'TO_APPLICANT' || m.copyMessageId) return null;
   if (m.relayPingAt && now.getTime() - m.relayPingAt.getTime() < PING_QUIET_MS) return null;
-  return m.lastOfficer && m.lastOfficer.role === 'OFFICER' ? m.lastOfficer.discordId : 'role';
+  return m.lastOfficer && (m.lastOfficerHasAccess ?? m.lastOfficer.role === 'OFFICER') ? m.lastOfficer.discordId : 'role';
 }
 
 /**
