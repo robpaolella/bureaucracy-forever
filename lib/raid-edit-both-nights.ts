@@ -19,7 +19,7 @@ export type EditNightResult = {
 };
 const NIGHT = {
   id: true, name: true, templateId: true, titleAddition: true, startsAt: true, durationMin: true,
-  locksAt: true, lockInHours: true, notes: true, requirements: true, reservesAllowed: true,
+  locksAt: true, lockInHours: true, notes: true, requirements: true, reservesAllowed: true, standbyAllowed: true,
   cancelledAt: true, status: true, discordThreadId: true, template: { select: { name: true, size: true } }, ...LINKED_NIGHTS,
 } as const;
 type Night = Prisma.RaidGetPayload<{ select: typeof NIGHT }>;
@@ -72,6 +72,7 @@ export async function editLinkedNights(raidId: string, body: Record<string, unkn
         requirements: JSON.stringify(value.requirements) !== JSON.stringify(toComposition(current.requirements)),
         notes: (value.notes || null) !== current.notes,
         reservesAllowed: value.reservesAllowed !== undefined && value.reservesAllowed !== current.reservesAllowed,
+        standbyAllowed: value.standbyAllowed !== undefined && value.standbyAllowed !== current.standbyAllowed,
         closeBeforeStart: value.closeBeforeStart !== undefined && value.closeBeforeStart !== (current.locksAt.getTime() !== current.startsAt.getTime()),
         lockInHours: value.lockInHours !== undefined && value.lockInHours !== current.lockInHours,
         core: !!core && !sameCoreList(value.core!, storedCore.map((c) => c.characterId)),
@@ -92,6 +93,7 @@ export async function editLinkedNights(raidId: string, body: Record<string, unkn
           startsAt, durationMin, requirements, locksAt, lockInHours,
           notes: touched.notes ? value.notes || null : night.notes,
           reservesAllowed: touched.reservesAllowed ? value.reservesAllowed! : night.reservesAllowed,
+          standbyAllowed: touched.standbyAllowed ? value.standbyAllowed! : night.standbyAllowed,
         };
         const closed = night.cancelledAt !== null || night.status === 'CANCELLED' || night.status === 'DONE' || night.startsAt.getTime() + night.durationMin * 60_000 < Date.now();
         const refusal = closed ? (night.cancelledAt || night.status === 'CANCELLED' ? 'it was cancelled while you were editing.' : 'it has ended.')
@@ -100,7 +102,7 @@ export async function editLinkedNights(raidId: string, body: Record<string, unkn
         const changed = fields.name !== night.name || fields.titleAddition !== night.titleAddition || startsAt.getTime() !== night.startsAt.getTime()
           || durationMin !== night.durationMin || JSON.stringify(requirements) !== JSON.stringify(toComposition(night.requirements))
           || locksAt.getTime() !== night.locksAt.getTime() || lockInHours !== night.lockInHours || fields.notes !== night.notes
-          || fields.reservesAllowed !== night.reservesAllowed;
+          || fields.reservesAllowed !== night.reservesAllowed || fields.standbyAllowed !== night.standbyAllowed;
         return { night, fields, refusal, closed, changed };
       });
       const effective = (night: Night) => proposals.find((p) => p.night.id === night.id && !p.refusal)?.fields ?? night;

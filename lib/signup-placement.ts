@@ -13,7 +13,7 @@ import { formatClock, formatShortDate } from '@/lib/time';
 
 export type Place = 'roster' | 'standby';
 /** `role` is the role the sign-up counts in (lib/signup-slots.ts signupRole). */
-export type Placed = { standing: Standing; response: RaidResponse | null; role: CompositionRole | null; rank: Rank | null; movedOffAt: Date | null };
+export type Placed = { standing: Standing; response: RaidResponse | null; role: CompositionRole | null; rank: Rank | null; movedOffAt: Date | null; /** False on a raid with stand-by off, where nothing moves in by itself (SYNC-SPEC §7); missing means on. */ standbyAllowed?: boolean };
 /** The member's core hold on the raid, if any: its character's name and lib/core-hold.ts holdState. */
 export type CorePlace = { characterName: string; state: HoldState } | null;
 
@@ -46,6 +46,7 @@ export function placementSentence(row: Placed, core: CorePlace = null): string |
   if (!isRaider(row.rank) || row.movedOffAt) return "You're on stand-by; we'll message you if an officer gives you a slot.";
   if (!role) return "You're on stand-by until you add a character on the site.";
   if (row.response === 'tentative') return "You're Tentative, so you're on stand-by. Switch to Accept when you can make the whole raid.";
+  if (row.standbyAllowed === false) return "You're on stand-by; we'll message you if an officer gives you a slot.";
   return `${ROLES[role]} are full. You're on stand-by; we'll message you if a slot opens.`;
 }
 

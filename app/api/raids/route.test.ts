@@ -69,6 +69,15 @@ describe('POST /api/raids', () => {
     expect(mocks.coreElsewhere).toHaveBeenCalledTimes(0); // No core members: nothing to warn about.
   });
 
+  it('applies the Allow stand-by choice to both nights, on when left out (#868)', async () => {
+    mocks.create.mockImplementation(async ({ data }) => ({ ...data, id: data.firstNightId ? 'r2' : 'r1' }));
+    expect((await post({ followUp: { date: '2099-11-05', time: '20:00' }, standbyAllowed: false })).status).toBe(201);
+    expect(mocks.create.mock.calls.map((c) => c[0].data.standbyAllowed)).toEqual([false, false]);
+    mocks.create.mockClear();
+    expect((await post({ followUp: { date: '2099-11-05', time: '20:00' } })).status).toBe(201);
+    expect(mocks.create.mock.calls.map((c) => c[0].data.standbyAllowed)).toEqual([true, true]);
+  });
+
   it('keeps the single-night reply unchanged', async () => {
     const res = await post();
     expect(Object.keys(await res.json()).sort()).toEqual(['id', 'name', 'startsAt', 'warnings']);

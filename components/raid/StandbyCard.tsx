@@ -28,12 +28,14 @@ type Props = {
   remove?: RemoveInfo | null;
   linked?: LinkedNight | null;
   startsAt?: string;
+  /** False on a core-list-only raid, where nothing moves in from stand-by by itself (SYNC-SPEC §7, Stand-by off). */
+  standbyAllowed?: boolean;
 };
 
 const ANSWER_TONE: Record<string, string> = { accept: 'text-ok', tentative: 'text-warn', absent: 'text-stop' };
 
 /** Stand-by (SYNC-SPEC §3, §9.5): members signed up but not in a slot, by role, with "Move to roster" for officers. */
-export function StandbyCard({ raidId, rows, showOrder, officer, me, remove = null, linked = null, startsAt }: Props) {
+export function StandbyCard({ raidId, rows, showOrder, officer, me, remove = null, linked = null, startsAt, standbyAllowed = true }: Props) {
   const router = useRouter();
   const toast = useToast();
   const [moving, setMoving] = useState<string | null>(null);
@@ -71,7 +73,7 @@ export function StandbyCard({ raidId, rows, showOrder, officer, me, remove = nul
         {STANDBY.heading}
         <span className="tabular text-fg-2">{rows.length}</span>
       </h2>
-      <p className="text-small text-fg-3">{showOrder ? STANDBY.ledeOfficer : STANDBY.ledeMember}</p>
+      <p className="text-small text-fg-3">{standbyAllowed ? (showOrder ? STANDBY.ledeOfficer : STANDBY.ledeMember) : (showOrder ? STANDBY.ledeOffOfficer : STANDBY.ledeOffMember)}</p>
       {rows.length === 0 && <p className="pt-1 text-sm text-fg-3">{STANDBY.empty}</p>}
       {groups.map((group) => {
         const List = showOrder ? 'ol' : 'ul';

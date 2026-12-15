@@ -404,6 +404,8 @@ model Raid {
   core             RaidCore[]
   /// Off: nobody reserves and stored reserves are hidden, not deleted. Set only under the tier lock (lib/loot-blocks.ts setReservesAllowed).
   reservesAllowed  Boolean       @default(true)
+  /// Off: only core entries and existing answers may Accept or be Tentative, and nothing fills from stand-by. Changed only under the raid slot lock (SYNC-SPEC §7, Stand-by off).
+  standbyAllowed   Boolean       @default(true)
   /// Optimistic concurrency for officer edits.
   updatedAt        DateTime      @updatedAt
   reserves         Reserve[]

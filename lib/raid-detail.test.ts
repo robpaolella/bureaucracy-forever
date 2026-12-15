@@ -276,6 +276,23 @@ describe('viewerPlace', () => {
   it('says nothing after a decline, even with no slots left', () => {
     expect(viewerPlace(placed({ response: 'absent' }), null, true, false)).toBeNull();
   });
+
+  it('with stand-by off, tells someone with no core entry or answer the raid is core list only, never inviting them to stand-by (#868)', () => {
+    const coreOnly = { tone: 'closed', pill: 'Core list only', text: "This raid is core list only. Ask an officer if you'd like to join." };
+    expect(viewerPlace(null, null, true, false, false)).toEqual(coreOnly);
+    expect(viewerPlace(null, null, true, true, false)).toEqual(coreOnly);
+    expect(viewerPlace(placed({ response: null }), null, true, false, false)).toEqual(coreOnly);
+    expect(viewerPlace(placed({ response: 'absent' }), null, true, true, false)).toEqual(coreOnly);
+    // Closed for answers: nothing to say.
+    expect(viewerPlace(null, null, false, false, false)).toBeNull();
+  });
+
+  it('with stand-by off, still shows the place of someone answered or on the core list', () => {
+    expect(viewerPlace(placed(), null, true, false, false)?.pill).toBe('On the roster');
+    expect(viewerPlace(placed({ standing: 'BENCH', response: 'tentative' }), null, true, false, false)?.pill).toBe('Stand-by');
+    expect(viewerPlace(null, { characterName: 'Red Tape', state: 'unanswered' }, true, false, false)?.pill).toBe('Core slot held');
+    expect(viewerPlace(placed({ response: null }), { characterName: 'Red Tape', state: 'ended' }, true, false, false)?.pill).not.toBe('Core list only');
+  });
 });
 
 describe('chosenRole', () => {

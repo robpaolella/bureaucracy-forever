@@ -80,6 +80,19 @@ describe.skipIf(process.env.SIGNUP_BOTH_NIGHTS_INTEGRATION !== '1')('linked-nigh
     expect(result.results.find((r: { raidId: string }) => r.raidId !== id)).toMatchObject({ outcome: 'saved' });
   });
 
+  it('a night with stand-by off refuses a member not on its core list and is skipped while the other saves (#868)', async () => {
+    await db.raid.update({ where: { id: 'a-follow' }, data: { standbyAllowed: false } });
+    const res = await put(); expect(res.status).toBe(200);
+    const result = await res.json();
+    expect(result.results.find((r: { raidId: string }) => r.raidId === 'a-follow')).toMatchObject({ outcome: 'skipped', reason: 'refused', message: REASONS.coreOnly });
+    expect(result.results.find((r: { raidId: string }) => r.raidId === 'z-first')).toMatchObject({ outcome: 'saved', place: 'roster' });
+    expect(await db.signup.findUnique({ where: { raidId_userId: { raidId: 'a-follow', userId: 'member' } } })).toBeNull();
+    // An officer answering for them is never refused by it.
+    state.role = 'officer';
+    const officer = await (await put({ response: 'accept', bothNights: true, forUserId: 'member' })).json();
+    expect(officer.results.find((r: { raidId: string }) => r.raidId === 'a-follow')).toMatchObject({ outcome: 'saved' });
+  });
+
   it('two closed nights return 200 and preserve the skipped sign-up placement', async () => {
     await call();
     await db.raid.updateMany({ data: { status: 'LOCKED' } });

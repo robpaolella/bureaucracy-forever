@@ -175,6 +175,30 @@ describe('PATCH /api/raids/[id] (edit)', () => {
     });
   });
 
+  describe('allow stand-by (#868)', () => {
+    it('saves it with the edit, under the raid slot lock (editRoleNumbers), and leaves the series', async () => {
+      mocks.findUnique.mockResolvedValue(raid({ standbyAllowed: true }));
+      mocks.editRoleNumbers.mockImplementation(async (_tx, _id, _after, write: () => unknown) => {
+        expect(mocks.update).not.toHaveBeenCalled();
+        return write();
+      });
+      expect((await patch({ standbyAllowed: false })).status).toBe(200);
+      expect(mocks.update.mock.calls[0][0].data).toMatchObject({ standbyAllowed: false, detached: true });
+    });
+
+    it('keeps the stored value when the body leaves it out', async () => {
+      mocks.findUnique.mockResolvedValue(raid({ standbyAllowed: false, titleAddition: null, notes: 'n', requirements: form.requirements }));
+      expect((await patch()).status).toBe(200);
+      expect(mocks.update.mock.calls[0][0].data.standbyAllowed).toBe(false);
+    });
+
+    it('refuses a value that is not on or off, and changes nothing', async () => {
+      const res = await patch({ standbyAllowed: 'no' });
+      expect(res.status).toBe(400);
+      expect(mocks.update).not.toHaveBeenCalled();
+    });
+  });
+
   describe('reserves allowed', () => {
     it('switches it off through the setter, which takes the reserve lock', async () => {
       expect((await patch({ reservesAllowed: false })).status).toBe(200);

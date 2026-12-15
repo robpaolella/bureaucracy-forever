@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { characterToBring, countsForBars, decideRespond, isFirstAnswer, raidClosed, REASONS, type RaidState } from './signup-rules';
+import { characterToBring, countsForBars, decideRespond, isFirstAnswer, raidClosed, REASONS, standbyOffRefusal, type RaidState } from './signup-rules';
 import { signupRole } from './signup-slots';
 
 const now = new Date('2026-10-15T20:00:00.000Z');
@@ -84,5 +84,31 @@ describe('the character an answer brings (#560)', () => {
     ['a chosen character on a later answer still switches', 'accept', 'tentative', 'chosen', 'default', 'chosen'],
   ] as const)('%s', (_name, previous, next, chosen, fallback, expected) => {
     expect(characterToBring(previous, next, chosen, fallback)).toBe(expected);
+  });
+});
+
+describe('stand-by off (SYNC-SPEC §7, #868)', () => {
+  const refused = { ok: false, status: 409, reason: "This raid is core list only. Ask an officer if you'd like to join." };
+  const member = { coreEntry: false, previous: null, officerOverride: false };
+
+  it('refuses a new Accept or Tentative from someone with no core entry or answer', () => {
+    for (const previous of [null, 'absent'] as const) for (const response of ['accept', 'tentative'] as const) {
+      expect(standbyOffRefusal(false, response, { ...member, previous })).toEqual(refused);
+    }
+  });
+
+  it('always lets a Decline through', () => {
+    expect(standbyOffRefusal(false, 'absent', member)).toBeNull();
+  });
+
+  it('lets a core entry (even an ended one), an existing Accept or Tentative, or an officer through', () => {
+    expect(standbyOffRefusal(false, 'accept', { ...member, coreEntry: true })).toBeNull();
+    expect(standbyOffRefusal(false, 'accept', { ...member, previous: 'tentative' })).toBeNull();
+    expect(standbyOffRefusal(false, 'tentative', { ...member, previous: 'accept' })).toBeNull();
+    expect(standbyOffRefusal(false, 'accept', { ...member, officerOverride: true })).toBeNull();
+  });
+
+  it('refuses nothing while stand-by is on', () => {
+    expect(standbyOffRefusal(true, 'accept', member)).toBeNull();
   });
 });
