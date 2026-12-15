@@ -163,6 +163,19 @@ describe.skipIf(process.env.ADDON_BATCH_INTEGRATION !== '1')('writing add-on ope
     expect(await awards()).toMatchObject([{ handedOutByName: 'Rae Alt', handedOutById: 'u_rae' }]);
   });
 
+  it('accepts Raid Lead senders and alts, then refuses new awards after demotion or missing configuration', async () => {
+    vi.stubEnv('DISCORD_ROLE_RAID_LEAD', 'sample-lead-role');
+    await db.user.update({ where: { id: 'u_rae' }, data: { role: 'MEMBER', rank: 'RAID_LEAD', inGuild: true } });
+    await db.character.create({ data: { userId: 'u_rae', name: 'Rae Alt', class: 'PRIEST', spec: 'Holy', raidRole: 'HEALER', isMain: false } });
+    expect(statuses(await write([{ ...AWARD, sender: 'Rae Alt' }]))).toEqual(['recorded']);
+    await db.user.update({ where: { id: 'u_rae' }, data: { rank: 'RAIDER' } });
+    expect(statuses(await write([NEW_AWARD]))).toEqual(['unknown-sender']);
+    await db.user.update({ where: { id: 'u_rae' }, data: { rank: 'RAID_LEAD' } });
+    vi.stubEnv('DISCORD_ROLE_RAID_LEAD', '');
+    expect(statuses(await write([{ ...NEW_AWARD, id: 'aw-noconfig' }]))).toEqual(['unknown-sender']);
+    vi.unstubAllEnvs();
+  });
+
   it('answers an award recorded before its sender stopped being an officer replayed, not refused', async () => {
     await write([AWARD]);
     await db.user.update({ where: { id: 'u_rae' }, data: { role: 'MEMBER' } });

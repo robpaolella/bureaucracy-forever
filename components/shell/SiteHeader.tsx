@@ -77,9 +77,9 @@ export function SiteHeader() {
                     <NavLink href={OFFICER_LINKS.lootTables.href} variant="menu">
                       {OFFICER_LINKS.lootTables.label}
                     </NavLink>
-                    {officer && <NavLink href={OFFICER_LINKS.addon.href} variant="menu">
+                    <NavLink href={OFFICER_LINKS.addon.href} variant="menu">
                       {OFFICER_LINKS.addon.label}
-                    </NavLink>}
+                    </NavLink>
                   </>
                 )}
               </NavGroup>

@@ -114,10 +114,11 @@ describe('officer pages deny before they read anything', () => {
     });
   });
 
-  it('keeps the add-on page officer-only for a Raid Lead (until #830), even with loot on', async () => {
+  it('opens the add-on page for a Raid Lead with loot on', async () => {
     mocks.session = RAID_LEAD;
-    await expect(AddonPage()).rejects.toBeInstanceOf(NotFound);
-    expect(mocks.helperKeys).not.toHaveBeenCalled();
+    mocks.helperKeys.mockResolvedValue({ ok: true, keys: [] });
+    await expect(AddonPage()).resolves.toBeTruthy();
+    expect(mocks.helperKeys).toHaveBeenCalledWith(RAID_LEAD);
   });
 
   it.each([['loot', () => LootPage()], ['loot table', () => LootTablePage(params)]])('hides the %s page while loot is off, even from an officer', async (_n, render) => {
