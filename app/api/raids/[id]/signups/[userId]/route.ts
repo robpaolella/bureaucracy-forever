@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { moveSignup, removeSignup } from '@/lib/character-switch';
 import { db } from '@/lib/db';
+import { removeBothNights } from '@/lib/remove-both-nights';
 import { enqueue } from '@/lib/outbox';
 import { jsonBody, NO_STORE, requireOfficer } from '../../../../_officer';
 
@@ -36,7 +37,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
  * done (SYNC-SPEC §7): their sign-up, reserves and core entry on it go, and nobody is told.
  * Nothing to remove is `{ removed: false }`, so a stale page or a second click is no error.
  */
-export async function DELETE(_request: Request, { params }: { params: Promise<{ id: string; userId: string }> }) {
+export async function DELETE(request: Request, { params }: { params: Promise<{ id: string; userId: string }> }) {
   const auth = await requireOfficer();
   if ('deny' in auth) return auth.deny;
   const { id, userId } = await params;
@@ -46,6 +47,12 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
   ]);
   if (!raid) return NextResponse.json({ error: 'No such raid.' }, { status: 404, headers: NO_STORE });
   if (!member) return NextResponse.json({ error: 'No such member.' }, { status: 404, headers: NO_STORE });
+  if (new URL(request.url).searchParams.get('bothNights') === 'true') {
+    const result = await removeBothNights({ raidId: id, userId });
+    if (result.kind === 'not_found') return NextResponse.json({ error: 'No such raid.' }, { status: 404, headers: NO_STORE });
+    if (result.kind === 'not_linked') return NextResponse.json({ error: 'This raid is no longer linked. Remove them from this night only.' }, { status: 400, headers: NO_STORE });
+    return NextResponse.json({ results: result.results }, { headers: NO_STORE });
+  }
   const result = await db.$transaction((tx) => removeSignup(tx, { raidId: id, userId }), { isolationLevel: 'ReadCommitted' });
   if (!result.ok) return NextResponse.json({ error: result.reason }, { status: result.status, headers: NO_STORE });
   return NextResponse.json({ raidId: id, userId, removed: result.removed }, { headers: NO_STORE });

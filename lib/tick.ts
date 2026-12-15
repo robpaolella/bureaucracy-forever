@@ -183,16 +183,17 @@ export async function runTick(now = new Date()): Promise<TickCounts> {
         if (!fresh || !dueForPost({ ...raid, ...fresh }, now, postAheadDays)) return false;
         const currentPartner = (fresh.firstNight ?? fresh.followUp)?.id;
         const other = currentPartner && currentPartner === partnerId
-          ? await tx.raid.findUnique({ where: { id: currentPartner }, select: { id: true, cancelledAt: true, postedAt: true, requirements: true } })
+          ? await tx.raid.findUnique({ where: { id: currentPartner }, select: { id: true, cancelledAt: true, postedAt: true, postPingAlone: true, requirements: true } })
           : null;
         let postPing: 'RAIDER' | 'CORE' | 'NONE';
-        if (other && !other.cancelledAt && other.postedAt) {
+        const postPingAlone = !!other && (!!other.cancelledAt || (!!other.postedAt && other.postPingAlone));
+        if (other && !other.cancelledAt && other.postedAt && !other.postPingAlone) {
           postPing = 'NONE';
         } else {
           postPing = await postPingFor(tx, raid.id, fresh.requirements);
-          if (other && !other.cancelledAt && await postPingFor(tx, other.id, other.requirements) !== 'CORE') postPing = 'RAIDER';
+          if (other && !postPingAlone && await postPingFor(tx, other.id, other.requirements) !== 'CORE') postPing = 'RAIDER';
         }
-        const { count } = await tx.raid.updateMany({ where: { id: raid.id, postedAt: null }, data: { postedAt: now, postPing } });
+        const { count } = await tx.raid.updateMany({ where: { id: raid.id, postedAt: null }, data: { postedAt: now, postPing, postPingAlone } });
         if (count === 0) return false;
         // A raid created inside the window is posted at the bottom and marked late (§8).
         const late = fresh.startsAt.getTime() - now.getTime() < (postAheadDays - 1) * 24 * HOUR_MS;
