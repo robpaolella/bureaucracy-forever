@@ -19,7 +19,7 @@ vi.mock('@/lib/signup-rules', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/signup-rules')>();
   return { ...actual, characterToBring: vi.fn(actual.characterToBring) };
 });
-import { answerSignup } from './character-switch';
+import { answerSignup, answerSignupInTransaction, prepareAnswerSignup } from './character-switch';
 import { characterToBring } from './signup-rules';
 
 const raid = { id: 'raid', templateId: null, discordThreadId: null } as unknown as Parameters<typeof answerSignup>[0]['raid'];
@@ -40,6 +40,18 @@ describe('answerSignup keepCharacter', () => {
   it('gives characterToBring no default, so Undo after Absent keeps the character', async () => {
     expect(await answer(true)).toMatchObject({ ok: true, characterId: 'alt', place: 'roster', placement: "You're on the roster as a Healer." });
     expect(characterToBring).toHaveBeenCalledWith('absent', 'accept', null, null);
+  });
+
+  it('preserves the original unexpected error when savepoint cleanup fails', async () => {
+    const tx = h.tx as unknown as Parameters<typeof prepareAnswerSignup>[0];
+    const original = new Error('Transaction timed out');
+    const prepared = await prepareAnswerSignup(tx, {
+      raid, userId: 'member', characterId: null, keepCharacter: true, notOwned: 'no', actor: { role: 'member' },
+      decide: () => ({ ok: true, response: 'accept' }), fields: () => { throw original; },
+    });
+    if (!prepared.ok) throw new Error('Expected a prepared answer');
+    h.tx.$executeRaw.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('Transaction already closed'));
+    await expect(answerSignupInTransaction(tx, prepared)).rejects.toBe(original);
   });
 
   it('without it, Absent → Accept offers the default', async () => {
