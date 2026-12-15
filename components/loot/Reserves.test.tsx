@@ -1,14 +1,36 @@
+// @vitest-environment happy-dom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RESERVES } from '@/content/reserves';
 import type { LootTableView, ReserveView } from '@/lib/loot-data';
 import { reserveHolders } from '@/lib/loot-rules';
 import { ReserveList } from './Reserves';
+import { ReserveLootButton, ReservesOpen, useReservesOpen } from './ReservesOpen';
 
 const item = (id: number, name: string) => ({ id, name, quality: 4, icon: 'inv_misc_questionmark', tooltipHtml: '' });
 const table = { bosses: [], blocked: [], items: { 1: item(1, 'Alpha Blade'), 2: item(2, 'Beta Ring') } } as LootTableView;
 const reserve = (itemId: number, kind: 'HR' | 'SR', userId: string) => ({ itemId, kind, userId, name: userId, wowClass: 'warrior' }) as unknown as ReserveView;
 const render = (reserves: ReserveView[]) => renderToStaticMarkup(<ReserveList table={table} holders={reserveHolders(reserves)} />);
+
+let root: Root, host: HTMLDivElement;
+beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+  vi.unstubAllGlobals();
+});
+
+function WindowState() {
+  const { open } = useReservesOpen();
+  return <output>{open ? 'open' : 'closed'}</output>;
+}
 
 describe('ReserveList', () => {
   it('is collapsed by default, counting distinct items', () => {
@@ -33,5 +55,23 @@ describe('ReserveList', () => {
 
   it('has a label for the open state', () => {
     expect(RESERVES.hideList).toBe('Hide who reserved what');
+  });
+});
+
+describe('ReserveLootButton', () => {
+  it('opens the shared reserves window state and has a 44px target', async () => {
+    await act(async () => root.render(
+      <ReservesOpen>
+        <ReserveLootButton />
+        <WindowState />
+      </ReservesOpen>,
+    ));
+    const button = host.querySelector<HTMLButtonElement>('button')!;
+    expect(button.textContent).toBe(RESERVES.reserve);
+    expect(button.classList.contains('h-11')).toBe(true);
+    expect(host.querySelector('output')?.textContent).toBe('closed');
+
+    await act(async () => button.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    expect(host.querySelector('output')?.textContent).toBe('open');
   });
 });

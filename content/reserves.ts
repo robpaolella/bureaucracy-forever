@@ -3,6 +3,7 @@ import { REASONS } from '@/lib/loot-rules';
 
 export const RESERVES = {
   heading: 'Loot reserves',
+  reserve: 'Reserve loot',
   /** Followed by the lock time and a full stop. */
   lede: 'You may select one hard and one soft reserve per raid, on different items. Reserves for this raid will lock at',
   locked: 'Reserves are locked. Please contact an officer to request a change.',
