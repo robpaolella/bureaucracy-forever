@@ -1,7 +1,7 @@
 import 'server-only';
 
 import { db } from '@/lib/db';
-import type { Prisma } from '@/lib/generated/prisma/client';
+import { Prisma } from '@/lib/generated/prisma/client';
 import { coreCandidates } from '@/lib/core-list';
 import { enqueue } from '@/lib/outbox';
 import { lockRaidSlots } from '@/lib/character-switch';
@@ -18,6 +18,7 @@ import { lockInRaid, unansweredCore } from '@/lib/core-lockin';
 import { reserveReminderDue, reserveReminderRecipients } from '@/lib/reserve-reminder';
 import { queueClosingPost } from '@/lib/officer-thread';
 import { postPingFor } from '@/lib/post-ping';
+import { queueLinkedPostUpdate } from '@/lib/raid-link';
 
 const RECONCILE_MARKER = 'tick:reconcile';
 /** DONE and FAILED jobs and idempotency keys older than this are trimmed by the hourly reconcile. */
@@ -169,10 +170,28 @@ export async function runTick(now = new Date()): Promise<TickCounts> {
       // edit and core list change take, read again, so the decision sees the slots and core list as
       // they are; an overlapping tick finds postedAt set and neither posts nor decides again.
       const posted = await db.$transaction(async (tx) => {
-        await lockRaidSlots(tx, raid.id);
-        const fresh = await tx.raid.findUnique({ where: { id: raid.id }, select: { status: true, startsAt: true, postedAt: true, requirements: true } });
+        const linkSelect = { firstNight: { select: { id: true } }, followUp: { select: { id: true } } } as const;
+        const discovered = await tx.raid.findUnique({ where: { id: raid.id }, select: linkSelect });
+        const partnerId = (discovered?.firstNight ?? discovered?.followUp)?.id;
+        for (const id of [raid.id, ...(partnerId ? [partnerId] : [])].sort()) {
+          try { await lockRaidSlots(tx, id); } catch (error) {
+            // A deletion after discovery can remove either night; re-read below decides alone or skips.
+            if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2025') throw error;
+          }
+        }
+        const fresh = await tx.raid.findUnique({ where: { id: raid.id }, select: { status: true, startsAt: true, postedAt: true, requirements: true, ...linkSelect } });
         if (!fresh || !dueForPost({ ...raid, ...fresh }, now, postAheadDays)) return false;
-        const postPing = await postPingFor(tx, raid.id, fresh.requirements);
+        const currentPartner = (fresh.firstNight ?? fresh.followUp)?.id;
+        const other = currentPartner && currentPartner === partnerId
+          ? await tx.raid.findUnique({ where: { id: currentPartner }, select: { id: true, cancelledAt: true, postedAt: true, requirements: true } })
+          : null;
+        let postPing: 'RAIDER' | 'CORE' | 'NONE';
+        if (other && !other.cancelledAt && other.postedAt) {
+          postPing = 'NONE';
+        } else {
+          postPing = await postPingFor(tx, raid.id, fresh.requirements);
+          if (other && !other.cancelledAt && await postPingFor(tx, other.id, other.requirements) !== 'CORE') postPing = 'RAIDER';
+        }
         const { count } = await tx.raid.updateMany({ where: { id: raid.id, postedAt: null }, data: { postedAt: now, postPing } });
         if (count === 0) return false;
         // A raid created inside the window is posted at the bottom and marked late (§8).
@@ -208,7 +227,10 @@ export async function runTick(now = new Date()): Promise<TickCounts> {
       // Checked again as it writes: an edit may have reopened the raid since it was read.
       const locked = await db.$transaction(async (tx) => {
         const { count } = await tx.raid.updateMany({ where: { id: raid.id, status: 'SCHEDULED', locksAt: { lte: now } }, data: { status: 'LOCKED', lockedAt: now } });
-        if (count > 0 && raid.discordThreadId) await enqueue('raid.lock', { raidId: raid.id }, tx);
+        if (count > 0) {
+          if (raid.discordThreadId) await enqueue('raid.lock', { raidId: raid.id }, tx);
+          await queueLinkedPostUpdate(tx, raid.id);
+        }
         return count > 0;
       });
       if (locked) {
@@ -222,6 +244,7 @@ export async function runTick(now = new Date()): Promise<TickCounts> {
         const { count } = await tx.raid.updateMany({ where: { id: raid.id, status: 'LOCKED' }, data: { status: 'DONE' } });
         if (count === 0) return false;
         if (raid.discordThreadId) await enqueue('raid.close', { raidId: raid.id }, tx);
+        await queueLinkedPostUpdate(tx, raid.id);
         await queueClosingPost(tx, raid, 'finished');
         return true;
       });

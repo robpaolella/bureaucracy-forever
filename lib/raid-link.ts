@@ -1,3 +1,4 @@
+import type { Prisma } from '@/lib/generated/prisma/client';
 import { GUILD_TIMEZONE } from '@/lib/config';
 import { formatClock, zonedParts, zonedTimeToUtc } from '@/lib/time';
 
@@ -23,6 +24,19 @@ export function raidLinkError(first: { startsAt: Date; durationMin: number }, fo
     return `The follow-up night has to be in the same raid week. Raids reset ${date} at ${formatClock(reset, GUILD_TIMEZONE)} guild time.`;
   }
   return null;
+}
+
+/** Read before deletion too: the FK clears the surviving night's link on delete. */
+export async function queueLinkedPostUpdate(tx: Prisma.TransactionClient, raidId: string): Promise<void> {
+  const raid = await tx.raid.findUnique({ where: { id: raidId }, select: {
+    firstNight: { select: { id: true, discordThreadId: true } },
+    followUp: { select: { id: true, discordThreadId: true } },
+  } });
+  const other = raid?.firstNight ?? raid?.followUp;
+  if (other?.discordThreadId) {
+    const { enqueue } = await import('@/lib/outbox');
+    await enqueue('raid.update', { raidId: other.id }, tx);
+  }
 }
 
 const OTHER_NIGHT = { id: true, name: true, startsAt: true, durationMin: true, cancelledAt: true } as const;

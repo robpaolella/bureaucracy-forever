@@ -10,10 +10,17 @@ const state = vi.hoisted(() => ({ db: null as unknown as PrismaClient, session: 
 vi.mock('server-only', () => ({}));
 vi.mock('@/lib/db', () => ({ get db() { return state.db; } }));
 vi.mock('@/lib/session', () => ({ getSession: async () => state.session }));
+vi.mock('next/server', async (orig) => ({ ...(await orig<typeof import('next/server')>()), after: vi.fn() }));
+vi.mock('@/lib/character-level-refresh', () => ({ refreshCharacterLevels: async () => 0 }));
 vi.mock('@/lib/flags', () => ({ lootEnabled: () => false, openUntilStart: () => false }));
 import { GET, POST } from '@/app/api/raids/route';
 import { loadRaidCards } from '@/lib/raid-cards';
 import { LINKED_NIGHTS, linkedNight } from '@/lib/raid-link';
+import { PATCH, DELETE } from '@/app/api/raids/[id]/route';
+import { GET as BOT_GET } from '@/app/api/bot/raids/[id]/route';
+import { runTick } from '@/lib/tick';
+import { loadPostPing } from '@/lib/post-ping';
+import { answerBothNights } from '@/lib/signup-both-nights';
 
 // RAID_LINK_INTEGRATION=1 npx vitest run lib/raid-link.integration.test.ts
 // Owns a fresh loopback-only PostgreSQL container; all records are synthetic.
@@ -33,7 +40,7 @@ describe.skipIf(process.env.RAID_LINK_INTEGRATION !== '1')('linked nights on Pos
     if (container) execFileSync('docker', ['stop', container], { timeout: 120_000 });
   });
   beforeEach(async () => {
-    await pool.query('TRUNCATE "User", "Raid", "RaidTemplate" CASCADE');
+    await pool.query('TRUNCATE "User", "Raid", "RaidTemplate", "OutboxJob", "BotRequest" CASCADE');
     await db.user.create({ data: { id: 'u1', discordId: state.session.discordId, discordName: 'Sample', role: 'MEMBER', rank: 'RAID_LEAD', inGuild: true,
       characters: { create: { id: 'c1', name: 'Sample Character', class: 'PRIEST', spec: 'Holy', raidRole: 'HEALER', isMain: true, rank: 'RAID_LEAD' } } } });
     await db.raidTemplate.create({ data: { id: 't1', name: 'Sample Keep', short: 'SK', size: 2, requirements: { tank: 0, healer: 1, dps: 1 } } });
@@ -141,6 +148,164 @@ describe.skipIf(process.env.RAID_LINK_INTEGRATION !== '1')('linked nights on Pos
     expect((await loadRaidCards(new Date(0), null))[0].linked).toBeNull();
     expect((await (await GET()).json()).raids[0].linked).toBeNull();
     expect(await db.signup.findUniqueOrThrow({ where: { raidId_userId: { raidId: survivor, userId: 'u1' } } })).toMatchObject({ response: 'ACCEPT' });
+  });
+
+  describe('linked post updates and pair ping (#814)', () => {
+    const patch = (id: string, body: Record<string, unknown>) => PATCH(new Request('http://localhost/api/raids/' + id, { method: 'PATCH', body: JSON.stringify(body) }), { params: Promise.resolve({ id }) });
+    const remove = (id: string) => DELETE(new Request('http://localhost/api/raids/' + id, { method: 'DELETE' }), { params: Promise.resolve({ id }) });
+    const updates = (id: string) => db.outboxJob.findMany({ where: { type: 'raid.update', payload: { path: ['raidId'], equals: id } } });
+    const pair = async () => {
+      await schedule();
+      const [first, second] = await nights();
+      for (const raid of [first, second]) await db.raid.update({ where: { id: raid.id }, data: { discordThreadId: `sample-${raid.id}`, postedAt: new Date('2099-12-01'), lockedInAt: new Date('2099-12-01') } });
+      return [first, second];
+    };
+    // Make only the partner's enqueue fail: the raid write must roll back with it.
+    const failUpdates = async (id: string) => {
+      await pool.query(`CREATE FUNCTION refuse_partner_update() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.type = 'raid.update' AND NEW.payload->>'raidId' = '${id}' THEN RAISE EXCEPTION 'test partner failure'; END IF; RETURN NEW; END $$;
+        CREATE TRIGGER test_partner_failure BEFORE INSERT ON "OutboxJob" FOR EACH ROW EXECUTE FUNCTION refuse_partner_update()`);
+    };
+    const allowUpdates = () => pool.query('DROP TRIGGER test_partner_failure ON "OutboxJob"; DROP FUNCTION refuse_partner_update()');
+    const tick = async (now: Date) => {
+      await db.botRequest.upsert({ where: { key: 'tick:reconcile' }, create: { key: 'tick:reconcile', statusCode: 200, body: { at: now.toISOString() } }, update: { body: { at: now.toISOString() } } });
+      return runTick(now);
+    };
+
+    it.each([true, false])('cancelled=%s refreshes once and rolls back with the partner job', async (cancelled) => {
+      const [first, second] = await pair();
+      if (!cancelled) await db.raid.update({ where: { id: first.id }, data: { cancelledAt: new Date(), status: 'CANCELLED' } });
+      await failUpdates(second.id);
+      try { await expect(patch(first.id, { cancelled })).rejects.toThrow(/test partner failure/); }
+      finally { await allowUpdates(); }
+      expect((await db.raid.findUniqueOrThrow({ where: { id: first.id } })).cancelledAt !== null).toBe(!cancelled);
+      expect(await updates(second.id)).toHaveLength(0);
+      for (let i = 0; i < 2; i++) expect((await patch(first.id, { cancelled })).status).toBe(200);
+      expect(await updates(second.id)).toHaveLength(1);
+    });
+
+    it.each([
+      ['date', { date: '2099-12-14' }], ['start', { time: '19:00' }],
+      ['length', { durationMin: 120 }], ['lock time', { closeBeforeStart: true }],
+      ['name', { titleAddition: 'New Name' }], ['reopen', {}],
+    ])('%s edit refreshes atomically with reopen', async (kind, changes) => {
+      const [first, second] = await pair();
+      if (kind === 'reopen') await db.raid.update({ where: { id: first.id }, data: { status: 'LOCKED', lockedAt: new Date() } });
+      const before = await db.raid.findUniqueOrThrow({ where: { id: first.id } });
+      const form = { ...input, ...changes };
+      await failUpdates(second.id);
+      try { await expect(patch(first.id, form)).rejects.toThrow(/test partner failure/); }
+      finally { await allowUpdates(); }
+      expect(await db.raid.findUniqueOrThrow({ where: { id: first.id } })).toEqual(before);
+      expect(await updates(second.id)).toHaveLength(0);
+      expect((await patch(first.id, form)).status).toBe(200);
+      expect(await updates(second.id)).toHaveLength(1);
+      expect((await db.raid.findUniqueOrThrow({ where: { id: first.id } })).status).toBe('SCHEDULED');
+    });
+
+    it.each([0, 1])('deleting night %i refreshes only the survivor, and rolls back on failure', async (index) => {
+      const pairRaids = await pair(); const gone = pairRaids[index], survivor = pairRaids[1 - index];
+      await db.outboxJob.createMany({ data: pairRaids.map((r) => ({ type: 'raid.update', payload: { raidId: r.id } })) });
+      await failUpdates(survivor.id);
+      try { await expect(remove(gone.id)).rejects.toThrow(/test partner failure/); }
+      finally { await allowUpdates(); }
+      expect(await db.raid.count()).toBe(2);
+      expect(await detailLink(survivor.id)).not.toBeNull();
+      expect((await remove(gone.id)).status).toBe(200);
+      expect(await detailLink(survivor.id)).toBeNull();
+      expect(await updates(survivor.id)).toHaveLength(2);
+      expect((await updates(survivor.id)).every((j) => j.status === 'PENDING')).toBe(true);
+      expect(await updates(gone.id)).toEqual([expect.objectContaining({ status: 'DONE' })]);
+    });
+
+    it('queues nothing for an unposted partner or an unlinked raid', async () => {
+      const [first, second] = await pair();
+      await db.raid.update({ where: { id: second.id }, data: { discordThreadId: null } });
+      await patch(first.id, { cancelled: true });
+      expect(await updates(second.id)).toHaveLength(0);
+      await db.raid.delete({ where: { id: second.id } });
+      await patch(first.id, { cancelled: false });
+      expect(await db.outboxJob.count({ where: { type: 'raid.update' } })).toBe(0);
+    });
+
+    it.each(['lock', 'close'])('tick %s refreshes in the state transaction and only once', async (step) => {
+      const [first, second] = await pair();
+      if (step === 'close') await db.raid.update({ where: { id: first.id }, data: { status: 'LOCKED' } });
+      const now = new Date(first.startsAt.getTime() + (step === 'close' ? 241 * 60_000 : 0));
+      await failUpdates(second.id);
+      try { await expect(tick(now)).rejects.toThrow(/test partner failure/); }
+      finally { await allowUpdates(); }
+      expect((await db.raid.findUniqueOrThrow({ where: { id: first.id } })).status).toBe(step === 'close' ? 'LOCKED' : 'SCHEDULED');
+      await tick(now); await tick(now);
+      expect(await updates(second.id)).toHaveLength(1);
+      expect(await db.outboxJob.count({ where: { type: step === 'close' ? 'raid.close' : 'raid.lock' } })).toBe(1);
+    });
+
+    it('a lock and a both-nights answer settle together without duplicate partner updates', async () => {
+      const [first, second] = await pair();
+      // The wall clock is before both nights; tick uses the closing instant.
+      const [, answer] = await Promise.all([tick(first.startsAt), answerBothNights({ raidId: first.id, userId: 'u1', actor: { role: 'member' }, response: 'accept', source: 'WEB' })]);
+      expect(answer.kind).toBe('results');
+      expect((await db.raid.findUniqueOrThrow({ where: { id: first.id } })).status).toBe('LOCKED');
+      // One refresh from the answer, one from the separate lock transaction.
+      expect(await updates(second.id)).toHaveLength(2);
+    });
+
+    const preparePing = async (full: boolean) => {
+      const [first, second] = await pair();
+      await db.raid.updateMany({ data: { postedAt: null, discordThreadId: null, lockedInAt: null, requirements: { tank: 0, healer: 1, dps: 0 } } });
+      if (!full) await db.raid.update({ where: { id: second.id }, data: { requirements: { tank: 0, healer: 1, dps: 1 } } });
+      return [first, second];
+    };
+    it.each([true, false])('full=%s: overlapping ticks record one pair ping, retry does not decide again', async (full) => {
+      const [first, second] = await preparePing(full);
+      const now = new Date(first.startsAt.getTime() - 10 * 86_400_000);
+      await db.botRequest.create({ data: { key: 'tick:reconcile', statusCode: 200, body: { at: now.toISOString() } } });
+      const results = await Promise.all([runTick(now), runTick(now)]);
+      expect(results.reduce((n, c) => n + c.posted, 0)).toBe(2);
+      expect((await db.raid.findUniqueOrThrow({ where: { id: first.id } })).postPing).toBe(full ? 'CORE' : 'RAIDER');
+      expect((await db.raid.findUniqueOrThrow({ where: { id: second.id } })).postPing).toBe('NONE');
+      expect(await db.outboxJob.count({ where: { type: 'raid.post' } })).toBe(2);
+      expect((await tick(now)).posted).toBe(0);
+      const expected = { postPing: full ? 'core' : 'raider', postPingDiscordIds: full ? [state.session.discordId] : [] };
+      expect(await loadPostPing(db, first.id)).toEqual(expected);
+      vi.stubEnv('BOT_SHARED_SECRET', 'linked-ping-test-secret');
+      try {
+        const response = await BOT_GET(new Request('http://localhost/api/bot/raids/' + first.id, { headers: { authorization: 'Bearer linked-ping-test-secret' } }), { params: Promise.resolve({ id: first.id }) });
+        expect(response.status).toBe(200);
+        expect(await response.json()).toMatchObject(expected);
+      } finally { vi.unstubAllEnvs(); }
+    });
+
+    it('a moved follow-up posts first and owns the pair ping', async () => {
+      const [first, second] = await preparePing(true);
+      await db.raid.update({ where: { id: second.id }, data: { startsAt: new Date(first.startsAt.getTime() - 86_400_000) } });
+      await tick(new Date(first.startsAt.getTime() - 10 * 86_400_000));
+      expect((await db.raid.findUniqueOrThrow({ where: { id: second.id } })).postPing).toBe('CORE');
+      expect((await db.raid.findUniqueOrThrow({ where: { id: first.id } })).postPing).toBe('NONE');
+    });
+
+    it('decides alone when the other night is cancelled, including an already queued post', async () => {
+      const [first, second] = await preparePing(false);
+      await db.raid.update({ where: { id: second.id }, data: { status: 'CANCELLED', cancelledAt: new Date(), postedAt: new Date() } });
+      await tick(new Date(first.startsAt.getTime() - 10 * 86_400_000));
+      expect(await loadPostPing(db, first.id)).toEqual({ postPing: 'core', postPingDiscordIds: [state.session.discordId] });
+    });
+
+    it('loads both active lists in global entry order, deduplicates, and falls back after cancel or delete', async () => {
+      const [first, second] = await preparePing(true);
+      await db.user.create({ data: { id: 'u2', discordId: '200000000000000002', discordName: 'Sample Two', characters: { create: { id: 'c2', name: 'Sample Second', class: 'PRIEST', spec: 'Holy', raidRole: 'HEALER' } } } });
+      await db.raidCore.updateMany({ data: { createdAt: new Date('2099-01-02') } });
+      await db.raidCore.create({ data: { id: 'oldest', raidId: second.id, userId: 'u2', characterId: 'c2', createdAt: new Date('2099-01-01') } });
+      await db.raid.update({ where: { id: first.id }, data: { postPing: 'CORE' } });
+      expect((await loadPostPing(db, first.id))?.postPingDiscordIds).toEqual(['200000000000000002', state.session.discordId]);
+      await db.raidCore.update({ where: { id: 'oldest' }, data: { releasedAt: new Date() } });
+      expect((await loadPostPing(db, first.id))?.postPingDiscordIds).toEqual([state.session.discordId]);
+      await db.raidCore.update({ where: { id: 'oldest' }, data: { releasedAt: null } });
+      await db.raid.update({ where: { id: second.id }, data: { cancelledAt: new Date() } });
+      expect((await loadPostPing(db, first.id))?.postPingDiscordIds).toEqual([state.session.discordId]);
+      await db.raid.delete({ where: { id: second.id } });
+      expect((await loadPostPing(db, first.id))?.postPingDiscordIds).toEqual([state.session.discordId]);
+    });
   });
 
   it('rejects a self-link and a second follow-up in the database', async () => {

@@ -2,6 +2,7 @@ import { after, NextResponse } from 'next/server';
 import { applySeriesCore, coreCandidates, coreListError, editCoreList, lockCoreRaids, overlapWarnings, overWarnings, sameCoreList, seriesRaidsAfter, type CoreCandidate, type CoreWarning } from '@/lib/core-list';
 import { setReservesAllowed } from '@/lib/loot-blocks';
 import { enqueue } from '@/lib/outbox';
+import { queueLinkedPostUpdate } from '@/lib/raid-link';
 import { queueClosingPost } from '@/lib/officer-thread';
 import { db } from '@/lib/db';
 import { editRoleNumbers } from '@/lib/raid-edit';
@@ -52,6 +53,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       if (count === 0) return null;
       const saved = await tx.raid.findUniqueOrThrow({ where: { id: raid.id }, select: { id: true, cancelledAt: true, discordThreadId: true, officerThreadId: true } });
       if (b.cancelled) await queueClosingPost(tx, saved, 'cancelled');
+      await queueLinkedPostUpdate(tx, raid.id);
       return saved;
     });
     if (!updated) return NextResponse.json({ id: raid.id, cancelled: b.cancelled }, { headers: NO_STORE });
@@ -132,11 +134,20 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     const open = listChanges ? await lockCoreRaids(tx, [raid.id, ...later]) : null;
     if (open && !open.delete(raid.id)) throw new RaidStarted();
     return editRoleNumbers(tx, raid.id, value.requirements, async () => {
+      const before = await tx.raid.findUniqueOrThrow({ where: { id: raid.id }, select: { name: true, startsAt: true, durationMin: true, locksAt: true } });
       const saved = await tx.raid.update({
         where: { id: raid.id },
         data: { ...fields, ...(detach ? { detached: true } : {}) },
         select: { id: true, name: true, startsAt: true, discordThreadId: true },
       });
+      // Reopen atomically with the edit and the partner's redraw, not after commit.
+      const reopened = locksAt.getTime() > Date.now()
+        ? await tx.raid.updateMany({ where: { id: raid.id, status: 'LOCKED' }, data: { status: 'SCHEDULED', lockedAt: null } })
+        : { count: 0 };
+      if (reopened.count || before.name !== fields.name || before.startsAt.getTime() !== fields.startsAt.getTime()
+        || before.durationMin !== fields.durationMin || before.locksAt.getTime() !== fields.locksAt.getTime()) {
+        await queueLinkedPostUpdate(tx, raid.id);
+      }
       // A list change refreshes this raid's post with the change; the refresh below follows the rest of the edit.
       if (core) edited = await editCoreList(tx, raid.id, core);
       // Later raids (a detached one too) and the series' list follow, each raid on its own, all in this transaction.
@@ -148,8 +159,6 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     throw error;
   });
   if (!updated) return NextResponse.json({ error: STARTED }, { status: 409, headers: NO_STORE });
-  // The status follows the new lock time: a locked raid whose lock is ahead reopens, whether it was locked before this edit or by a tick that ran during it. A scheduled raid whose lock has passed is left for tick.
-  if (locksAt.getTime() > Date.now()) await db.raid.updateMany({ where: { id: raid.id, status: 'LOCKED' }, data: { status: 'SCHEDULED', lockedAt: null } });
   // Through the setter, which takes the reserve lock so a save in flight commits first or is refused. Left out, the stored value stays.
   if (value.reservesAllowed !== undefined && !(await setReservesAllowed(raid.id, value.reservesAllowed))) {
     return NextResponse.json({ error: 'No such raid.' }, { status: 404, headers: NO_STORE });
@@ -190,6 +199,7 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
       // the ack path (lib/outbox.ts): a late raid.post takes its post down again, and any
       // other raid job that fails against the missing raid is closed rather than retried.
       await tx.outboxJob.updateMany({ where: { status: 'PENDING', type: { startsWith: 'raid.' }, payload: { path: ['raidId'], equals: raid.id } }, data: { status: 'DONE', lastError: 'raid deleted' } });
+      await queueLinkedPostUpdate(tx, raid.id);
       // The ids as deleted, not as first read: an ack that stored one in between is kept.
       const gone = await tx.raid.delete({ where: { id: raid.id }, select: { discordThreadId: true, discordMessageId: true, officerThreadId: true } });
       if (gone.discordThreadId || gone.discordMessageId || gone.officerThreadId) {
