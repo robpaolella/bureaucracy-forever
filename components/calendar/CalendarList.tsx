@@ -55,7 +55,7 @@ export function CalendarList({ raids: initial, viewer, characters, defaultCharac
       setToast({
         tone: 'ok',
         title: scheduledToast(raid.followUp ? instanceTitle(raid.name) : raid.name, raidWeekday(raid.startsAt), raid.followUp ? raidWeekday(raid.followUp.startsAt) : undefined),
-        detail: responseToast(raid, null, zone?.zone ?? null).detail,
+        detail: raid.followUp ? undefined : responseToast(raid, null, zone?.zone ?? null).detail,
       });
       router.refresh();
     },

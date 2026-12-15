@@ -2,12 +2,14 @@
 import { act, type ComponentProps } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { RaidCard } from '@/lib/raids';
+import { responseToast, type RaidCard } from '@/lib/raids';
+import { ScheduleRaidModal } from '@/components/raid/ScheduleRaidModal';
 import { CalendarList } from './CalendarList';
 import { scheduledToast } from '@/content/calendar';
 import { instanceTitle } from '@/lib/series';
 
 const { refresh } = vi.hoisted(() => ({ refresh: vi.fn() }));
+vi.mock('@/components/raid/ScheduleRaidModal', () => ({ ScheduleRaidModal: vi.fn(() => null) }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh, replace: vi.fn() }) }));
 vi.mock('@/components/time/useViewerTimeZone', () => ({ useViewerTimeZone: () => null }));
 vi.mock('@/components/loot/ReserveWindow', () => ({ useReservePrompt: () => ({ afterAnswer: async () => false, window: null }) }));
@@ -130,6 +132,24 @@ describe('CalendarList place', () => {
     fetcher.mockResolvedValue({ ok: true, status: 200, json: async () => ({ response: 'accept', counts: raid.counts }) });
     await render({ defaultCharacterId: 'main' });
     await click(button('Accept'));
+    expect(refresh).toHaveBeenCalledOnce();
+  });
+});
+
+describe('CalendarList scheduled toast', () => {
+  it.each([false, true])('keeps the time only for a single night (pair: %s)', async (pair) => {
+    await render({ schedule: {
+      initial: { templateId: '', date: '2099-01-01', time: '20:00', durationMin: 180, requirements: raid.requirements, notes: '' },
+      templates: [], lootOn: false, openOnLoad: true,
+    } });
+    const saved = { ...raid, followUp: pair ? { id: 'follow', name: raid.name, startsAt: '2099-01-03T19:00:00Z' } : null };
+    const props = vi.mocked(ScheduleRaidModal).mock.calls.at(-1)![0];
+    await act(async () => props.onScheduled(saved));
+    const toast = [...host.querySelectorAll('[role="status"]')].find((node) => node.textContent?.startsWith('Scheduled'))!;
+    expect(toast.textContent).toContain(pair ? 'Scheduled Thursday and Saturday — Molten Core' : 'Scheduled Thursday — Molten Core');
+    const detail = responseToast(raid, null, null).detail!;
+    if (pair) expect(toast.textContent).not.toContain(detail);
+    else expect(toast.textContent).toContain(detail);
     expect(refresh).toHaveBeenCalledOnce();
   });
 });
