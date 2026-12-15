@@ -2,7 +2,7 @@ import { withIdempotency, reply } from '@/lib/idempotency';
 import { authorizeBot, isSnowflake, readJson, str } from '../../../_lib';
 import { applyDiscordAnswer, applyDiscordBothNightsAnswer, parseResponse } from '../../_respond';
 
-/** POST /api/bot/raids/:id/respond — `{ discordId, response: ACCEPT|TENTATIVE|ABSENT, reason?, characterId?, confirm? }` (SYNC-SPEC §4, rules §7). */
+/** POST /api/bot/raids/:id/respond — `{ discordId, response: ACCEPT|TENTATIVE|ABSENT, reason?, characterId?, confirm?, bothNights? }` (SYNC-SPEC §4, rules §7). */
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const denied = authorizeBot(request);
   if (denied) return denied;

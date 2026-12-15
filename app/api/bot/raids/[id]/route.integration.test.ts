@@ -283,4 +283,20 @@ describe.skipIf(process.env.RAID_VIEW_INTEGRATION !== '1')('GET /api/bot/raids/:
     expect((await res.json()).viewer).toMatchObject({ character: null });
     expect(await viewer('bench', '100000000000000003')).not.toHaveProperty('characters');
   });
+
+  it('replays a both-night confirmation warning without writing either night', async () => {
+    await fresh('warning-first');
+    await client.raid.create({ data: { id: 'warning-follow', name: 'warning-follow', templateId: 't-table', startsAt: new Date('2099-06-02'), locksAt: new Date('2099-06-02'), firstNightId: 'warning-first', requirements: { tank: 5, healer: 5, dps: 5 }, discordThreadId: 'warning-follow-thread' } });
+    await client.raid.create({ data: { id: 'warning-overlap', name: 'warning-overlap', templateId: 't-table', startsAt: new Date('2099-06-01'), locksAt: new Date('2099-06-01'), requirements: {} } });
+    await client.raidCore.create({ data: { raidId: 'warning-overlap', userId: 'u1', characterId: 'c1' } });
+    const first = await answer('warning-first', { bothNights: true }, 'pair-warning');
+    expect(first.status).toBe(409);
+    const body = await first.json();
+    expect(body).toMatchObject({ needsConfirm: true, overlap: true });
+    expect(await client.signup.count({ where: { raidId: { in: ['warning-first', 'warning-follow'] } } })).toBe(0);
+    const replay = await answer('warning-first', { bothNights: true }, 'pair-warning');
+    expect(replay.headers.get('Idempotent-Replay')).toBe('true');
+    expect(await replay.json()).toEqual(body);
+    expect(await client.signup.count({ where: { raidId: { in: ['warning-first', 'warning-follow'] } } })).toBe(0);
+  });
 });

@@ -94,11 +94,40 @@ describe('POST /api/bot/raids/:id/respond both nights', () => {
     expect(await res.json()).toEqual({ results: [{ raidId: 'one', name: 'First', startsAt: '2099-01-01T00:00:00.000Z', outcome: 'saved', reason: null, message: null, place: 'roster', placement: 'On roster', removedReserves: [] }] });
   });
 
+  it.each([
+    ['both saved', [
+      { raidId: 'first', name: 'First', startsAt: '2099-01-01T00:00:00.000Z', outcome: 'saved', reason: null, message: null, place: 'roster', placement: 'First roster', removedReserves: [] },
+      { raidId: 'follow', name: 'Follow', startsAt: '2099-01-02T00:00:00.000Z', outcome: 'saved', reason: null, message: null, place: 'roster', placement: 'Follow roster', removedReserves: [] },
+    ]],
+    ['one skipped', [
+      { raidId: 'first', name: 'First', startsAt: '2099-01-01T00:00:00.000Z', outcome: 'saved', reason: null, message: null, place: 'roster', placement: 'First roster', removedReserves: [] },
+      { raidId: 'follow', name: 'Follow', startsAt: '2099-01-02T00:00:00.000Z', outcome: 'skipped', reason: 'closed', message: 'Sign-ups are locked.', place: null, placement: null, removedReserves: [] },
+    ]],
+    ['both skipped', [
+      { raidId: 'first', name: 'First', startsAt: '2099-01-01T00:00:00.000Z', outcome: 'skipped', reason: 'closed', message: 'Sign-ups are locked.', place: null, placement: null, removedReserves: [] },
+      { raidId: 'follow', name: 'Follow', startsAt: '2099-01-02T00:00:00.000Z', outcome: 'skipped', reason: 'closed', message: 'Sign-ups are locked.', place: null, placement: null, removedReserves: [] },
+    ]],
+  ])('maps two results when %s', async (_label, expected) => {
+    const results = expected.map((night) => ({ ...night, response: night.outcome === 'saved' ? 'accept' : null, previousResponse: null, characterId: null, role: null }));
+    await bothResult({ kind: 'results', results });
+    const res = await call({ response: 'ACCEPT', bothNights: true });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ results: expected });
+  });
+
   it('refuses a social member with the single-answer wording', async () => {
     m.user.role = 'SOCIAL';
     const res = await call({ response: 'ACCEPT', bothNights: true });
     expect(res.status).toBe(403);
     expect(await res.json()).toEqual({ reason: 'The calendar is view-only for social members.' });
     expect(m.both).not.toHaveBeenCalled();
+  });
+
+  it('keeps a missing raid ahead of a social member as the single-night route does', async () => {
+    m.user.role = 'SOCIAL';
+    m.raid.mockResolvedValue(null);
+    const res = await call({ response: 'ACCEPT', bothNights: true });
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ error: 'No such raid.' });
   });
 });

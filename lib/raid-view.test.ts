@@ -53,6 +53,37 @@ it.each([
   expect((await loadRaidView('raid', null))?.linked?.bothOpen).toBe(false);
 });
 
+it.each([
+  ['cancelled', { status: 'SCHEDULED', locksAt: new Date('2099-01-01'), startsAt: new Date('2099-01-01'), durationMin: 180, cancelledAt: new Date() }],
+  ['done', { status: 'DONE', locksAt: new Date('2099-01-01'), startsAt: new Date('2099-01-01'), durationMin: 180, cancelledAt: null }],
+  ['locked', { status: 'SCHEDULED', locksAt: new Date(0), startsAt: new Date('2099-01-01'), durationMin: 180, cancelledAt: null }],
+])('marks bothOpen false when the requested night is %s', async (_label, requested) => {
+  mocks.raid.mockResolvedValue({ ...raid(), ...requested, followUp: { id: 'other', name: 'Second', startsAt: new Date('2099-01-02'), durationMin: 180, cancelledAt: null } });
+  mocks.linked.mockResolvedValue([
+    { id: 'raid', ...requested },
+    { id: 'other', status: 'SCHEDULED', locksAt: new Date('2099-01-02'), startsAt: new Date('2099-01-02'), durationMin: 180, cancelledAt: null },
+  ]);
+  expect((await loadRaidView('raid', null))?.linked?.bothOpen).toBe(false);
+});
+
+it('uses the stored OPEN_UNTIL_START close time for bothOpen', async () => {
+  vi.useFakeTimers();
+  try {
+    const startsAt = new Date('2099-01-02T20:00:00Z');
+    mocks.raid.mockResolvedValue({ ...raid(), startsAt, locksAt: startsAt, followUp: { id: 'other', name: 'Second', startsAt, durationMin: 180, cancelledAt: null } });
+    mocks.linked.mockResolvedValue([
+      { id: 'raid', status: 'SCHEDULED', locksAt: startsAt, startsAt, durationMin: 180, cancelledAt: null },
+      { id: 'other', status: 'SCHEDULED', locksAt: startsAt, startsAt, durationMin: 180, cancelledAt: null },
+    ]);
+    vi.setSystemTime(new Date(startsAt.getTime() - 1));
+    expect((await loadRaidView('raid', null))?.linked?.bothOpen).toBe(true);
+    vi.setSystemTime(startsAt);
+    expect((await loadRaidView('raid', null))?.linked?.bothOpen).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it('adds only the brought character for a member whose lone character has one role, a Mage', async () => {
   mocks.raid.mockResolvedValue(raid(mage, [mage]));
   mocks.characters.mockResolvedValue([{ ...mage, isMain: true }]);

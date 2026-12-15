@@ -29,8 +29,12 @@ export async function applyDiscordBothNightsAnswer(raidId: string, discordId: st
   if (!user) return reply(404, { reason: "You're not on the site yet. Log in at the site once with Discord, then try again." });
   const actor: Actor = { role: user.role.toLowerCase() as Actor['role'] };
   // The pair helper treats ordinary per-night refusals as skipped results. Social members
-  // retain the single-answer surface's immediate 403 and wording instead.
-  if (actor.role === 'social') return reply(403, { reason: REASONS.social });
+  // retain the single-answer surface's immediate 403 and wording instead, but only after
+  // the missing-raid check that the single-answer route already performs.
+  if (actor.role === 'social') {
+    const raid = await db.raid.findUnique({ where: { id: raidId }, select: { id: true } });
+    return raid ? reply(403, { reason: REASONS.social }) : reply(404, { error: 'No such raid.' });
+  }
   return answerBothNights({
     raidId, userId: user.id, actor, response: 'accept', source: 'DISCORD', confirmed,
     complete: async (tx, result) => { await complete(tx, bothNightsReply(result)); },
