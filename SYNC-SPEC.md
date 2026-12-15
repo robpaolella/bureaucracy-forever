@@ -102,7 +102,7 @@ model OfficerNote {
 enum MessageDirection { TO_APPLICANT FROM_APPLICANT }
 enum MessageStatus    { QUEUED SENT NOT_DELIVERED NOT_SENT }   // TO_APPLICANT only
 
-/// The officer–applicant relay (§13). Separate from OfficerNote, which stays officers-only.
+/// The officer–applicant relay (§13). Separate from OfficerNote, which stays for officers and Raid Leads only.
 model ApplicantMessage {
   id              String   @id @default(cuid())
   applicationId   String
@@ -352,7 +352,7 @@ Raider** and an **Extend trial** menu (1 to 7 days), both answered through
 Trial role comes off through `member.roles.sync`); extend sets `trialCheckInAt = now + days` and
 clears `trialNudgedAt`, so the check-in comes back then. Leaving Trial by any route clears
 `trialStartedAt`, `trialNudgedAt` and `trialCheckInAt`. This is the only trial reminder;
-officers may still end a trial on the roster editor. The trial DM text is a placeholder until
+officers and Raid Leads may still end a trial on the roster editor (a Raid Lead only by promoting a Trial to Raider). The trial DM text is a placeholder until
 Robert writes the real one.
 
 ### Stand-by data and compatibility (new 609)
@@ -1168,8 +1168,8 @@ https://github.com/robpaolella/bureaucracy-forever/issues/713.
   | Answer | Core character (hold active) | Raider | Social |
   |---|---|---|---|
   | No answer | Slot held until lock-in, shown on the roster as not answered | not listed (**changed (731):** no row, so no No response list) | not listed |
-  | Accept | Roster, always, even past the role's number | Roster if the role has a free slot, otherwise stand-by | Stand-by; officers move them in |
-  | Tentative | Keeps the slot until an officer decides, even after lock-in | Stand-by, below raiders' Accepts | Stand-by |
+  | Accept | Roster, always, even past the role's number | Roster if the role has a free slot, otherwise stand-by | Stand-by; officers or Raid Leads move them in |
+  | Tentative | Keeps the slot until an officer or Raid Lead decides, even after lock-in | Stand-by, below raiders' Accepts | Stand-by |
   | Decline | Absent; the hold ends and the slot fills | Absent; any slot it held fills | Absent |
 
 - **Changed (868):** on a raid with stand-by off, the Raider and Social columns apply only to
@@ -1178,7 +1178,7 @@ https://github.com/robpaolella/bureaucracy-forever/issues/713.
 - Only an Accept takes a slot by itself. The exceptions are a core member's Tentative, and a
   Tentative an officer moved in.
 - An Accept or Tentative with no character (the member has none) has no role: it waits on
-  stand-by and is never moved in automatically. Officers may still move it in; it then counts
+  stand-by and is never moved in automatically. Officers or Raid Leads may still move it in; it then counts
   in no role.
 - A member who already holds a slot keeps it when their answer changes from Tentative to
   Accept, or when they give the same answer again.
@@ -1197,7 +1197,7 @@ https://github.com/robpaolella/bureaucracy-forever/issues/713.
   A Decline is never refused. An officer or Raid Lead answering for someone, adding them or
   moving them is never refused by it, and may still move anyone onto the roster.
 - With it off, no fill runs (When a slot opens): a slot a member's own change frees, a raised
-  role number or a hold ending at lock-in stays open, and only an officer moves someone in. The
+  role number or a hold ending at lock-in stays open, and only an officer or Raid Lead moves someone in. The
   officers' posts still go out. Accept both nights skips a night that refuses (Both nights above).
 - Switching it off keeps everyone already on stand-by where they are, and switching it on again
   moves nobody; later changes fill as usual.
@@ -1215,7 +1215,7 @@ https://github.com/robpaolella/bureaucracy-forever/issues/713.
   role keeps it.
 - A rank change moves the member between the raider and social groups without changing
   `queuedAt`.
-- Members see who is on stand-by but not the order; officers see the order. The order rule is
+- Members see who is on stand-by but not the order; officers and Raid Leads see the order. The order rule is
   never explained to members, in any reply or message.
 
 **When a slot opens** (decisions 9–11, 16, 20, findings 2 and 10)
@@ -1223,7 +1223,7 @@ https://github.com/robpaolella/bureaucracy-forever/issues/713.
   stand-by that is a raider's Accept, whose member is in the guild, and whose `movedOffAt` is
   null. It becomes `ROSTER` and `raid.slot.given` (`byOfficer: false`) is queued. Tentatives,
   socials, members an officer moved off and sign-ups with no character are never moved in
-  automatically: an officer moves them, or a Tentative switches to Accept.
+  automatically: an officer or Raid Lead moves them, or a Tentative switches to Accept.
 - A member's own change that frees or adds a slot runs a fill for the affected roles in the same
   transaction, from the raid's creation until its start, also after `locksAt` and after lock-in
   (decision 20): a Decline or a Tentative giving up a slot, a switch to another role, a core hold
@@ -1301,7 +1301,7 @@ https://github.com/robpaolella/bureaucracy-forever/issues/713.
   pending hold starts occupying if, before lock-in, the member answers Accept or Tentative with
   the core character; at lock-in it ends quietly (§6 step 3b).
 - An occupying hold keeps a slot in the character's role until lock-in, even before the member
-  answers. A Tentative core member keeps it after lock-in too, until an officer decides. Core
+  answers. A Tentative core member keeps it after lock-in too, until an officer or Raid Lead decides. Core
   members whose hold occupies a slot always get in, even past a role's number; the form warns when a
   role's core characters outnumber its slots.
 - Members not on the core list fill whatever slots are left. When none are left
@@ -1313,13 +1313,13 @@ https://github.com/robpaolella/bureaucracy-forever/issues/713.
 - **A hold ends** when the member declines (`DECLINED`), switches to another character
   (`SWITCHED`; **new (713):** also a confirmed change of role into a full role, or an officer
   moving them to another character, Chosen role), hasn't answered by lock-in (`NO_ANSWER`), is still pending at lock-in
-  (`NOT_BROUGHT`, or `DECLINED` when they declined), an officer moves them to stand-by
+  (`NOT_BROUGHT`, or `DECLINED` when they declined), an officer or Raid Lead moves them to stand-by
   (`OFFICER`), they leave the guild (`LEFT_GUILD`), or the character is removed from the core
   list or deleted (the row goes). Withdrawing an answer (Who answers, above) before lock-in keeps
   the hold, unanswered again, so lock-in still applies to it; after lock-in it ends the hold
   (`NO_ANSWER`) in the same transaction, with no go-ahead and no message to the member (the officers still get the `core_slot` post,
   reason `withdrew`), and the slot fills. Once ended it never comes back by itself: a later Accept is an
-  ordinary Accept (a slot if one is free, otherwise stand-by), and only an officer can put them
+  ordinary Accept (a slot if one is free, otherwise stand-by), and only an officer or Raid Lead can put them
   back, by moving them in or adding the character to the list again (which replaces a released
   row with an active one).
 - **Core-list edits** (an officer's edit, on a raid or for the series' future raids):
@@ -1541,8 +1541,8 @@ accepted, roster or stand-by).
   - when the result is unknown: "Delivery not confirmed."
   A retry edits this notice (§5, Decision messages); it never posts a second one.
 - **Thread messages**: on `on_message` in an application thread, if the author is not the bot
-  and the site says they're an officer, `POST /notes`. On edit/delete, PATCH/DELETE. Messages
-  from non-officers are ignored (they can't see the channel anyway). Webhook posts
+  and the site says they're an officer or Raid Lead, `POST /notes`. On edit/delete, PATCH/DELETE. Messages
+  from anyone else are ignored (they can't see the channel anyway). Webhook posts
   (`webhook_id` set, §13) are ignored too. Requires the
   **Message Content** privileged intent — enable it on the bot in the developer portal.
 - Web notes arrive as `application.note.post` and are posted by the bot as
@@ -1832,7 +1832,7 @@ closing line and is archived when the raid is cancelled or finishes.
   so nothing is lost.
 - **Mentions.** `@Officer` is a ping of `ROLE_OFFICER_ID` (allowed mentions limited to that
   role; unset: no ping and a logged warning), sent only when `mentionOfficers` is true. The site
-  sets it: on a lock-in summary that lists something only an officer can settle (a free slot
+  sets it: on a lock-in summary that lists something only an officer or Raid Lead can settle (a free slot
   with only Tentatives or socials waiting, a core member still Tentative, a role over its
   number); on every `slot_free` post; and on a `core_slot` post only when the slot is left open
   after lock-in. Members are named by character, never mentioned; an entry with no character
@@ -2089,7 +2089,7 @@ are in §13 Rendering, so the contract reads in one place.
    DPS), and shows whenever there is more than one choice; after sign-ups close it reads as
    text, naming the role when it isn't the character's own. Picking another character follows
    §7's switching rule (Chosen role, Switching character). With **Manage sign-ups** on, officers
-   get a **Change** button (not a menu) on every other member's Accept or Tentative row, on the
+   and Raid Leads get a **Change** button (not a menu) on every other member's Accept or Tentative row, on the
    roster and on stand-by, until the raid starts (§7, Chosen role); it opens a window with the
    same character lines and Role choice, where picking a character preselects its own role.
    Their own row follows the member's rules. A row whose role isn't its character's own names
@@ -2100,8 +2100,10 @@ are in §13 Rendering, so the contract reads in one place.
    revision 1) decides the look and the page's wording.
 6. **Roster editor** — lists everyone in the guild on Discord; a rank change (on a main, or the
    rank select on a member without one) enqueues `member.roles.sync` for the Raider, Raid Lead,
-   Trial and Social roles; Raid Lead is offered only while `DISCORD_ROLE_RAID_LEAD` is set. Officer rank is read-only, it comes from the Discord Officer role. Class changes made here
-   (an officer editing a member's characters) enqueue `member.classes.sync` (§5).
+   Trial and Social roles; Raid Lead is offered only while `DISCORD_ROLE_RAID_LEAD` is set. Officer rank is read-only, it comes from the Discord Officer role. Officers and Raid Leads edit
+   characters here; a Raid Lead's rank change is limited to Trial → Raider (anything else is refused:
+   "Raid Leads may only promote a Trial to Raider."). Class changes made here
+   (an officer or Raid Lead editing a member's characters) enqueue `member.classes.sync` (§5).
 7. **Set my main (Discord)** — the panel's "Set my main" button asks class, then spec (from
    `/classes`), then the raid role only when the spec fills two (Feral: tank or melee), then a
    modal for the first and second name (WoW Forever names are two parts, 12 letters each), and
@@ -2115,7 +2117,7 @@ are in §13 Rendering, so the contract reads in one place.
    and raid role it has are marked "your current pick" (marked, not pre-selected: Discord sends
    nothing when a pre-selected option is picked again) and the name modal opens filled in, from
    `GET /members/:discordId`. That look-up is best effort; without it the flow runs unmarked.
-8. **/recruitment (Discord)** — officers run it in the recruitment channel
+8. **/recruitment (Discord)** — officers and Raid Leads run it in the recruitment channel
    (`RECRUITMENT_NEEDS_CHANNEL_ID`): class, then spec (each spec shows its current status), then
    High / Medium / Closed. The bot writes it through `PUT /needs`.
 
@@ -2381,7 +2383,7 @@ lines are plain, neutral in pronouns and have no exclamation marks.
 Officers and Raid Leads talk to a pending applicant through the bot, and the applicant answers by DMing the
 bot. The site owns every rule below; the bot relays and renders. Decided with Robert on
 robpaolella/bureaucracy-forever-discord-bot#98; not open for re-litigation. A relay message is an
-`ApplicantMessage` (§3), a separate table from `OfficerNote`: notes stay officers-only, and
+`ApplicantMessage` (§3), a separate table from `OfficerNote`: notes stay for officers and Raid Leads only, and
 nothing in the relay is ever a note. "Thrall" below stands for the applicant's character name
 (§12).
 
@@ -2579,6 +2581,13 @@ the rows that exist. **Changed (731):** the tick creates unanswered `ROSTER` row
 unchanged and the bot needs no change.
 
 ## Contract follow-ups
+
+- **Raid Leads named in §3, §9.5, §9.6 and §9.8 (865):** site
+  https://github.com/robpaolella/bureaucracy-forever/issues/865. Wording only, finishing 831 below. Consumer:
+  `bureaucracy-forever-discord-bot` (its `/recruitment` access is
+  https://github.com/robpaolella/bureaucracy-forever-discord-bot/issues/544, closed): copy this contract
+  word for word. No bot behaviour, route or payload change; trial check-ins stay officer-only. No other
+  consumer repo reads these sections.
 
 - **Stand-by off (868):** site https://github.com/robpaolella/bureaucracy-forever/issues/868.
   §3 adds `Raid.standbyAllowed`; §4 adds the optional `standbyAllowed` to `GET /raids/:id` and the
