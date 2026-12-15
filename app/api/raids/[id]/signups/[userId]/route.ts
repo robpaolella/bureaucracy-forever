@@ -9,7 +9,7 @@ import { jsonBody, NO_STORE, requireOfficerOrRaidLead } from '../../../../_offic
  * PATCH /api/raids/:id/signups/:userId — `{ standing: ROSTER|BENCH, replacementUserId? }`:
  * officers move members onto the roster or to stand-by until the raid is over (SYNC-SPEC §7).
  * `replacementUserId` (BENCH only) is who gets the freed slot, someone on stand-by for that
- * role; left out, the next in line gets it while the role has a free slot (lib/character-switch.ts).
+ * role; left out, the officer leaves the freed slot open (lib/character-switch.ts).
  */
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string; userId: string }> }) {
   const auth = await requireOfficerOrRaidLead();

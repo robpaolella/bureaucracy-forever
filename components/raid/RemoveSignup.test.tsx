@@ -24,11 +24,11 @@ const bothResults = [
   { name: 'Second', startsAt: '2030-01-03T04:00:00Z', outcome: 'saved' as const, message: null, place: null, role: null },
 ];
 const QUIET = "They aren't told. They can answer again, or you can add them back with Add someone.";
-// Conditional: a role over its number frees no slot, and Tentatives, socials and moved-off members never move up by themselves.
-const MOVES_UP = 'If that frees a Healer slot and a raider who accepted is waiting on stand-by, the first one moves up and gets a message.';
+// Conditional: removing someone from an over-full role may free no slot.
+const MOVES_UP = 'If that frees a Healer slot, it stays open. Nobody moves in from stand-by.';
 
 describe('removeLines', () => {
-  it('for a roster Accept: the slot opens and stand-by moves up', () => {
+  it('for a roster Accept: a freed slot stays open', () => {
     expect(removeLines(row('notary'), ahead)).toEqual(['notary comes off the roster and gives up their Healer slot.', MOVES_UP, QUIET]);
   });
 

@@ -111,14 +111,16 @@ describe.skipIf(process.env.CHOSEN_ROLE_INTEGRATION !== '1')('the role a sign-up
     expect(await jobs('raid.slot.given')).toEqual([{ raidId: 'raid', discordId: id(1), characterName: 'Sample Bark', role: 'tank', byOfficer: false }]);
   });
 
-  it('an officer moving them to stand-by names the chosen role, and the fill comes from that line', async () => {
+  it('an officer moving them to stand-by names the chosen role and leaves that slot open', async () => {
     await seed(1, { standing: 'ROSTER', queuedAt: at(100), chosenRole: 'TANK' });
     await seed(3, { standing: 'BENCH', queuedAt: at(90) });
     await seed(2, { standing: 'BENCH', queuedAt: at(80) });
     as(9);
     expect((await MOVE(new Request('http://localhost', { method: 'PATCH', body: JSON.stringify({ standing: 'BENCH' }) }), { params: Promise.resolve({ id: 'raid', userId: 'u1' }) })).status).toBe(200);
     expect(await jobs('raid.standby.moved')).toEqual([{ raidId: 'raid', discordId: id(1), characterName: 'Sample Bark', role: 'tank' }]);
-    expect(await jobs('raid.slot.given')).toEqual([{ raidId: 'raid', discordId: id(2), characterName: 'Sample Two', role: 'tank', byOfficer: false }]);
+    expect(await standing(2)).toBe('BENCH');
+    expect(await standing(3)).toBe('BENCH');
+    expect(await jobs('raid.slot.given')).toEqual([]);
   });
 
   it('GET /api/bot/raids/:id counts the bars and slots in the chosen role and places the viewer there', async () => {
@@ -155,8 +157,9 @@ describe.skipIf(process.env.CHOSEN_ROLE_INTEGRATION !== '1')('the role a sign-up
     await seed(2, { standing: 'BENCH', queuedAt: at(90) });
     as(9);
     expect((await MOVE(new Request('http://localhost', { method: 'PATCH', body: JSON.stringify({ standing: 'BENCH' }) }), { params: Promise.resolve({ id: 'raid', userId: 'u1' }) })).status).toBe(200);
-    expect(await jobs('raid.officers.post')).toEqual([{ raidId: 'raid', kind: 'core_slot', mentionOfficers: false, character: 'Sample Bark', role: 'tank', reason: 'moved_off', outcome: 'filled',
-      filledBy: { character: 'Sample Two', name: 'Member 2', byOfficer: false } }]);
+    expect(await standing(2)).toBe('BENCH');
+    expect(await jobs('raid.slot.given')).toEqual([]);
+    expect(await jobs('raid.officers.post')).toEqual([{ raidId: 'raid', kind: 'core_slot', mentionOfficers: false, character: 'Sample Bark', role: 'tank', reason: 'moved_off', outcome: 'open', filledBy: null }]);
   });
 
   it("an unanswered core hold still holds the core character's own role for placement but isn't counted", async () => {

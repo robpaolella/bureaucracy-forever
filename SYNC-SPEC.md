@@ -801,7 +801,7 @@ mentions: {
 | `raid.delete` | `{ raidId, threadId, messageId }`: the raid row is already gone, so nothing is fetched. Delete the thread (archive it when the bot lacks Manage Threads), then the message. Quiet: no thread notice, no DMs. Missing objects count as done. **New (609):** the payload adds `officerThreadId` (or `null`); the bot archives that thread too, quietly. A bot from before 609 ignores it, and the thread archives itself after a week. | — | — |
 | `raid.slot.given` | **New (609).** "You're in" (§8, Raid DMs). `{ raidId, discordId, characterName, role, byOfficer }`; `role` is `tank`, `healer` or `dps`, and `characterName` and `role` are `null` only for an officer or Raid Lead's move of a sign-up with no character (§8); `byOfficer` is true when an officer or Raid Lead moved them in, false for an automatic fill (§7). First re-read `GET /raids/:id?discordId=`: unless `viewer.place` is `"roster"`, send nothing and ack `{ skipped: "not on the roster" }`. Otherwise DM the member; a refused DM pings them in the raid's thread instead, in one message that mentions only them. | `{ dmDelivered: true\|false }` (false: pinged in the thread), or `{ skipped }` | — |
 | `raid.standby.moved` | **New (609).** "Moved to stand-by" (§8, Raid DMs). `{ raidId, discordId, characterName, role }`, both nullable as for `raid.slot.given`. Re-read as for `raid.slot.given`; unless `viewer.place` is `"standby"`, ack `{ skipped: "not on stand-by" }`. DM, with the same thread fallback. | as `raid.slot.given` | — |
-| `raid.signup.changed` | **New (713).** "An officer or Raid Lead changed your sign-up" (§8, Raid DMs). `{ raidId, discordId, characterId, characterName, role, place, slotGiven, removedReserves }`: `role` is the role the sign-up now counts in (`tank`, `healer` or `dps`); `place` is `"roster"` or `"standby"` after the change; `slotGiven` is true when the change moved them from stand-by onto the roster; `removedReserves` is `[{ kind, itemName, reason }]` as in the `PUT /raids/:id/character` reply, `[]` for a role-only change. First re-read `GET /raids/:id?discordId=`: unless `viewer.character.id` equals `characterId`, `viewer.role` equals `role` and `viewer.place` equals `place`, send nothing and ack `{ skipped: "changed since" }` (a later change or move sends its own message). Otherwise DM the member, with the same thread fallback. | as `raid.slot.given` | — |
+| `raid.signup.changed` | **New (713).** "An officer or Raid Lead changed your sign-up" (§8, Raid DMs). `{ raidId, discordId, characterId, characterName, role, place, slotGiven, removedReserves }`: `role` is the role the sign-up now counts in (`tank`, `healer` or `dps`); `place` is `"roster"` or `"standby"` after the change; `slotGiven` is retained for compatibility and is false for officer changes (they never move a stand-by member onto the roster); `removedReserves` is `[{ kind, itemName, reason }]` as in the `PUT /raids/:id/character` reply, `[]` for a role-only change. First re-read `GET /raids/:id?discordId=`: unless `viewer.character.id` equals `characterId`, `viewer.role` equals `role` and `viewer.place` equals `place`, send nothing and ack `{ skipped: "changed since" }` (a later change or move sends its own message). Otherwise DM the member, with the same thread fallback. | as `raid.slot.given` | — |
 | `raid.core.released` | **New (609).** "Core slot released" at lock-in (§8, Raid DMs). `{ raidId, discordId, characterName, role }`. Re-read as for `raid.slot.given`; when `viewer.response` is no longer `null` (they answered meanwhile), ack `{ skipped: "answered" }`. DM, with the same thread fallback. | as `raid.slot.given` | — |
 | `raid.core.remind` | **New (609).** Core members' sign-up reminder (§8, Raid DMs), scheduled (§6 step 3a) or from **Nudge in Discord**. `{ raidId, members: [{ discordId, characterName }], hours, lockInAt }`: `hours` is 48 or 24 for a scheduled reminder and `null` for Nudge (the wording is the same; `hours` is only for the bot's log); `lockInAt` is ISO. DM each member once, naming their character; refused DMs are pinged in the raid's thread, then one thread line that pings nobody counts both, skip members who left the server, post nothing when none are reachable, and never DM or ping twice, all as for `raid.remind`. | — | — |
 | `raid.officers.post` | **New (609).** A post in the officers' raid thread (§8, Officers' raid threads). `{ raidId, kind, … }`, `kind` one of `core_slot`, `lockin`, `slot_free`, `closed`, with the fields §8 lists for each, and `mentionOfficers` (boolean). The bot reads `officerThreadId` from `GET /raids/:id` when the job runs, never from the payload, so a thread made by an earlier job is reused. No thread yet (or it was deleted): post the message in `OFFICERS_CHANNEL_ID` and open a thread on it, named after the raid, set to auto-archive after a week; otherwise unarchive the thread if needed, rename it if the raid's name changed, and post there. Kind `closed` with no thread posts nothing and acks `{ skipped: "no thread" }`; otherwise it posts the closing line, then archives the thread. Missing permission to make or post in the thread: post in the channel itself, log a warning, and ack `threadId: null`. | `{ threadId, messageId, replacesThreadId? }` (`threadId` `null` for the channel fallback), or `{ skipped }`. **New (652):** `replacesThreadId` is the thread id the bot read from `GET /raids/:id` and found gone, sent only when it then opened a new thread. | store a non-null `threadId` as `Raid.officerThreadId` while it is empty, and never overwrite a stored one. **New (652):** with `replacesThreadId`, replace `Raid.officerThreadId` with `threadId` only when it still equals `replacesThreadId`; otherwise (a stale or repeated ack, a `threadId` of `null` or missing, or a `replacesThreadId` equal to `threadId`) change nothing. The next officers' post for that raid then reads the new thread. The field is additive: a bot from before this change never sends it, and a site from before it ignores it, so each keeps working with the other. |
@@ -857,9 +857,9 @@ bot re-reads the member's place (above) and skips a message that is no longer tr
 **The 713 job** (critique finding 8). The site queues `raid.signup.changed` only in the same
 transaction as a real change an officer makes to someone else's sign-up (§7, Chosen role): one
 job per change, none for a change that changes nothing, and none on the officer's own row, which
-follows the member's rules (members get no message for their own change). When the change also
-gives the member a slot, `slotGiven` says so and no `raid.slot.given` is queued for them; anyone
-else the change's fill moves in gets `raid.slot.given` as usual. It is a raid job (entity the
+follows the member's rules (members get no message for their own change). Officer changes keep
+stand-by members waiting and leave freed slots open: `slotGiven` is false, and no
+`raid.slot.given` is queued. It is a raid job (entity the
 `raidId`), and a retry never messages twice (the bot's per-job record).
 
 ### Decision messages
@@ -1201,22 +1201,23 @@ https://github.com/robpaolella/bureaucracy-forever/issues/713.
   null. It becomes `ROSTER` and `raid.slot.given` (`byOfficer: false`) is queued. Tentatives,
   socials, members an officer moved off and sign-ups with no character are never moved in
   automatically: an officer moves them, or a Tentative switches to Accept.
-- Every change that can free or add a slot runs a fill for the affected roles in the same
-  transaction, from the raid's creation until its start, also after `locksAt` (an officer's
-  change) and after lock-in (decision 20): a Decline or a Tentative giving up a slot, a switch to
-  another role, a core hold ending, a raised role number, an officer's move, a character whose
-  role changes or that is deleted, and a member who leaves the guild. Never for a `CANCELLED` or
-  `DONE` raid. Concurrent changes to one raid's sign-ups are serialised (two Accepts racing for
-  the last slot: one gets it, the other goes on stand-by).
+- A member's own change that frees or adds a slot runs a fill for the affected roles in the same
+  transaction, from the raid's creation until its start, also after `locksAt` and after lock-in
+  (decision 20): a Decline or a Tentative giving up a slot, a switch to another role, a core hold
+  ending, a raised role number, a character whose role changes or that is deleted, and a member
+  who leaves the guild. An officer or Raid Lead action that removes someone or frees their slot
+  leaves it open instead, while still making the officers' posts below. Never for a `CANCELLED`
+  or `DONE` raid. Concurrent changes to one raid's sign-ups are serialised (two Accepts racing
+  for the last slot: one gets it, the other goes on stand-by).
 - An answer that takes a free slot at once (a raider's Accept) gets no "You're in" message:
   the reply's placement sentence says it.
 - **Officers or Raid Leads** may move anyone onto the roster, even past the role's number
   (`raid.slot.given` with `byOfficer: true`; `movedOffAt` cleared), or onto stand-by. Moving
-  someone off and giving the slot to another member is one action: the officer or Raid Lead chooses who gets
-  the slot, with the next in line already picked; there is no "leave the slot open" choice (an
-  officer or Raid Lead who wants fewer people lowers the role's number). The member moved off gets
-  `movedOffAt` and `raid.standby.moved`, and is never moved back automatically for that raid.
-  Moving off a core member ends their hold (`OFFICER`).
+  someone off is one action: the officer or Raid Lead may choose a member on stand-by to take the
+  slot, or leave it open; the window defaults to **Leave the spot open** and still tags the next
+  raider Accept as **Next in line**. The member moved off gets `movedOffAt` and
+  `raid.standby.moved`, and is never moved back automatically for that raid. Moving off a core
+  member ends their hold (`OFFICER`).
 - **New (734):** **Officers or Raid Leads** may also remove anyone from a raid, from any list (roster, a core
   member who hasn't answered, stand-by, Absent), until it is marked done (`DONE`), so also after
   it starts or ends; a `DONE` or cancelled raid is refused (409 "This raid is over."). Officer or Raid Lead route,
@@ -1224,9 +1225,8 @@ https://github.com/robpaolella/bureaucracy-forever/issues/713.
   member, `200 { raidId, userId, removed }`). In one transaction, under the member's sign-up lock,
   the reserve tier lock and the raid slot lock, it deletes the member's sign-up on that raid, their
   reserves on it and their core entry on it, released or not (that raid only: the series' core list
-  and other raids are untouched). A slot they held, or held for them, fills by the rules above (the
-  next stand-by Accept gets `raid.slot.given`, before the start only); an occupying core hold gets
-  the officers' `core_slot` post with reason `removed`; the raid's post refreshes
+  and other raids are untouched). A slot they held, or held for them, stays open; an occupying core
+  hold gets the officers' `core_slot` post with reason `removed`; the raid's post refreshes
   (`raid.update`) when posted. Nobody is told about the removal itself: no DM and no new job. A
   member with no sign-up and no core entry there returns `removed: false` and changes nothing.
   The member may answer again like anyone not on the raid, or an officer or Raid Lead adds them back; since the
@@ -1314,7 +1314,7 @@ https://github.com/robpaolella/bureaucracy-forever/issues/713.
     hold ends at once, in the same transaction (`NO_ANSWER` when they haven't answered,
     `NOT_BROUGHT` or `DECLINED` for a pending hold), with no message to the member and no
     officers' post, since it never occupied a slot.
-  - Removing an unanswered core character frees its slot, which fills.
+  - Removing an unanswered core character frees its slot and leaves it open.
   - Removing a core member who accepted leaves them on the roster as an ordinary Accept.
   - Removing a Tentative core member moves them to stand-by, after a warning in the form (the
     one exception to "never moves anyone off by itself": a non-core Tentative never holds a
@@ -1340,9 +1340,9 @@ https://github.com/robpaolella/bureaucracy-forever/issues/713.
   roster summary (§6 step 3b). Sign-ups carry on as before until `locksAt`.
 - At lock-in, core members who haven't answered lose their held slot and get
   `raid.core.released`; their slots fill. Tentative core members keep theirs.
-- After lock-in, a slot freed by a late decline or an officer's change fills automatically
-  until the raid starts. When it can't (only Tentatives or socials wait), officers get a
-  `slot_free` post (§6).
+- After lock-in, a slot freed by a late member decline fills automatically until the raid starts;
+  an officer or Raid Lead change leaves it open. When it can't (only Tentatives or socials wait),
+  officers get a `slot_free` post (§6).
 
 **Chosen role** (new, 713; decisions 1–11, Q1 to Q3, critique findings 1–4 and 6–8)
 - **What can be chosen** (decisions 1–2). Tank, Healer or DPS, the three roles a raid's slots
@@ -1410,24 +1410,23 @@ https://github.com/robpaolella/bureaucracy-forever/issues/713.
   starts (`startsAt`), after sign-ups close too; never on a `CANCELLED` or `DONE` raid. No go-ahead,
   and nobody is bumped:
   - A slot holder keeps the slot in the new role, even past its number (officers see "Over by
-    N"). The old role's slot fills.
-  - Someone on stand-by moves to the new role's line, and the ordinary fill runs for both
-    roles, so they get a free slot in the new role when they are first in line for it. An
-    officer's earlier move to stand-by (`movedOffAt` set) still blocks any automatic move in;
-    Tentatives and socials stay on stand-by. A change that keeps the role they count in (another
+    N"). The old role's slot stays open; nobody moves in from stand-by.
+  - Someone on stand-by moves to the new role's line and stays on stand-by, even if that
+    role has a free slot and they are first in line. To give them a slot, the officer must
+    explicitly move them onto the roster or choose them as a replacement in Move to stand-by. A change that keeps the role they count in (another
     character in the same role) keeps their standing and place in line.
   - `queuedAt` is set to now when the role counted changes, as for members.
   - A core member an officer moves to another character loses the hold (`SWITCHED`) and keeps an
     ordinary slot, a Tentative too (as someone an officer moved in); officers get a `core_slot`
     post, reason `switched`, whose outcome is `kept` when the new character counts in the same
-    role, and otherwise what became of the old role's slot (`filled`, `open` or `over`), as for
+    role, and otherwise what became of the old role's slot (`open` or `over`), as for
     any hold that ends. A role-only change by an officer keeps the hold, and the held slot
     counts in the new role.
   - The answer, its source, "set by" and `movedOffAt` stay as they were. `raid.update` is
     queued when the post's counts change, as for any sign-up change.
   - Each real change queues one `raid.signup.changed` (§5) in the same transaction, saying
-    what they bring now and where they stand; a change that also gives them a slot says so
-    there, with no separate "You're in". The same character and role changes nothing and queues
+    what they bring now and where they stand; `slotGiven` is false because the change never
+    moves a stand-by member onto the roster. The same character and role changes nothing and queues
     nothing.
   - A member's and an officer's change to one raid at the same moment are serialised, as every
     sign-up change is (When a slot opens): the second sees the first's result, and the
@@ -1446,8 +1445,8 @@ https://github.com/robpaolella/bureaucracy-forever/issues/713.
 | Back to the default | Red Tape on a Tank slot by choice | Chooses Healer, the Druid's own role | No choice stored; a switch into Healers, by the rules above (the slot moves if one is free, otherwise the warning). |
 | A core Paladin, a free slot | Rubber Stamp (Paladin, Tank) is core and Accepted, holding a Tank slot; Healers 2/3 | Chooses Healer | No warning. The hold stays, now in a Healer slot; the Tank slot fills from the Tank line. |
 | A core Paladin, role full | The same, Healers 3/3 | The same pick | Warning: "Switching to Healer gives up your core slot with Rubber Stamp. Healers are full, so you'll go on stand-by for Healers, and the core slot won't come back if you change your mind." **Confirm**: the hold ends (`SWITCHED`), Rubber Stamp goes on the Healer line, the Tank slot fills, and officers get "Core slot given up: Rubber Stamp (Tank) chose to play Healer instead. …". Picking Tank again later is an ordinary change. |
-| An officer moves a Shaman healer to DPS, DPS full | Ink Well (Shaman, Healer) holds a Healer slot; DPS 15/15; Paper Trail, a raider's Accept, is first on the Healer line | An officer chooses DPS for Ink Well in the row's Change window | No warning. Ink Well keeps a slot, now DPS: 16/15, "Over by 1" for officers. Paper Trail gets the Healer slot (`raid.slot.given`). Ink Well gets `raid.signup.changed`: "An officer or Raid Lead changed your sign-up for **Hyjal Summit — Tue Nov 24**: you're bringing Ink Well as DPS. You're on the roster. …" |
-| The same, Ink Well on stand-by | Ink Well on the Healer line | The same change | Ink Well moves to the DPS line, `queuedAt` now. DPS is full, so they stay on stand-by: "… You're on stand-by; we'll message you if you get a slot. …". With a DPS slot free and Ink Well a raider's Accept, the fill gives them the slot and the one DM says "That gave you a slot on the roster." |
+| An officer moves a Shaman healer to DPS, DPS full | Ink Well (Shaman, Healer) holds a Healer slot; DPS 15/15; Paper Trail, a raider's Accept, is first on the Healer line | An officer chooses DPS for Ink Well in the row's Change window | No warning. Ink Well keeps a slot, now DPS: 16/15, "Over by 1" for officers. The Healer slot stays open and Paper Trail stays on stand-by. Ink Well gets `raid.signup.changed`: "An officer or Raid Lead changed your sign-up for **Hyjal Summit — Tue Nov 24**: you're bringing Ink Well as DPS. You're on the roster. …" |
+| The same, Ink Well on stand-by | Ink Well on the Healer line | The same change | Ink Well moves to the DPS line, `queuedAt` now. DPS is full, so they stay on stand-by: "… You're on stand-by; we'll message you if you get a slot. …". Even with a DPS slot free and Ink Well a raider's Accept, they stay on stand-by. The officer must explicitly give them a slot; the role change fills nothing. |
 | Switching character, its own role full | Wax Seal (Warrior, Tank) holds a Tank slot; DPS 15/15 | The member brings their alt Quill Case (Druid, own role DPS) | No warning. Quill Case comes as a Tank by choice and keeps the Tank slot. Choosing DPS afterwards is a change into a full role, with its warning. |
 | The same, the new character can't play the held role | The same; Healers 3/3 | Brings Ink Tray (Shaman, own role Healer) | Warning: "Healers are full. Bringing Ink Tray gives up your Tank slot, and you'll go on stand-by for Healers." **Confirm**: Ink Tray goes on the Healer line in its own role; the Tank slot fills. |
 | A deleted character | A member's main is Wax Seal (Warrior, Tank); their sign-up brings the alt Blot Paper (Priest, Healer) as DPS by choice, holding a DPS slot | Blot Paper is deleted | The sign-up falls back to the main and the choice is cleared, so it counts as Tank. As for any deleted character it loses its slot and goes on the Tank line (`queuedAt` now); the DPS slot fills, and the ordinary fill gives Wax Seal a free Tank slot if there is one. |
@@ -1775,7 +1774,8 @@ in names is escaped. Plain, no exclamation marks.
   you're bringing <character> as <a role>. <place sentence> <reserves sentence> Raid post:
   <post> · Web: <web>". `<a role>` is "a Tank", "a Healer" or "DPS". The place sentence:
   "You're on the roster." for `place` `roster`; "That gave you a slot on the roster." when
-  `slotGiven`; "You're on stand-by; we'll message you if you get a slot." for `standby`. The
+  `slotGiven` (legacy compatibility only; current officer changes always send false);
+  "You're on stand-by; we'll message you if you get a slot." for `standby`. The
   reserves sentence only when `removedReserves` isn't empty: "<character> can't take some of
   your loot reserves, so they were removed: <item> (hard reserve), <item> (soft reserve)."
   (`HR` is a hard reserve, `SR` a soft one). There is no DM when members change their own
@@ -1783,9 +1783,9 @@ in names is escaped. Plain, no exclamation marks.
   Example: "An officer or Raid Lead changed your sign-up for **Hyjal Summit — Tue Nov 24**: you're bringing
   Ink Well as DPS. You're on the roster. Raid post: https://discord.com/channels/… · Web:
   https://www.bureauguild.com/members/calendar/…"
-  Example, a character change that removed a reserve and gave a slot: "An officer or Raid Lead changed your
-  sign-up for **Onyxia's Lair — Sat Nov 21**: you're bringing Red Tape as a Tank. That gave you
-  a slot on the roster. Red Tape can't take some of your loot reserves, so they were removed:
+  Example, a character change that removed a reserve and kept a slot: "An officer or Raid Lead changed your
+  sign-up for **Onyxia's Lair — Sat Nov 21**: you're bringing Red Tape as a Tank. You're on
+  the roster. Red Tape can't take some of your loot reserves, so they were removed:
   … (hard reserve). Raid post: … · Web: …" (the … before "(hard reserve)" is the item's
   name).
   When Discord refuses the DM, the raid's thread gets one message mentioning only the member,
@@ -2032,17 +2032,16 @@ are in §13 Rendering, so the contract reads in one place.
    `confirm: true`). With **Manage sign-ups** on, officers or Raid Leads get **Move to stand-by** on each slot row
    with an answer and **Move to roster** on each stand-by row (anyone, Tentatives and socials too, even
    past the role's number). **Move to stand-by** opens "Move <name> to stand-by?" listing that role's
-   stand-by in line order, the first raider Accept preselected and tagged "Next in line" (no tag when
-   only Tentatives or socials wait): **Move to stand-by** sends `PATCH /api/raids/:id/signups/:userId`
-   with `{ standing: 'BENCH', replacementUserId }` for the chosen member (§7), and with nobody waiting
-   in that role it sends no `replacementUserId` and the slot opens for the next who accepts. For a core
+   stand-by in line order, with **Leave the spot open** selected by default; the first raider Accept
+   is tagged "Next in line" (no tag when only Tentatives or socials wait): **Move to stand-by** sends
+   `PATCH /api/raids/:id/signups/:userId` with `{ standing: 'BENCH', replacementUserId }` for the
+   chosen member, or no `replacementUserId` to leave the slot open. For a core
    member the window adds that their core slot with that character ends. **Cancel**, Escape and the
    backdrop write nothing. The approved design
    (https://github.com/robpaolella/bureaucracy-forever/issues/613) decides the details.
    **New (734):** with **Manage sign-ups** on, officers or Raid Leads also get **Remove** (a × at the row's end) on
    every row: roster, core "Not answered", stand-by and Absent. It opens "Remove <name> from this
-   raid?" saying which list they come off, that they give up their slot (and, before the start, that
-   a raider who accepted and waits on stand-by moves up if that frees one), that a core member's core slot ends for this raid only, how many loot
+   raid?" saying which list they come off, that their slot stays open, that a core member's core slot ends for this raid only, how many loot
    reserves are deleted, and that they aren't told. **Remove** sends `DELETE
    /api/raids/:id/signups/:userId` (§7); a refusal shows inside the window. **Keep them**, Escape and
    the backdrop write nothing. Unlike Add someone and the moves, which end with the raid, Remove lasts
@@ -2544,6 +2543,12 @@ the rows that exist. **Changed (731):** the tick creates unanswered `ROSTER` row
 unchanged and the bot needs no change.
 
 ## Contract follow-ups
+
+- **Officer-managed roster slots stay open (867):** Consumer:
+  `bureaucracy-forever-discord-bot`. File an issue titled **"Copy site wording: officer roster
+  changes leave stand-by slots open"** after this merges. It copies this contract word for word
+  only; the bot does not call the site routes that move, remove, withdraw, change or alter core
+  sign-ups, so there is no bot behaviour change. The add-on and helper do not consume this rule.
 
 - **Restored linked-night ping (834):** consumer `bureaucracy-forever-discord-bot` copies
   this changed contract word for word and updates core-ping wording in

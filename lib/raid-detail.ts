@@ -181,8 +181,8 @@ export function standbyByRole(standby: DetailRow[], officer: boolean): StandbyGr
 
 /**
  * Who can take a slot an officer frees in `role` (SYNC-SPEC §7): that role's stand-by in line order, and
- * `next`, the member the server picks when no one is chosen (the first raider Accept not moved off by an
- * officer; null when only Tentatives or socials wait).
+ * `next`, the member tagged Next in line (the first raider Accept not moved off by an
+ * officer; null when only Tentatives or socials wait). No choice leaves the slot open.
  */
 export function replacementChoices(standby: DetailRow[], role: CompositionRole): { rows: DetailRow[]; next: string | null } {
   const rows = standbyByRole(standby, true).find((g) => g.role === role)?.rows ?? [];

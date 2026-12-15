@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Pool } from 'pg';
 import { startTestDatabase } from '@/lib/test-db';
 import { PrismaPg } from '@prisma/adapter-pg';
@@ -37,6 +37,8 @@ describe.skipIf(process.env.OFFICER_MOVE_INTEGRATION !== '1')('officer moves on 
     db = new PrismaClient({ adapter: new PrismaPg(pool) }); state.db = db;
   }, 120_000);
   afterAll(async () => { await db?.$disconnect(); await pool?.end(); if (container) docker('stop', container); });
+
+  afterEach(() => vi.unstubAllEnvs());
 
   // Members: raiders 1–5 (healer mains), 6 a social, 7 a raider with no character, 8 a raider with a tank main, 9 an officer.
   beforeEach(async () => {
@@ -81,14 +83,19 @@ describe.skipIf(process.env.OFFICER_MOVE_INTEGRATION !== '1')('officer moves on 
     expect(await db.outboxJob.count({ where: { type: 'raid.update' } })).toBe(1);
   });
 
-  it('moves someone off to stand-by and gives the slot to the next in line when no replacement is named', async () => {
+  it.each(['officer', 'raid-lead'])('%s moves someone off to stand-by and leaves the slot open when no replacement is named', async (role) => {
     await fullHealers();
+    if (role === 'raid-lead') {
+      vi.stubEnv('DISCORD_ROLE_RAID_LEAD', 'local-raid-lead');
+      await db.user.update({ where: { id: 'u9' }, data: { role: 'MEMBER', rank: 'RAID_LEAD' } });
+      state.session!.role = 'member';
+    }
     expect((await move(1, { standing: 'BENCH' })).status).toBe(200);
     expect(await row(1)).toMatchObject({ standing: 'BENCH', movedOffAt: expect.any(Date) });
-    expect(await row(4)).toMatchObject({ standing: 'ROSTER' });
+    expect(await row(4)).toMatchObject({ standing: 'BENCH' });
     expect(await row(3)).toMatchObject({ standing: 'BENCH' });
     expect(await jobs('raid.standby.moved')).toEqual([{ raidId: 'raid', discordId: id(1), characterName: 'Sample1', role: 'healer' }]);
-    expect(await jobs('raid.slot.given')).toEqual([{ raidId: 'raid', discordId: id(4), characterName: 'Sample4', role: 'healer', byOfficer: false }]);
+    expect(await jobs('raid.slot.given')).toEqual([]);
   });
 
   it('gives the slot to the chosen replacement, an Accept behind the next in line', async () => {
@@ -133,7 +140,7 @@ describe.skipIf(process.env.OFFICER_MOVE_INTEGRATION !== '1')('officer moves on 
     await seed(1, { standing: 'ROSTER', response: 'ACCEPT', queuedAt: at(100) });
     await seed(3, { standing: 'BENCH', response: 'ACCEPT', queuedAt: at(50) });
     expect((await move(1, { standing: 'BENCH' })).status).toBe(200);
-    expect(await row(3)).toMatchObject({ standing: 'ROSTER' });
+    expect(await row(3)).toMatchObject({ standing: 'BENCH' });
     expect((await answer(3, { response: 'absent', confirm: true })).status).toBe(200);
     expect(await row(1)).toMatchObject({ standing: 'BENCH', movedOffAt: expect.any(Date) });
     expect((await answer(1, { response: 'accept' })).status).toBe(200);
@@ -199,6 +206,25 @@ describe.skipIf(process.env.OFFICER_MOVE_INTEGRATION !== '1')('officer moves on 
     await fullHealers();
     await seed(5, { standing: 'ROSTER', response: 'ACCEPT', queuedAt: at(100) });
     expect((await move(1, { standing: 'BENCH' })).status).toBe(200);
+    expect(await row(4)).toMatchObject({ standing: 'BENCH' });
+    expect(await jobs('raid.slot.given')).toEqual([]);
+  });
+
+  it.each(['officer', 'raid-lead'])('%s leaves the queue untouched when an over-full role falls from 15/14 to 14/14', async (role) => {
+    await fullHealers();
+    if (role === 'raid-lead') {
+      vi.stubEnv('DISCORD_ROLE_RAID_LEAD', 'local-raid-lead');
+      await db.user.update({ where: { id: 'u9' }, data: { role: 'MEMBER', rank: 'RAID_LEAD' } });
+      state.session!.role = 'member';
+    }
+    await db.raid.update({ where: { id: 'raid' }, data: { requirements: { ...ONE_EACH, healer: 14 } } });
+    for (let n = 10; n < 24; n++) {
+      await db.user.create({ data: { id: `u${n}`, discordId: id(n), discordName: `Sample ${n}`, rank: 'RAIDER', role: 'MEMBER', inGuild: true,
+        characters: { create: { id: `c${n}`, name: `Sample ${n}`, class: 'PRIEST', spec: 'Holy', raidRole: 'HEALER', isMain: true } } } });
+      await seed(n, { standing: 'ROSTER', response: 'ACCEPT', characterId: `c${n}`, queuedAt: at(100) });
+    }
+    expect((await move(1, { standing: 'BENCH' })).status).toBe(200);
+    expect(await db.signup.count({ where: { raidId: 'raid', standing: 'ROSTER' } })).toBe(14);
     expect(await row(4)).toMatchObject({ standing: 'BENCH' });
     expect(await jobs('raid.slot.given')).toEqual([]);
   });
