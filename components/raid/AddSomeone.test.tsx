@@ -82,6 +82,7 @@ describe('Add someone', () => {
     ] }) });
     await render(members, true);
     await open();
+    expect(host.querySelector('dialog')?.textContent).toContain('Add them to');
     expect(host.querySelector('dialog')?.textContent).toContain('Both nights');
     await choose(selects()[0], 'u1');
     await act(async () => button('Add')!.click());

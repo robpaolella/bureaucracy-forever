@@ -24,7 +24,7 @@ export function NightsChoice({ nights, bothNights, onChange, label }: { nights: 
   const dates = [nights.startsAt, nights.linked.startsAt].sort().map(date);
   return (
     <fieldset className="rounded-card border border-line bg-ink-950 p-3">
-      <legend className="sr-only">{label}</legend>
+      <legend className="px-1 text-label font-semibold uppercase tracking-[0.12em] text-fg-3">{label}</legend>
       <div className="flex flex-col gap-2">
         <label className={`flex cursor-pointer flex-col rounded-control border p-3 ${bothNights ? 'border-teal bg-teal-wash' : 'border-line-strong bg-ink-700'}`}>
           <span className="flex items-center gap-3 text-sm font-semibold text-fg"><input type="radio" name={radioName} checked={bothNights} onChange={() => onChange(true)} />Both nights</span>
