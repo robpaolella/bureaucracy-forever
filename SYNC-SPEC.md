@@ -1007,28 +1007,35 @@ overlapping ticks do one thing once; ending an interview also sets `endedAt` and
     `respond` and `bench`); the first response carries them, a replay of the same key reads the level
     as unknown, which the bot already tolerates. No outbox job carries a level.
 
-17. **Loot tables.** Keeps every live loot table current with nobody's click, adding only. Only a
-    tier that already has a table (at least one item on one of its bosses) is touched; an empty tier is
-    never filled and a boss is never created, removed, moved or reordered, and no entry is removed,
-    moved or reordered, and reserve settings never change. Three inputs:
-    the tier's foreverchanges.pro page (tiers are matched to pages by a fixed list in the site, not by
-    name; a tier not on the list is not read), the checked-in Wowhead additions file for that page
-    (none is looked up on Wowhead), and awards: items awarded on the tier's raids, not voided and not
-    practice, that are on none of the tier's bosses. A new item goes under the tier's existing boss of
-    the same name (an additions file's Wowhead names go through the checked-in boss map), else on the
-    tier's Trash row; with no such boss and no Trash row it waits. Outside requests, a few a tick:
-    each tier's page is read at most once per Pacific day, at most 2 pages a tick; item details come
-    from Wowhead's Forever tooltips, at most 3 items a tick, about a second apart and no new one after 6
-    seconds. An item whose details fail waits for a later day. A 403 or 429 from either site, or a page
-    with no site data, stops all outside requests until the next Pacific day (awards need none and go
-    on). A page the site cannot read (Barrow Deeps today) adds nothing from that page and does not
-    stop other tiers. One row per tier and item records every find (status added, on Trash, removed by
-    an officer or waiting); an item an officer later takes off the table is marked removed and never
-    added again by this step. A tier's additions are applied under the same tier lock an officer's
-    load takes, so overlapping ticks add nothing twice. A run that adds items writes a Load history
-    row (merge, officer name "Automatic update"). The reply counts the added items as
-    `lootItemsAdded`. The bot sends nothing new and may ignore the count; a failure here never fails the
-    tick. This step needs one additive table, `LootTableFind`.
+17. **Loot tables.** Keeps every live loot table current with nobody's click, adding only, and only
+    when the loot switch is on (with it off the step reads and writes nothing). Only a tier that
+    already has a table (at least one item on one of its bosses) gets additions; an empty tier is
+    never filled. A boss is never created, removed, moved or reordered, no entry is removed, moved
+    or reordered, and reserve settings never change. Three inputs: the tier's foreverchanges.pro
+    page (tiers are matched to pages by a fixed list in the site, not by name; a tier not on the
+    list is not read), the checked-in Wowhead additions file for that page (read from the site's
+    own files, never from Wowhead, and used even when the web is blocked; where both name an item
+    the page's boss wins), and awards: items awarded on the tier's raids that are on none of the
+    tier's bosses, checked again when the item is placed so an award voided meanwhile, on the site or
+    by the add-on, or made in practice adds nothing. Only an item whose details the site already
+    holds (its item cache) is added; any other waits until something else saves its details, and
+    Wowhead is never asked. A new item goes under the tier's existing boss of the same name (an
+    additions file's Wowhead names go through the checked-in boss map), else on the tier's Trash
+    row; with neither it waits. The only outside requests are foreverchanges.pro page reads. The
+    whole step ends 9 seconds after the tick began (the bot gives the tick 15), and a read starts
+    only if time is left. Each tier's page is read at most once per Pacific day, at most 2 pages a
+    tick, each cut off after 3 seconds. The first 403 or 429, or a page with no site data, stops
+    every page read, in every tick, until the next Pacific day (awards and the checked-in
+    additions need no request and go on). A page the site cannot read (Barrow Deeps today) adds
+    nothing from that page and does not stop other tiers. One row per tier and item records each
+    find the step is waiting on, added or has put on Trash (status waiting, added, on Trash or
+    removed by an officer); an item the step added that an officer later takes off the table, even
+    the last one, is marked removed and never added again by this step. A tier's additions are
+    applied under the same tier lock an officer's load takes, so overlapping ticks add nothing
+    twice. A run that adds items writes a Load history row (merge, officer name "Automatic
+    update"). The reply counts the added items as `lootItemsAdded` (0 with the switch off). The bot
+    sends nothing new and may ignore the count; a failure here never fails the tick. This step
+    needs one additive table, `LootTableFind`.
 
 ### Application reminders (step 14)
 

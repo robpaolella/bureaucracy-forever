@@ -1,4 +1,4 @@
-/** Reads pages from foreverchanges.pro for the Load table. Only that host is ever contacted. */
+/** Reads pages from foreverchanges.pro for the Load table and the tick's automatic loot update. Only that host is ever contacted. */
 
 export const FOREVERCHANGES_ORIGIN = 'https://foreverchanges.pro';
 export const FOREVERCHANGES_TIMEOUT_MS = 15_000;
@@ -34,9 +34,10 @@ async function boundedText(res: Response): Promise<string | null> {
 /**
  * GETs `path` ("/dungeons" or "/dungeons/<slug>") on foreverchanges.pro. Redirects are followed by
  * hand and only while they stay on that host over https; any other redirect counts as unreachable.
+ * `timeoutMs` bounds the whole read, redirects included; the tick passes less than the default to stay inside its deadline.
  */
-export async function fetchForeverPage(path: string): Promise<PageResult> {
-  const signal = AbortSignal.timeout(FOREVERCHANGES_TIMEOUT_MS);
+export async function fetchForeverPage(path: string, timeoutMs = FOREVERCHANGES_TIMEOUT_MS): Promise<PageResult> {
+  const signal = AbortSignal.timeout(timeoutMs);
   try {
     let url = new URL(path, FOREVERCHANGES_ORIGIN);
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {

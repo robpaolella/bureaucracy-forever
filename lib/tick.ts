@@ -19,7 +19,7 @@ import { reserveReminderDue, reserveReminderRecipients } from '@/lib/reserve-rem
 import { queueClosingPost } from '@/lib/officer-thread';
 import { postPingFor } from '@/lib/post-ping';
 import { queueLinkedPostUpdate } from '@/lib/raid-link-outbox';
-import { runLootWorker } from '@/lib/loot-worker';
+import { WORKER_BUDGET_MS, runLootWorker } from '@/lib/loot-worker';
 
 const RECONCILE_MARKER = 'tick:reconcile';
 /** DONE and FAILED jobs and idempotency keys older than this are trimmed by the hourly reconcile. */
@@ -116,6 +116,7 @@ function isUniqueViolation(error: unknown): boolean {
  */
 export async function runTick(now = new Date()): Promise<TickCounts> {
   const counts: TickCounts = { generated: 0, rosterAdded: 0, rosterRemoved: 0, posted: 0, coreReminded: 0, lockedIn: 0, reservesReminded: 0, locked: 0, closed: 0, trialsRaised: 0, interviewsReminded: 0, interviewsExpired: 0, interviewsHeadsUp: 0, interviewsLapsed: 0, interviewsDone: 0, interviewDigests: 0, remindersQueued: 0, reconciled: 0, levelsRefreshed: 0, lootItemsAdded: 0 };
+  const tickStartedAt = Date.now();
   const roster = await rosterUserIds();
 
   // 1. Generate instances for every active series.
@@ -428,11 +429,14 @@ export async function runTick(now = new Date()): Promise<TickCounts> {
   // out to Blizzard and nothing above waits on it.
   counts.levelsRefreshed = await refreshCharacterLevels(now);
 
-  // 17. Loot tables: add the items that tiers' tables are missing. After the step that calls
-  // Blizzard and last of all, because it can wait on foreverchanges.pro and Wowhead; a failure here
-  // changes nothing above, and the next tick tries again.
-  try { counts.lootItemsAdded = await runLootWorker(now); }
-  catch (error) { console.error('tick: loot update failed', error); }
+  // 17. Loot tables: add the items that tiers' tables are missing. Last of all, because it can wait
+  // on foreverchanges.pro, but only until WORKER_BUDGET_MS after the tick began (the bot
+  // gives up on the whole tick at 15 s). Behind the loot switch, so with loot off nothing is read or
+  // written. A failure here changes nothing above, and the next tick tries again.
+  if (lootEnabled()) {
+    try { counts.lootItemsAdded = await runLootWorker(now, { deadline: tickStartedAt + WORKER_BUDGET_MS }); }
+    catch (error) { console.error('tick: loot update failed', error); }
+  }
 
   return counts;
 }

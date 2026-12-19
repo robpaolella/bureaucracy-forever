@@ -10,7 +10,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('server-only', () => ({}));
 vi.mock('@/lib/db', () => ({ db: { ...mocks, $transaction: async (fn: (tx: typeof mocks) => unknown) => fn(mocks) } }));
 vi.mock('@/lib/character-level-refresh', () => ({ refreshCharacterLevels: mocks.refresh }));
-vi.mock('@/lib/loot-worker', () => ({ runLootWorker: mocks.lootWorker }));
+vi.mock('@/lib/loot-worker', () => ({ runLootWorker: mocks.lootWorker, WORKER_BUDGET_MS: 9_000 }));
 vi.mock('@/lib/outbox', () => ({ enqueue: mocks.enqueue }));
 vi.mock('@/lib/signup-fill', () => ({ settleSignups: mocks.settle }));
 vi.mock('@/lib/character-switch', () => ({ lockRaidSlots: mocks.lockSlots }));
@@ -51,10 +51,23 @@ describe('tick level refresh', () => {
   });
 });
 describe('tick loot update', () => {
-  it('runs the loot update last and reports how many items it added', async () => {
+  it('runs the loot update after the level refresh and reports how many items it added', async () => {
     mocks.lootWorker.mockResolvedValue(4);
     expect((await runTick(now)).lootItemsAdded).toBe(4);
-    expect(mocks.lootWorker).toHaveBeenCalledWith(now);
+    expect(mocks.lootWorker).toHaveBeenCalledWith(now, { deadline: expect.any(Number) });
+    expect(mocks.refresh.mock.invocationCallOrder[0]).toBeLessThan(mocks.lootWorker.mock.invocationCallOrder[0]);
+  });
+  it('keeps the loot update to the time left of the bot’s 15 seconds', async () => {
+    const before = Date.now();
+    await runTick(now);
+    const { deadline } = mocks.lootWorker.mock.calls[0][1] as { deadline: number };
+    expect(deadline).toBeGreaterThanOrEqual(before + 9_000);
+    expect(deadline).toBeLessThanOrEqual(Date.now() + 9_000);
+  });
+  it('does not run the loot update with the loot switch off', async () => {
+    mocks.enabled.mockReturnValue(false);
+    expect((await runTick(now)).lootItemsAdded).toBe(0);
+    expect(mocks.lootWorker).not.toHaveBeenCalled();
   });
   it('still answers, with zero items, when the loot update fails', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);

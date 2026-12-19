@@ -707,7 +707,8 @@ model BotRequest {
 }
 
 /// Cached item details from Wowhead, keyed by the WoW item id. Filled only by the import
-/// script and the officer refresh action, never on a page view (lib/loot-items.ts).
+/// script and the officer refresh action, never on a page view (lib/loot-items.ts). The tick's
+/// automatic loot update only reads it.
 model LootItem {
   id          Int              @id
   name        String
@@ -767,7 +768,8 @@ model LootReserveSetting {
   @@index([itemId])
 }
 
-/// One officer's loot-table load. Officer details are copied so account edits/removal
+/// One officer's loot-table load, or the tick's automatic update (officerId "automatic",
+/// officerName "Automatic update"). Officer details are copied so account edits/removal
 /// never change the record. Mode already permits replace for the later replace flow.
 model LootTableLoad {
   id          String       @id @default(cuid())
