@@ -16,6 +16,8 @@ vi.mock('@/lib/users', () => ({ ensureUser: async () => ({ id: 'officer-user' })
 import { POST as TICK } from '@/app/api/bot/tick/route';
 import { PATCH as VOID_AWARD } from '@/app/api/raids/[id]/loot/[awardId]/route';
 import { runLootWorker, type LootWorkerDeps } from './loot-worker';
+import { writeOperationBatch } from './addon-batch';
+import { parseOperation } from './addon-operations';
 
 // LOOT_WORKER_INTEGRATION=1 npx vitest run lib/loot-worker.integration.test.ts
 // Owns a new loopback-only database; never connects to existing data or a settings file.
@@ -56,7 +58,7 @@ describe.skipIf(process.env.LOOT_WORKER_INTEGRATION !== '1')('automatic loot-tab
     if (container) docker('stop', container);
   });
   beforeEach(async () => {
-    await db.lootAward.deleteMany(); await db.raid.deleteMany(); await db.user.deleteMany();
+    await db.lootOperationRejection.deleteMany(); await db.lootOperation.deleteMany(); await db.lootAward.deleteMany(); await db.raid.deleteMany(); await db.user.deleteMany();
     await db.lootTableFind.deleteMany(); await db.lootTableLoad.deleteMany(); await db.botRequest.deleteMany();
     await db.raidTemplate.deleteMany(); await db.lootItem.deleteMany();
     pages = {};
@@ -316,7 +318,7 @@ describe.skipIf(process.env.LOOT_WORKER_INTEGRATION !== '1')('automatic loot-tab
     expect((await entries('hs')).filter((e) => e.itemId === 278206).map((e) => e.boss.name)).toEqual(['Old Gloomlurker']);
   });
 
-  it('leaves no claim and writes nothing when a candidate write is held past its deadline', async () => {
+  it('keeps the day’s claim and stops further requests when a request already sent cannot have its drops saved before the deadline', async () => {
     await tier('dme', 'Dire Maul East', [{ name: 'Zevrim', items: [1] }]);
     pages['/dungeons/dire-maul-east'] = page([{ name: 'Zevrim', kind: 'boss', items: epic(10) }]);
     const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -326,14 +328,101 @@ describe.skipIf(process.env.LOOT_WORKER_INTEGRATION !== '1')('automatic loot-tab
       await lock.query('LOCK TABLE "LootTableFind" IN ACCESS EXCLUSIVE MODE');
       const started = Date.now();
       await runLootWorker(now, deps({ deadline: started + 2_000 })).catch(() => undefined);
-      expect(Date.now() - started).toBeLessThan(3_000);
+      expect(Date.now() - started).toBeLessThan(3_500);
       await lock.query('COMMIT');
-      await new Promise((resolve) => setTimeout(resolve, 800));
+      expect(fetchPage).toHaveBeenCalledTimes(1);
+      // The request cannot be taken back, so its claim stays and, its outcome being unknown, so does a stop for the day.
+      expect((await db.botRequest.findMany({ select: { key: true }, orderBy: { key: 'asc' } })).map((r) => r.key)).toEqual(['tick:loot-block:2026-12-20', 'tick:loot-read:2026-12-20:dme']);
       expect(await db.lootTableFind.count()).toBe(0);
-      expect(await db.botRequest.count({ where: { key: { startsWith: 'tick:loot-read:' } } })).toBe(0);
+      await runLootWorker(now, deps());
+      expect(fetchPage).toHaveBeenCalledTimes(1);
     } finally {
       lock.release(); error.mockRestore();
     }
+  });
+
+  it('still adds awards when the page step fails with time left', async () => {
+    await tier('dme', 'Custom Tier', [{ name: 'Zevrim', items: [1] }]);
+    await db.user.create({ data: { id: 'member', discordId: 'sample-member', discordName: 'Sample', characters: { create: { id: 'char', name: 'Sample', class: 'MAGE', spec: 'Fire', raidRole: 'RANGED' } } } });
+    await db.raid.create({ data: { id: 'r1', name: 'r1', templateId: 'dme', startsAt: now, locksAt: now, requirements: {} } });
+    await db.lootAward.create({ data: { raidId: 'r1', itemId: 20, bossName: 'Zevrim', characterId: 'char', characterName: 'Sample', method: 'MAIN_SPEC', recordedById: 'officer' } });
+    // A tier the page list knows, so a page step starts, and a table that makes its claim insert fail.
+    await tier('st', 'Sunken Temple', [{ name: 'Boss', items: [1] }]);
+    await db.$executeRawUnsafe(`ALTER TABLE "BotRequest" ADD CONSTRAINT "refuse_loot_reads" CHECK ("key" NOT LIKE 'tick:loot-read:%') NOT VALID`);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      expect(await runLootWorker(now, deps())).toBe(1);
+      expect((await entries('dme')).map((e) => e.itemId)).toEqual([1, 20]);
+    } finally {
+      await db.$executeRawUnsafe('ALTER TABLE "BotRequest" DROP CONSTRAINT "refuse_loot_reads"'); error.mockRestore();
+    }
+  });
+
+  it('spends a slow connection acquisition and a blocked query from one deadline', async () => {
+    await tier('dme', 'Custom Tier', [{ name: 'Zevrim', items: [1] }]);
+    await db.user.create({ data: { id: 'member', discordId: 'sample-member', discordName: 'Sample', characters: { create: { id: 'char', name: 'Sample', class: 'MAGE', spec: 'Fire', raidRole: 'RANGED' } } } });
+    await db.raid.create({ data: { id: 'r1', name: 'r1', templateId: 'dme', startsAt: now, locksAt: now, requirements: {} } });
+    await db.lootAward.create({ data: { raidId: 'r1', itemId: 20, bossName: 'Zevrim', characterId: 'char', characterName: 'Sample', method: 'MAIN_SPEC', recordedById: 'officer' } });
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    // Every pooled connection is taken: the first one holds the tier lock, the rest are freed after a delay.
+    const held = await Promise.all(Array.from({ length: 10 }, () => pool.connect()));
+    try {
+      await held[0].query('BEGIN');
+      // The worker's very first query waits on this, so the whole wait falls after the delayed connection.
+      await held[0].query('LOCK TABLE "RaidTemplate" IN ACCESS EXCLUSIVE MODE');
+      const started = Date.now();
+      const run = runLootWorker(now, deps({ deadline: started + 3_000 }));
+      await new Promise((resolve) => setTimeout(resolve, 900));
+      for (const client of held.slice(1)) client.release();
+      await run.catch(() => undefined);
+      expect(Date.now() - started).toBeLessThan(3_600);
+      await held[0].query('COMMIT');
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      expect((await entries('dme')).map((e) => e.itemId)).toEqual([1]);
+    } finally {
+      held[0].release(); error.mockRestore();
+    }
+  });
+
+  it('breaks a tie between awards recorded together by the game time, then by key', async () => {
+    await tier('dme', 'Custom Tier', [{ name: 'Zevrim', items: [1] }, { name: 'Mid', items: [] }, { name: 'Late', items: [] }]);
+    await db.user.create({ data: { id: 'member', discordId: 'sample-member', discordName: 'Sample', characters: { create: { id: 'char', name: 'Sample', class: 'MAGE', spec: 'Fire', raidRole: 'RANGED' } } } });
+    await db.raid.create({ data: { id: 'r1', name: 'r1', templateId: 'dme', startsAt: now, locksAt: now, requirements: {} } });
+    const award = (itemId: number, bossName: string, awardedAt: Date) => db.lootAward.create({ data: { raidId: 'r1', itemId, bossName, createdAt: now, awardedAt, characterId: 'char', characterName: 'Sample', method: 'MAIN_SPEC', recordedById: 'officer' } });
+    // One batch stored both awards with the same receipt time; the later game time names Late.
+    await award(20, 'Late', new Date('2026-12-20T17:59:00Z')); await award(20, 'Mid', new Date('2026-12-20T17:58:00Z'));
+    expect(await runLootWorker(now, deps())).toBe(1);
+    expect(await entries('dme')).toEqual([{ itemId: 1, position: 3, boss: { name: 'Zevrim' } }, { itemId: 20, position: 3, boss: { name: 'Late' } }].map((e) => (e.itemId === 20 ? { ...e, position: 0 } : e)));
+  });
+
+  it('does not place an award the add-on’s batch writer voided while the update waited for the tier lock', async () => {
+    await tier('dme', 'Custom Tier', [{ name: 'lb_zevrim', items: [1] }]);
+    await db.user.create({ data: { id: 'u_ana', discordId: 'sample-ana', discordName: 'Ana', characters: { create: { id: 'ana', name: 'Ana Vale', class: 'MAGE', spec: 'Fire', raidRole: 'RANGED' } } } });
+    await db.user.create({ data: { id: 'u_rae', discordId: 'sample-rae', discordName: 'Rae', role: 'OFFICER', characters: { create: { id: 'rae', name: 'Rae Quill', class: 'MAGE', spec: 'Fire', raidRole: 'RANGED' } } } });
+    await db.raid.create({ data: { id: 'cm9xr2k4a0001', name: 'r1', templateId: 'dme', startsAt: now, locksAt: now, requirements: {} } });
+    const operation = (input: Record<string, unknown>) => { const parsed = parseOperation(input); if (!parsed.ok) throw new Error(parsed.error); return parsed.value; };
+    const base = { formatVersion: 1, raid: 'cm9xr2k4a0001', env: 'staging' };
+    const run = (inputs: Record<string, unknown>[]) => writeOperationBatch({ raidId: 'cm9xr2k4a0001', operations: inputs.map(operation), env: 'staging', officerId: 'u_rae', receivedAt: now, via: 'helper' });
+    const award = { ...base, type: 'award', id: 'aw-7f3k2m9q', boss: 'dme-lb_zevrim', item: 20, char: 'Ana Vale', user: 'u_ana', method: 'MAIN_SPEC', roll: 91, sender: 'Rae Quill', at: 1792001200 };
+    expect((await run([award]))[0].status).toBe('recorded');
+    expect(await db.lootAward.count({ where: { voidedAt: null } })).toBe(1);
+    const lock = await pool.connect();
+    try {
+      await lock.query('BEGIN');
+      await lock.query('SELECT "id" FROM "RaidTemplate" WHERE "id" = $1 FOR NO KEY UPDATE', ['dme']);
+      // The batch queues for the tier lock first, then the worker's run.
+      const voided = run([{ ...base, type: 'void', id: 'vd-5b2n8c1w', key: award.id, reason: 'wrong winner', at: 1792001260 }]);
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      const worker = runLootWorker(now, deps());
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      await lock.query('COMMIT');
+      await voided;
+      expect(await worker).toBe(0);
+      expect(await db.lootAward.count({ where: { voidedAt: { not: null } } })).toBe(1);
+    } finally {
+      lock.release();
+    }
+    expect((await entries('dme')).map((e) => e.itemId)).toEqual([1]);
   });
 
   it('gives up at its deadline while an officer holds the tier lock, and writes nothing afterwards', async () => {

@@ -1030,12 +1030,14 @@ overlapping ticks do one thing once; ending an interview also sets `endedAt` and
     left running), time is read again when a page request starts, and unstarted work waits for a later
     tick. A tier's placement holds its tier lock for at most 3 seconds, so an officer's save or void
     waits briefly at most. Each tier's page is read at most once per Pacific day, at most 2 pages a
-    tick, each cut off after 3 seconds. A page is read and its drops noted in one transaction, so a
-    failed or timed-out read leaves no claim and is tried again. The first 403 or 429, or a page with
-    no site data, stops every page read, in every tick, until the next Pacific day: deciding to read,
-    the request itself and recording the block happen one at a time under one lock, so no read starts
-    after a block is recorded (awards and the checked-in
-    additions need no request and go on). A page the site cannot read (Barrow Deeps today) adds
+    tick, each cut off after 3 seconds. A page is read and its drops noted in one transaction another tick
+    cannot see until it commits. A request that fails or times out keeps the day's claim (it is not
+    asked again that day); a step that fails before the request is sent leaves no claim and is tried
+    again. If the transaction fails after the request was sent, its outcome is unknown, so the claim and
+    a stop for the day are recorded. The first 403 or 429, or a page with no site data, stops every page
+    read, in every tick, until the next Pacific day: deciding to read, the request itself and recording
+    the block happen one at a time under one lock, so no read starts after a block is recorded (awards
+    and the checked-in additions need no request and go on, and a failing page step does not stop them). A page the site cannot read (Barrow Deeps today) adds
     nothing from that page and does not stop other tiers. One row per tier and item records each
     find the step is waiting on, added or has put on Trash (status waiting, added, on Trash or
     removed by an officer); an item the step added that an officer later takes off the table, even

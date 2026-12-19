@@ -42,23 +42,29 @@ export type LootWorkerDeps = {
 const MIN_STEP_MS = 500;
 /** Left over after a page arrives, for recording its drops and committing. */
 const FINISH_MS = 700;
+/** The one step allowed past the deadline: recording the stop for a request already sent when its outcome is unknown. */
+const FAIL_CLOSED_MS = 1_000;
 /** One tier's placement holds the tier lock no longer than this, so an officer's save or void waiting on it still succeeds. */
 const PLACE_MS = 3_000;
 
 class OutOfTime extends Error {}
 
 /**
- * Every database step of the worker runs in one of these: it cannot outlive `deadline`. The statement
- * timeout bounds a wait on the tier lock or any query, and the transaction timeout rolls back the whole
- * step, so no read waits and no write lands after the tick has replied. Unstarted steps wait for a later tick.
+ * Every database step of the worker runs in one of these: it cannot outlive `deadline`. Waiting for a
+ * connection and running share the one remaining budget (the wait is at most half of it), the statement
+ * timeout is set from what is left once the connection is held, and the transaction timeout rolls back
+ * the whole step, so no wait and no write goes past the tick's reply. Unstarted steps wait for a later tick.
  */
 function boundedTx<T>(deadline: number, fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
   const limit = Math.floor(deadline - Date.now());
   if (limit < MIN_STEP_MS) throw new OutOfTime();
+  const wait = Math.min(1_000, Math.floor(limit / 2));
   return db.$transaction(async (tx) => {
-    await tx.$executeRawUnsafe(`SET LOCAL statement_timeout = ${limit}`);
+    const left = Math.floor(deadline - Date.now());
+    if (left < MIN_STEP_MS) throw new OutOfTime();
+    await tx.$executeRawUnsafe(`SET LOCAL statement_timeout = ${left}`);
     return fn(tx);
-  }, { isolationLevel: 'ReadCommitted', timeout: limit, maxWait: Math.min(limit, 2_000) });
+  }, { isolationLevel: 'ReadCommitted', timeout: limit - wait, maxWait: wait });
 }
 
 const readKey = (day: string, templateId: string) => `tick:loot-read:${day}:${templateId}`;
@@ -120,13 +126,16 @@ export async function runLootWorker(now: Date, deps: LootWorkerDeps = {}): Promi
     // 2. Pages: at most PAGES_PER_TICK tiers that have not been read today.
     for (const tier of mapped.filter((t) => !claimed.has(readKey(day, t.id))).slice(0, PAGES_PER_TICK)) {
       if (deadline - Date.now() < MIN_STEP_MS) break;
-      if ((await readPage(day, tier, now, deadline, fetchPage)) === 'blocked') break;
+      // A page step that fails with time left must not hold back the inputs that need no page (awards, checked-in additions).
+      try { if ((await readPage(day, tier, now, deadline, fetchPage)) === 'blocked') break; }
+      catch (error) { console.error(`loot update: page step for tier ${tier.id} failed`, error); break; }
     }
 
     // 3. Awards, then placing. Only items whose details the site already holds are added; the rest wait
     // until something else (an officer's load, an award) saves them. No outside request.
     // A tier whose page may still come keeps its checked-in additions waiting, so the page's boss wins as in the Load table's merge.
-    // A page is read and recorded in one transaction, so a tier with no read row today has none in flight; once blocked, none will start.
+    // A page is read and recorded in one transaction another tick cannot see until it commits, so a tier with no read row today may still be read; once blocked, none will start.
+    // A new Pacific day starts a new set of read rows, so the next day's pages hold their tiers' additions again.
     const pending = await boundedTx(deadline, async (tx) => {
       if (await isBlockedIn(tx, day)) return [];
       const rows = new Set((await tx.botRequest.findMany({ where: { key: { startsWith: `tick:loot-read:${day}:` } }, select: { key: true } })).map((row) => row.key));
@@ -142,26 +151,41 @@ export async function runLootWorker(now: Date, deps: LootWorkerDeps = {}): Promi
 /**
  * Reads one tier's page. Under the admission lock, in one transaction: no block recorded, the day's
  * claim taken, the request made, a block recorded if the answer is one, and the page's drops noted. The
- * lock covers the request itself, so no read starts once a block is recorded; a failure or timeout
- * rolls back the claim and the tier is tried again by a later tick.
+ * lock covers the request itself, so no read starts once a block is recorded, and nothing of it is
+ * visible to another tick until it commits. A request that fails or times out keeps the day's claim,
+ * as does a page whose drops could not be written. A step that fails before the request is sent rolls
+ * back and the tier is tried again by a later tick. A request already sent cannot roll back, so if the
+ * transaction then fails, the outcome is unknown: the claim and a block for the day are recorded (failing closed).
  */
 async function readPage(day: string, tier: { id: string; source: { slug: string; section: string } }, now: Date, deadline: number, fetchPage: typeof fetchForeverPage): Promise<'blocked' | 'taken' | 'read'> {
-  return boundedTx(deadline, async (tx) => {
-    await takeAdmissionLock(tx);
-    if (await isBlockedIn(tx, day)) return 'blocked';
-    if (!(await claimIn(tx, readKey(day, tier.id), now))) return 'taken';
-    // Time is read again here, at dispatch: the lock wait may have used some of it.
-    const room = deadline - Date.now() - FINISH_MS;
-    if (room < MIN_STEP_MS) throw new OutOfTime();
-    const page = await fetchPage(`/${tier.source.section}/${tier.source.slug}`, Math.min(PAGE_TIMEOUT_MS, room));
-    if ((!page.ok && page.reason === 'blocked') || (page.ok && looksBlocked(page.html))) { await claimIn(tx, blockKey(day), now); return 'blocked'; }
-    if (!page.ok) return 'read';
-    let found: Candidate[];
-    try { found = tableCandidates(parseForeverDungeon(page.html), 'foreverchanges'); }
-    catch { return 'read'; /* A page this site cannot read (Barrow Deeps today) adds nothing; its other sources and other tiers go on. */ }
-    await recordCandidates(tx, tier.id, found, now, true);
-    return 'read';
-  }).catch((error) => { if (error instanceof OutOfTime) return 'blocked' as const; throw error; });
+  let sent = false;
+  try {
+    return await boundedTx(deadline, async (tx) => {
+      await takeAdmissionLock(tx);
+      if (await isBlockedIn(tx, day)) return 'blocked';
+      if (!(await claimIn(tx, readKey(day, tier.id), now))) return 'taken';
+      // Time is read again here, at dispatch: the lock wait may have used some of it.
+      const room = deadline - Date.now() - FINISH_MS;
+      if (room < MIN_STEP_MS) throw new OutOfTime();
+      sent = true;
+      const page = await fetchPage(`/${tier.source.section}/${tier.source.slug}`, Math.min(PAGE_TIMEOUT_MS, room));
+      if ((!page.ok && page.reason === 'blocked') || (page.ok && looksBlocked(page.html))) { await claimIn(tx, blockKey(day), now); return 'blocked'; }
+      if (!page.ok) return 'read';
+      let found: Candidate[];
+      try { found = tableCandidates(parseForeverDungeon(page.html), 'foreverchanges'); }
+      catch { return 'read'; /* A page this site cannot read (Barrow Deeps today) adds nothing; its other sources and other tiers go on. */ }
+      // The claim must outlive a failed write of the drops, so they are written under a savepoint.
+      await tx.$executeRawUnsafe('SAVEPOINT page_drops');
+      try { await recordCandidates(tx, tier.id, found, now, true); await tx.$executeRawUnsafe('RELEASE SAVEPOINT page_drops'); }
+      catch (error) { await tx.$executeRawUnsafe('ROLLBACK TO SAVEPOINT page_drops'); console.error(`loot update: page drops for tier ${tier.id} not saved`, error); }
+      return 'read';
+    });
+  } catch (error) {
+    if (!sent) { if (error instanceof OutOfTime) return 'blocked'; throw error; }
+    try { await boundedTx(Date.now() + FAIL_CLOSED_MS, async (tx) => { await takeAdmissionLock(tx); await claimIn(tx, readKey(day, tier.id), now); await claimIn(tx, blockKey(day), now); }); }
+    catch (inner) { console.error('loot update: could not record the stop after an unknown outcome', inner); }
+    return 'blocked';
+  }
 }
 
 /**
@@ -253,7 +277,7 @@ async function placeTier(tx: Prisma.TransactionClient, templateId: string, award
     SELECT DISTINCT ON (a."itemId") a."itemId" AS "itemId", COALESCE(b."name", a."bossName") AS "boss"
     FROM "LootAward" a JOIN "Raid" r ON r."id" = a."raidId" LEFT JOIN "LootBoss" b ON b."id" = a."bossId"
     WHERE r."templateId" = ${templateId} AND a."itemId" = ANY(${awardIds}::int[]) AND a."voidedAt" IS NULL AND a."practice" = false
-    ORDER BY a."itemId", a."createdAt" DESC`;
+    ORDER BY a."itemId", a."createdAt" DESC, a."awardedAt" DESC NULLS LAST, a."id" DESC`;
   const awardBoss = new Map(counting.map((row) => [row.itemId, row.boss]));
   const voided = waiting.filter((f) => f.source === 'award' && !awardBoss.has(f.itemId)).map((f) => f.id);
   if (already.length || voided.length) await tx.lootTableFind.deleteMany({ where: { id: { in: [...already, ...voided] } } });
