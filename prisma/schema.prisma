@@ -803,7 +803,7 @@ model LootTableFind {
   /// "added", "on_trash", "removed" or "waiting", enforced by the migration's CHECK constraint.
   status      String       @default("waiting")
   firstSeenAt DateTime     @default(now())
-  /// The last day a fetch or placement was tried and failed; a waiting find is tried again on a later day.
+  /// The last day a placement was tried and found no boss row or Trash row to take it; a waiting find is tried again on a later day.
   lastTriedAt DateTime?
   addedAt     DateTime?
   /// When the status last changed.

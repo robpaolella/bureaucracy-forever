@@ -6,14 +6,16 @@ import { startTestDatabase } from '@/lib/test-db';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '@/lib/generated/prisma/client';
 import type { PageResult } from '@/lib/foreverchanges';
-import hyjal from '@/prisma/loot-data/hyjal-summit-wowhead-additions.json';
 
 const holder = vi.hoisted(() => ({ db: null as unknown as PrismaClient }));
 vi.mock('server-only', () => ({}));
 vi.mock('@/lib/db', () => ({ get db() { return holder.db; } }));
 vi.mock('@/lib/flags', () => ({ lootEnabled: () => true, openUntilStart: () => false }));
+vi.mock('@/lib/session', () => ({ getSession: async () => ({ role: 'officer' }) }));
+vi.mock('@/lib/users', () => ({ ensureUser: async () => ({ id: 'officer-user' }) }));
 import { POST as TICK } from '@/app/api/bot/tick/route';
-import { PAGES_PER_TICK, runLootWorker, type LootWorkerDeps } from './loot-worker';
+import { PATCH as VOID_AWARD } from '@/app/api/raids/[id]/loot/[awardId]/route';
+import { runLootWorker, type LootWorkerDeps } from './loot-worker';
 
 // LOOT_WORKER_INTEGRATION=1 npx vitest run lib/loot-worker.integration.test.ts
 // Owns a new loopback-only database; never connects to existing data or a settings file.
@@ -91,13 +93,13 @@ describe.skipIf(process.env.LOOT_WORKER_INTEGRATION !== '1')('automatic loot-tab
   it('reads a tier’s page once a day and a few pages a tick', async () => {
     for (const [id, name] of [['a', 'Sunken Temple'], ['b', 'Scholomance'], ['c', 'Blackmaw Hold']]) await tier(id, name, [{ name: 'Boss', items: [1] }]);
     await runLootWorker(now, deps());
-    expect(fetchPage).toHaveBeenCalledTimes(PAGES_PER_TICK);
+    expect(fetchPage).toHaveBeenCalledTimes(2);
     await runLootWorker(now, deps());
     expect(fetchPage).toHaveBeenCalledTimes(3);
     await runLootWorker(now, deps());
     expect(fetchPage).toHaveBeenCalledTimes(3);
     await runLootWorker(nextDay, deps());
-    expect(fetchPage).toHaveBeenCalledTimes(3 + PAGES_PER_TICK);
+    expect(fetchPage).toHaveBeenCalledTimes(5);
   });
 
   it('leaves an item whose details the site does not hold waiting, never asks Wowhead, and adds it once the details are saved', async () => {
@@ -204,14 +206,19 @@ describe.skipIf(process.env.LOOT_WORKER_INTEGRATION !== '1')('automatic loot-tab
   });
 
   it('adds the checked-in Hyjal additions whose details are cached without needing the page, each under the boss the file names', async () => {
-    const candidates = hyjal.bosses.flatMap((boss) => boss.items.map((id) => ({ id, boss: boss.name === 'Bandalar' ? 'Bandalar' : 'Trash' }))).filter(({ id }) => id !== 278202).sort((x, y) => x.id - y.id);
-    const cached = candidates.slice(0, 3);
-    await cache(278202, ...cached.map((c) => c.id));
+    // The file lists 278206 and 278211 under Bandalar, 278413 under Old Gloomlurker (not a boss of this table) and 278520 under Trash.
+    await cache(278202, 278206, 278211, 278413, 278520);
     await tier('hs', 'Hyjal Summit', [{ name: 'Bandalar', items: [278202] }, { name: 'Trash', trash: true, items: [] }]);
-    expect(await runLootWorker(now, deps())).toBe(3);
-    expect((await entries('hs')).filter((e) => e.itemId !== 278202).map((e) => ({ id: e.itemId, boss: e.boss.name })).sort((x, y) => x.id - y.id)).toEqual(cached);
+    expect(await runLootWorker(now, deps())).toBe(4);
+    expect(await entries('hs')).toEqual([
+      { itemId: 278202, position: 3, boss: { name: 'Bandalar' } },
+      { itemId: 278206, position: 4, boss: { name: 'Bandalar' } },
+      { itemId: 278211, position: 5, boss: { name: 'Bandalar' } },
+      { itemId: 278413, position: 0, boss: { name: 'Trash' } },
+      { itemId: 278520, position: 1, boss: { name: 'Trash' } },
+    ]);
     expect(await db.lootBoss.count()).toBe(2);
-    expect(await db.lootTableFind.count({ where: { status: 'waiting' } })).toBe(candidates.length - 3);
+    expect((await find('hs', 278217))?.status).toBe('waiting');
     expect((await db.lootTableLoad.findMany({ select: { sourceName: true } }))[0].sourceName).toBe('checked-in Wowhead list');
   });
 
@@ -259,6 +266,120 @@ describe.skipIf(process.env.LOOT_WORKER_INTEGRATION !== '1')('automatic loot-tab
     expect(await entries('dme')).toEqual([]);
   });
 
+  it('keeps a tier’s checked-in additions waiting while its page is deferred behind two other tiers, then lets the page place them', async () => {
+    await cache(278202, 278206);
+    await tier('x', 'Blackmaw Hold', [{ name: 'Boss', items: [1] }]);
+    await tier('y', 'Dire Maul East', [{ name: 'Boss', items: [1] }]);
+    await tier('hs', 'Hyjal Summit', [{ name: 'Bandalar', items: [278202] }, { name: 'Old Gloomlurker', items: [] }, { name: 'Trash', trash: true, items: [] }]);
+    // The additions file has 278206 under Bandalar; the page, read on a later tick, says Old Gloomlurker.
+    pages['/raids/hyjal-summit'] = page([{ name: 'Old Gloomlurker', kind: 'boss', items: epic(278206) }]);
+    expect(await runLootWorker(now, deps())).toBe(0);
+    expect(fetchPage.mock.calls.map(([path]) => path)).toEqual(['/dungeons/blackmaw-hold', '/dungeons/dire-maul-east']);
+    expect(await entries('hs')).toEqual([{ itemId: 278202, position: 3, boss: { name: 'Bandalar' } }]);
+    expect(await runLootWorker(now, deps())).toBe(1);
+    expect((await entries('hs')).filter((e) => e.itemId === 278206).map((e) => e.boss.name)).toEqual(['Old Gloomlurker']);
+  });
+
+  it('starts no page read once the first block is being published by another tick', async () => {
+    await tier('a', 'Sunken Temple', [{ name: 'Boss', items: [1] }]);
+    const lock = await pool.connect();
+    try {
+      // Another tick's block publication: the admission lock, the block row, then commit.
+      await lock.query('BEGIN');
+      await lock.query("SELECT pg_advisory_xact_lock(hashtext('loot-worker-read-admission'))");
+      const run = runLootWorker(now, deps());
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      expect(fetchPage).not.toHaveBeenCalled();
+      await lock.query('INSERT INTO "BotRequest" ("key", "statusCode", "body") VALUES ($1, 200, \'{}\')', ['tick:loot-block:2026-12-20']);
+      await lock.query('COMMIT');
+      await run;
+      expect(fetchPage).not.toHaveBeenCalled();
+      expect(await db.botRequest.count({ where: { key: { startsWith: 'tick:loot-read:' } } })).toBe(0);
+    } finally {
+      lock.release();
+    }
+  });
+
+  it('gives up at its deadline while an officer holds the tier lock, and writes nothing afterwards', async () => {
+    await tier('dme', 'Custom Tier', [{ name: 'Zevrim', items: [1] }]);
+    await db.user.create({ data: { id: 'member', discordId: 'sample-member', discordName: 'Sample', characters: { create: { id: 'char', name: 'Sample', class: 'MAGE', spec: 'Fire', raidRole: 'RANGED' } } } });
+    await db.raid.create({ data: { id: 'r1', name: 'r1', templateId: 'dme', startsAt: now, locksAt: now, requirements: {} } });
+    await db.lootAward.create({ data: { raidId: 'r1', itemId: 20, bossName: 'Zevrim', characterId: 'char', characterName: 'Sample', method: 'MAIN_SPEC', recordedById: 'officer' } });
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const lock = await pool.connect();
+    try {
+      await lock.query('BEGIN');
+      await lock.query('SELECT "id" FROM "RaidTemplate" WHERE "id" = $1 FOR NO KEY UPDATE', ['dme']);
+      const started = Date.now();
+      expect(await runLootWorker(now, deps({ deadline: started + 1_500 }))).toBe(0);
+      expect(Date.now() - started).toBeLessThan(2_500);
+      await lock.query('COMMIT');
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      expect((await entries('dme')).map((e) => e.itemId)).toEqual([1]);
+      expect(await db.lootTableLoad.count()).toBe(0);
+    } finally {
+      lock.release(); error.mockRestore();
+    }
+  });
+
+  it('does not place an award voided on the site or by the add-on while the update waited for the tier lock', async () => {
+    await tier('dme', 'Custom Tier', [{ name: 'Zevrim', items: [1] }, { name: 'Mid', items: [] }]);
+    await db.user.create({ data: { id: 'member', discordId: 'sample-member', discordName: 'Sample', characters: { create: { id: 'char', name: 'Sample', class: 'MAGE', spec: 'Fire', raidRole: 'RANGED' } } } });
+    await db.raid.create({ data: { id: 'r1', name: 'r1', templateId: 'dme', startsAt: now, locksAt: now, requirements: {} } });
+    const award = (itemId: number, bossName: string, createdAt: Date) => db.lootAward.create({ data: { raidId: 'r1', itemId, bossName, createdAt, characterId: 'char', characterName: 'Sample', method: 'MAIN_SPEC', recordedById: 'officer' } });
+    const only = await award(20, 'Zevrim', new Date(now.getTime() - 3_000));
+    // Item 21 was awarded twice; the newer award names Mid and is voided while the update waits, so the older award's boss must win.
+    await award(21, 'Zevrim', new Date(now.getTime() - 2_000));
+    const newer = await award(21, 'Mid', new Date(now.getTime() - 1_000));
+    const lock = await pool.connect();
+    try {
+      await lock.query('BEGIN');
+      await lock.query('SELECT "id" FROM "RaidTemplate" WHERE "id" = $1 FOR NO KEY UPDATE', ['dme']);
+      const run = runLootWorker(now, deps());
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      await lock.query('UPDATE "LootAward" SET "voidedAt" = now() WHERE "id" = ANY($1)', [[only.id, newer.id]]);
+      await lock.query('COMMIT');
+      expect(await run).toBe(1);
+    } finally {
+      lock.release();
+    }
+    expect(await entries('dme')).toEqual([{ itemId: 1, position: 3, boss: { name: 'Zevrim' } }, { itemId: 21, position: 4, boss: { name: 'Zevrim' } }]);
+    expect(await find('dme', 20)).toBeNull();
+  });
+
+  it('makes the site’s void of an award wait for the tier lock the automatic update takes', async () => {
+    await tier('dme', 'Custom Tier', [{ name: 'Zevrim', items: [1] }]);
+    await db.user.create({ data: { id: 'member', discordId: 'sample-member', discordName: 'Sample', characters: { create: { id: 'char', name: 'Sample', class: 'MAGE', spec: 'Fire', raidRole: 'RANGED' } } } });
+    await db.raid.create({ data: { id: 'r1', name: 'r1', templateId: 'dme', startsAt: now, locksAt: now, requirements: {} } });
+    const award = await db.lootAward.create({ data: { raidId: 'r1', itemId: 20, bossName: 'Zevrim', characterId: 'char', characterName: 'Sample', method: 'MAIN_SPEC', recordedById: 'officer' } });
+    const lock = await pool.connect();
+    try {
+      await lock.query('BEGIN');
+      await lock.query('SELECT "id" FROM "RaidTemplate" WHERE "id" = $1 FOR NO KEY UPDATE', ['dme']);
+      const voided = VOID_AWARD(new Request('http://localhost/', { method: 'PATCH', body: '{}' }), { params: Promise.resolve({ id: 'r1', awardId: award.id }) });
+      const raced = await Promise.race([voided.then(() => 'done'), new Promise((resolve) => setTimeout(() => resolve('waiting'), 600))]);
+      expect(raced).toBe('waiting');
+      expect((await db.lootAward.findUnique({ where: { id: award.id } }))?.voidedAt).toBeNull();
+      await lock.query('COMMIT');
+      expect((await voided).status).toBe(200);
+      expect((await db.lootAward.findUnique({ where: { id: award.id } }))?.voidedAt).not.toBeNull();
+    } finally {
+      lock.release();
+    }
+  });
+
+  it('leaves every existing reserve and reserve setting exactly as it was when it appends', async () => {
+    await tier('dme', 'Dire Maul East', [{ name: 'Zevrim', items: [1] }]);
+    await db.user.create({ data: { id: 'member', discordId: 'sample-member', discordName: 'Sample', characters: { create: { id: 'char', name: 'Sample', class: 'MAGE', spec: 'Fire', raidRole: 'RANGED' } } } });
+    await db.raid.create({ data: { id: 'r1', name: 'r1', templateId: 'dme', startsAt: now, locksAt: now, requirements: {} } });
+    await db.reserve.create({ data: { raidId: 'r1', userId: 'member', characterId: 'char', itemId: 1, kind: 'HR', setById: 'officer' } });
+    await db.lootReserveSetting.create({ data: { templateId: 'dme', itemId: 1, blocked: true, winLimit: 2 } });
+    const before = { reserves: await db.reserve.findMany(), settings: await db.lootReserveSetting.findMany() };
+    pages['/dungeons/dire-maul-east'] = page([{ name: 'Zevrim', kind: 'boss', items: epic(10) }]);
+    expect(await runLootWorker(now, deps())).toBe(1);
+    expect({ reserves: await db.reserve.findMany(), settings: await db.lootReserveSetting.findMany() }).toEqual(before);
+  });
+
   describe('through the bot’s tick route', () => {
     const tick = async () => TICK(new Request('http://localhost/api/bot/tick', { method: 'POST', headers: { authorization: 'Bearer test-secret-test-secret-test-secret' } }));
     beforeEach(() => vi.stubEnv('BOT_SHARED_SECRET', 'test-secret-test-secret-test-secret'));
@@ -286,8 +407,30 @@ describe.skipIf(process.env.LOOT_WORKER_INTEGRATION !== '1')('automatic loot-tab
       const res = await tick();
       expect(Date.now() - started).toBeLessThan(9_500);
       expect(await res.json()).toMatchObject({ lootItemsAdded: 0 });
-      expect(urls).toHaveLength(PAGES_PER_TICK);
+      expect(urls).toHaveLength(2);
       expect(urls.every((url) => url.startsWith('https://foreverchanges.pro/'))).toBe(true);
+    }, 30_000);
+
+    it('answers inside the bot’s 15 seconds while an officer holds a tier lock, and writes nothing after the reply', async () => {
+      await tier('dme', 'Custom Tier', [{ name: 'Zevrim', items: [1] }]);
+      await db.user.create({ data: { id: 'member', discordId: 'sample-member', discordName: 'Sample', characters: { create: { id: 'char', name: 'Sample', class: 'MAGE', spec: 'Fire', raidRole: 'RANGED' } } } });
+      await db.raid.create({ data: { id: 'r1', name: 'r1', templateId: 'dme', startsAt: now, locksAt: now, requirements: {} } });
+      await db.lootAward.create({ data: { raidId: 'r1', itemId: 20, bossName: 'Zevrim', characterId: 'char', characterName: 'Sample', method: 'MAIN_SPEC', recordedById: 'officer' } });
+      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const lock = await pool.connect();
+      try {
+        await lock.query('BEGIN');
+        await lock.query('SELECT "id" FROM "RaidTemplate" WHERE "id" = $1 FOR NO KEY UPDATE', ['dme']);
+        const started = Date.now();
+        const res = await tick();
+        expect(Date.now() - started).toBeLessThan(10_500);
+        expect(await res.json()).toMatchObject({ lootItemsAdded: 0 });
+        await lock.query('COMMIT');
+        await new Promise((resolve) => setTimeout(resolve, 800));
+        expect((await entries('dme')).map((e) => e.itemId)).toEqual([1]);
+      } finally {
+        lock.release(); error.mockRestore();
+      }
     }, 30_000);
   });
 

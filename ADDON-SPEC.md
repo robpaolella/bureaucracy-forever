@@ -995,6 +995,12 @@ this section changing in the same PR.
 
 ## Contract follow-ups
 
+Automatic loot-table update (site#883), wording only in the award and unlisted-item rows: the award is still recorded
+without being added to the table, and the site's automatic update may add the item later. No wire change.
+- Add-on (`bureaucracy-forever-addon`): none; it reads the loot table it is sent, which only gains
+  items, and the format is unchanged.
+- Helper (`bureaucracy-forever-helper`): none; it never reads the table or Load history.
+
 Raid Lead loot access (site#830): the format stays unchanged, including the `officers`
 list, `/me`'s `officer` display name and `not-officer` error code. Both consumers were read.
 - Add-on (`bureaucracy-forever-addon`): https://github.com/robpaolella/bureaucracy-forever-addon/issues/374

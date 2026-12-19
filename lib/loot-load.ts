@@ -90,8 +90,7 @@ export async function applyLootTable(input: ApplyLootTableInput) {
 }
 
 /**
- * applyLootTable inside the caller's ReadCommitted transaction, for the automatic update, which
- * records its finds in the same transaction. Takes the tier lock itself; it is re-entrant for the one transaction.
+ * applyLootTable inside the caller's ReadCommitted transaction. Takes the tier lock itself; it is re-entrant for the one transaction.
  */
 export async function applyLootTableIn(tx: Prisma.TransactionClient, input: ApplyLootTableInput) {
   // Reserve and award writes take this lock too, so protection read below is final. No award
@@ -105,6 +104,18 @@ export async function applyLootTableIn(tx: Prisma.TransactionClient, input: Appl
   const conflicts = cached.filter((item) => item.source !== input.source).map((item) => item.id);
   if (conflicts.length) return { ok: false as const, status: 409, error: `Item ids ${conflicts.join(', ')}: ${SOURCE_CONFLICT}`, conflicts };
   const preview = mergePreview(state, input.file, new Set(cached.map((item) => item.id)), protection);
+  return writeMergePreview(tx, state, preview, input);
+}
+
+/**
+ * Writes a preview computed from the locked, current state. The caller holds the tier lock and has
+ * already checked the token and the item sources; the automatic update, which has read the same state
+ * itself, calls this directly instead of repeating those reads.
+ */
+export async function writeMergePreview(
+  tx: Prisma.TransactionClient, state: LoadTableState, preview: ReturnType<typeof mergePreview>,
+  meta: Pick<ApplyLootTableInput, 'templateId' | 'sourceName' | 'officerId' | 'officerName' | 'replace'>,
+) {
   if (!preview.added && !preview.newBosses && !preview.removed && !preview.removedBosses) return { ok: true as const, added: 0, newBosses: 0, removed: 0 };
   // Removal is recomputed here from the locked state, never taken from the request.
   for (const boss of preview.bosses) {
@@ -115,15 +126,15 @@ export async function applyLootTableIn(tx: Prisma.TransactionClient, input: Appl
   let bossPosition = Math.max(-1, ...state.lootBosses.map((boss) => boss.position)) + 1;
   for (const boss of preview.bosses.filter((entry) => entry.absent !== 'remove')) {
     const id = boss.bossId ?? (await tx.lootBoss.create({
-      data: { templateId: input.templateId, name: boss.name, isTrash: boss.isTrash, position: bossPosition++ }, select: { id: true },
+      data: { templateId: meta.templateId, name: boss.name, isTrash: boss.isTrash, position: bossPosition++ }, select: { id: true },
     })).id;
     const existing = state.lootBosses.find((entry) => entry.id === id);
     const position = Math.max(-1, ...(existing?.entries.map((entry) => entry.position) ?? [])) + 1;
     if (boss.add.length) await tx.lootTableEntry.createMany({ data: boss.add.map((itemId, index) => ({ bossId: id, itemId, position: position + index })) });
   }
   await tx.lootTableLoad.create({ data: {
-    templateId: input.templateId, sourceName: input.sourceName, officerId: input.officerId,
-    officerName: input.officerName, mode: input.replace ? 'replace' : 'merge', added: preview.added, removed: preview.removed,
+    templateId: meta.templateId, sourceName: meta.sourceName, officerId: meta.officerId,
+    officerName: meta.officerName, mode: meta.replace ? 'replace' : 'merge', added: preview.added, removed: preview.removed,
   } });
   return { ok: true as const, added: preview.added, newBosses: preview.newBosses, removed: preview.removed };
 }

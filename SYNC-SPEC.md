@@ -1014,18 +1014,23 @@ overlapping ticks do one thing once; ending an interview also sets `endedAt` and
     or reordered, and reserve settings never change. Three inputs: the tier's foreverchanges.pro
     page (tiers are matched to pages by a fixed list in the site, not by name; a tier not on the
     list is not read), the checked-in Wowhead additions file for that page (read from the site's
-    own files, never from Wowhead, and used even when the web is blocked; where both name an item
-    the page's boss wins), and awards: items awarded on the tier's raids that are on none of the
-    tier's bosses, checked again when the item is placed so an award voided meanwhile, on the site or
-    by the add-on, or made in practice adds nothing. Only an item whose details the site already
+    own files, never from Wowhead, and used even when the web is blocked or the page cannot be
+    read; where both name an item the page's boss wins, so a tier's additions wait until its page
+    read today has finished or no read will start), and awards: items awarded on the tier's raids
+    that are on none of the tier's bosses, checked again under the tier lock when the item is
+    placed (the site's void and the add-on's void both take that lock) so an award voided
+    meanwhile, or made in practice, adds nothing, and the boss comes from the newest award still
+    counting. Only an item whose details the site already
     holds (its item cache) is added; any other waits until something else saves its details, and
     Wowhead is never asked. A new item goes under the tier's existing boss of the same name (an
     additions file's Wowhead names go through the checked-in boss map), else on the tier's Trash
     row; with neither it waits. The only outside requests are foreverchanges.pro page reads. The
-    whole step ends 9 seconds after the tick began (the bot gives the tick 15), and a read starts
-    only if time is left. Each tier's page is read at most once per Pacific day, at most 2 pages a
+    whole step ends 9 seconds after the tick began (the bot gives the tick 15): time is read again
+    when each page read and each tier's database work starts, and that work cannot outlast the
+    deadline (it is rolled back, never left running); unstarted work waits for a later tick. Each tier's page is read at most once per Pacific day, at most 2 pages a
     tick, each cut off after 3 seconds. The first 403 or 429, or a page with no site data, stops
-    every page read, in every tick, until the next Pacific day (awards and the checked-in
+    every page read, in every tick, until the next Pacific day (a read is admitted and the block is
+    recorded one at a time, so no read starts after the first block; awards and the checked-in
     additions need no request and go on). A page the site cannot read (Barrow Deeps today) adds
     nothing from that page and does not stop other tiers. One row per tier and item records each
     find the step is waiting on, added or has put on Trash (status waiting, added, on Trash or
