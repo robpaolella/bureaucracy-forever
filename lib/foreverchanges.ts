@@ -5,7 +5,7 @@ export const FOREVERCHANGES_TIMEOUT_MS = 15_000;
 export const FOREVERCHANGES_MAX_BYTES = 3_000_000;
 const MAX_REDIRECTS = 3;
 
-export type PageResult = { ok: true; html: string } | { ok: false; reason: 'unreachable' | 'too-large' };
+export type PageResult = { ok: true; html: string } | { ok: false; reason: 'unreachable' | 'too-large' | 'blocked' };
 
 /** A dungeon slug as foreverchanges.pro writes it; anything else is never put in a URL. */
 export const isForeverSlug = (slug: unknown): slug is string => typeof slug === 'string' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) && slug.length <= 80;
@@ -48,6 +48,8 @@ export async function fetchForeverPage(path: string): Promise<PageResult> {
         url = new URL(location, url);
         continue;
       }
+      // A site telling us to stop is not an outage: the automatic loot update stops asking until the next day.
+      if (res.status === 403 || res.status === 429) return { ok: false, reason: 'blocked' };
       if (!res.ok) return { ok: false, reason: 'unreachable' };
       const html = await boundedText(res);
       return html === null ? { ok: false, reason: 'too-large' } : { ok: true, html };

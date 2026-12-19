@@ -5,13 +5,24 @@ export type UnplacedDrop = { id: number; name: string; wowheadBoss: string };
 // Static imports deliberately keep disk access and Wowhead out of the request path.
 const FILES: Record<string, unknown> = { 'hyjal-summit': hyjal };
 
-/** Add only: preserve every existing row, placement and item order. Validate before merging. */
-export function mergeWowheadAdditions(table: ParsedTable, file: unknown): { table: ParsedTable; unplaced: UnplacedDrop[] } {
-  const additions = parseIdsFile(file);
+/** A checked-in additions file, validated: the bosses and items it names, and the drops it could not place. */
+export function readAdditions(file: unknown): { table: ParsedTable; unplaced: UnplacedDrop[] } {
+  const table = parseIdsFile(file);
   const raw = (file as { unplaced?: unknown }).unplaced;
   if (raw !== undefined && (!Array.isArray(raw) || !raw.every((entry) => entry && Number.isSafeInteger(entry.id) && entry.id > 0 && typeof entry.name === 'string' && typeof entry.wowheadBoss === 'string'))) {
     throw new Error('Invalid unplaced drops.');
   }
+  return { table, unplaced: (raw as UnplacedDrop[] | undefined) ?? [] };
+}
+
+/** The checked-in additions file for a foreverchanges.pro slug, if there is one. */
+export function additionsFor(slug: string, files: Record<string, unknown> = FILES): unknown {
+  return Object.hasOwn(files, slug) ? files[slug] : undefined;
+}
+
+/** Add only: preserve every existing row, placement and item order. Validate before merging. */
+export function mergeWowheadAdditions(table: ParsedTable, file: unknown): { table: ParsedTable; unplaced: UnplacedDrop[] } {
+  const { table: additions, unplaced: listed } = readAdditions(file);
   const bosses = table.bosses.map((boss) => ({ ...boss, itemIds: [...boss.itemIds] }));
   const seen = new Set(allItemIds(table));
   const unplaced: UnplacedDrop[] = [];
@@ -24,7 +35,7 @@ export function mergeWowheadAdditions(table: ParsedTable, file: unknown): { tabl
       else unplaced.push({ id, name: 'Name not on file', wowheadBoss: addition.name });
     }
   }
-  for (const drop of raw as UnplacedDrop[] | undefined ?? []) {
+  for (const drop of listed) {
     if (seen.has(drop.id)) continue;
     seen.add(drop.id);
     unplaced.push(drop);

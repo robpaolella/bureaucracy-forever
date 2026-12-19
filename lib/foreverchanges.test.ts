@@ -44,6 +44,12 @@ describe('fetchForeverPage', () => {
     expect(await fetchForeverPage('/dungeons')).toEqual({ ok: false, reason: 'unreachable' });
   });
 
+  it.each([403, 429])('calls a %i answer blocked, which is not an outage', async (status) => {
+    stub();
+    fetcher.mockResolvedValueOnce(new Response('no', { status }));
+    expect(await fetchForeverPage('/dungeons')).toEqual({ ok: false, reason: 'blocked' });
+  });
+
   it('stops a request that outlasts the time limit and calls it unreachable', async () => {
     stub();
     const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(AbortSignal.abort(new DOMException('timed out', 'TimeoutError')));
