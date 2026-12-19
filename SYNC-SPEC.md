@@ -1605,10 +1605,13 @@ accepted, roster or stand-by).
   the raid message in `RAID_SIGNUPS_CHANNEL_ID`>", where the buttons work. The message that ends
   with the sentence also carries the raid post's buttons (Accept, Tentative, Decline, and Accept
   both nights when `linked.bothOpen` is true; same custom ids, so clicks route as on the post), and
-  no later mentions-only message does. `raid.update` re-draws that message's buttons exactly as the post's
-  (so Accept both nights goes when `linked.bothOpen` is no longer true), and a cancelled or
-  finished raid removes them as it removes the post's. The bot finds the message among the
-  thread's first ten by its buttons; none found, nothing is edited.
+  no later mentions-only message does. `raid.update` re-draws that message's buttons exactly as the
+  post's (so Accept both nights goes when `linked.bothOpen` is no longer true; a message already as
+  wanted is not edited). `raid.cancel`, `raid.close` and a `raid.update` for a finished raid take
+  them off before the thread is archived, as they take the post's, and a `raid.update` for a
+  restored raid puts them back. The bot finds the message among the thread's first ten by its
+  buttons or by its sentence ("You're on the core roster for"), only for a `postPing` of `"core"`;
+  none found, nothing is edited, and a refused edit is logged and never stops the job's other work.
   **Changed (810, 834), pair core ping:** only when `postPingPair` is true,
   mention the deduplicated union the site sends, then "You're on the core roster for
   <first night's name> and <follow-up night's name>. Answer for each night on its raid post."
@@ -2589,9 +2592,12 @@ unchanged and the bot needs no change.
 
 ## Contract follow-ups
 
-- **Core ping links the post (bot-side):** consumer `bureaucracy-forever-discord-bot` (this change).
-  §8's core ping words its single-night sentence "answer with the buttons below", adds " Jump to the post: <link>", puts the post's buttons on that message and keeps them in step with the post on `raid.update`. The site sends nothing new and
-  needs no code change: copy the §8 wording word for word into the site repo's `SYNC-SPEC.md`.
+- **Core ping links the post and carries the buttons:** consumer the site repo
+  `bureaucracy-forever`, which copies §8's core-ping paragraphs word for word and changes no code. The
+  single-night sentence now reads "answer with the buttons below", " Jump to the post: <link>" follows
+  every sentence, and the post's buttons ride the message ending with it and follow the post through
+  update, cancel, close and restore. The site sends nothing new. The implementer is
+  `bureaucracy-forever-discord-bot`, in the same change.
 
 - **Stand-by off (868):** site https://github.com/robpaolella/bureaucracy-forever/issues/868.
   §3 adds `Raid.standbyAllowed`; §4 adds the optional `standbyAllowed` to `GET /raids/:id` and the
