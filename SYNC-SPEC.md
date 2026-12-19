@@ -1028,12 +1028,12 @@ overlapping ticks do one thing once; ending an interview also sets `endedAt` and
     whole step ends 9 seconds after the tick began (the bot gives the tick 15): every database step
     and page read has its own transaction that cannot outlast that deadline (it is rolled back, never
     left running), time is read again when a page request starts, and unstarted work waits for a later
-    tick. A tier's placement holds its tier lock for at most 3 seconds, so an officer's save or void
+    tick; the one exception is a recovery step of at most 1 second after a request already sent has an unknown outcome. A tier's placement holds its tier lock for at most 3 seconds, so an officer's save or void
     waits briefly at most. Each tier's page is read at most once per Pacific day, at most 2 pages a
     tick, each cut off after 3 seconds. A page is read and its drops noted in one transaction another tick
     cannot see until it commits. A request that fails or times out keeps the day's claim (it is not
     asked again that day); a step that fails before the request is sent leaves no claim and is tried
-    again. If the transaction fails after the request was sent, its outcome is unknown, so the claim and
+    again. A page that was read but whose drops could not be saved keeps its tier's checked-in additions waiting for the rest of that day. If the transaction fails after the request was sent, its outcome is unknown, so the claim and
     a stop for the day are recorded. The first 403 or 429, or a page with no site data, stops every page
     read, in every tick, until the next Pacific day: deciding to read, the request itself and recording
     the block happen one at a time under one lock, so no read starts after a block is recorded (awards

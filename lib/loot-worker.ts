@@ -137,9 +137,11 @@ export async function runLootWorker(now: Date, deps: LootWorkerDeps = {}): Promi
     // A page is read and recorded in one transaction another tick cannot see until it commits, so a tier with no read row today may still be read; once blocked, none will start.
     // A new Pacific day starts a new set of read rows, so the next day's pages hold their tiers' additions again.
     const pending = await boundedTx(deadline, async (tx) => {
-      if (await isBlockedIn(tx, day)) return [];
-      const rows = new Set((await tx.botRequest.findMany({ where: { key: { startsWith: `tick:loot-read:${day}:` } }, select: { key: true } })).map((row) => row.key));
-      return mapped.filter((t) => !rows.has(readKey(day, t.id))).map((t) => t.id);
+      const rows = await tx.botRequest.findMany({ where: { key: { startsWith: `tick:loot-read:${day}:` } }, select: { key: true, body: true } });
+      const read = new Set(rows.map((row) => row.key));
+      const unsaved = new Set(rows.filter((row) => (row.body as { unsaved?: boolean }).unsaved === true).map((row) => row.key));
+      const blocked = await isBlockedIn(tx, day);
+      return mapped.filter((t) => unsaved.has(readKey(day, t.id)) || (!blocked && !read.has(readKey(day, t.id)))).map((t) => t.id);
     });
     return await placeAll(now, dayStart, pending, deadline);
   } catch (error) {
@@ -177,7 +179,12 @@ async function readPage(day: string, tier: { id: string; source: { slug: string;
       // The claim must outlive a failed write of the drops, so they are written under a savepoint.
       await tx.$executeRawUnsafe('SAVEPOINT page_drops');
       try { await recordCandidates(tx, tier.id, found, now, true); await tx.$executeRawUnsafe('RELEASE SAVEPOINT page_drops'); }
-      catch (error) { await tx.$executeRawUnsafe('ROLLBACK TO SAVEPOINT page_drops'); console.error(`loot update: page drops for tier ${tier.id} not saved`, error); }
+      catch (error) {
+        await tx.$executeRawUnsafe('ROLLBACK TO SAVEPOINT page_drops');
+        console.error(`loot update: page drops for tier ${tier.id} not saved`, error);
+        // A readable page whose result was lost is not a finished one: the tier's checked-in additions keep waiting for it today.
+        await tx.botRequest.updateMany({ where: { key: readKey(day, tier.id) }, data: { body: { at: now.toISOString(), unsaved: true } } });
+      }
       return 'read';
     });
   } catch (error) {

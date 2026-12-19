@@ -358,6 +358,23 @@ describe.skipIf(process.env.LOOT_WORKER_INTEGRATION !== '1')('automatic loot-tab
     }
   });
 
+  it('keeps a tier’s checked-in additions waiting when its page was read but its drops could not be saved', async () => {
+    await cache(278202, 278206);
+    await tier('hs', 'Hyjal Summit', [{ name: 'Bandalar', items: [278202] }, { name: 'Old Gloomlurker', items: [] }, { name: 'Trash', trash: true, items: [] }]);
+    pages['/raids/hyjal-summit'] = page([{ name: 'Old Gloomlurker', kind: 'boss', items: epic(278206) }]);
+    await db.$executeRawUnsafe(`ALTER TABLE "LootTableFind" ADD CONSTRAINT "refuse_page_finds" CHECK ("source" <> 'foreverchanges') NOT VALID`);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      // The additions file says Bandalar for 278206; the page, which could not be saved, says Old Gloomlurker.
+      expect(await runLootWorker(now, deps())).toBe(0);
+      expect(await entries('hs')).toEqual([{ itemId: 278202, position: 3, boss: { name: 'Bandalar' } }]);
+      expect((await find('hs', 278206))?.status).toBe('waiting');
+      expect((await db.botRequest.findUnique({ where: { key: 'tick:loot-read:2026-12-20:hs' } }))?.body).toMatchObject({ unsaved: true });
+    } finally {
+      await db.$executeRawUnsafe('ALTER TABLE "LootTableFind" DROP CONSTRAINT "refuse_page_finds"'); error.mockRestore();
+    }
+  });
+
   it('spends a slow connection acquisition and a blocked query from one deadline', async () => {
     await tier('dme', 'Custom Tier', [{ name: 'Zevrim', items: [1] }]);
     await db.user.create({ data: { id: 'member', discordId: 'sample-member', discordName: 'Sample', characters: { create: { id: 'char', name: 'Sample', class: 'MAGE', spec: 'Fire', raidRole: 'RANGED' } } } });
