@@ -1595,11 +1595,20 @@ accepted, roster or stand-by).
 - **Core ping (new, 808).** When `postPing` is `"core"` (§5 `raid.post`), the post has no
   Raider line, and the bot posts this in the thread once it is open, the mentions first:
   "<@member> <@member> … You're on the core roster for this raid. Your core slot is held until
-  <t:LOCKIN:F>, so answer on the post above before then." LOCKIN is `lockInAt` from
+  <t:LOCKIN:F>, so answer with the buttons below before then." LOCKIN is `lockInAt` from
   `GET /raids/:id`. When `lockedInAt` is set or `lockInAt` has passed, the sentence after the
-  mentions is "You're on the core roster for this raid. Answer on the post above." When the
+  mentions is "You're on the core roster for this raid. Answer with the buttons below." When the
   mentions are split over several messages, the sentence goes at the end of the first and the
   rest carry mentions only. With `"none"` there is no line and no thread message.
+  **Changed (thread link):** Discord draws the thread's starter copy of the post with its buttons
+  greyed out, so the sentence, single-night or pair, is followed by " Jump to the post: <link to
+  the raid message in `RAID_SIGNUPS_CHANNEL_ID`>", where the buttons work. The message that ends
+  with the sentence also carries the raid post's buttons (Accept, Tentative, Decline, and Accept
+  both nights when `linked.bothOpen` is true; same custom ids, so clicks route as on the post), and
+  no later mentions-only message does. `raid.update` re-draws that message's buttons exactly as the post's
+  (so Accept both nights goes when `linked.bothOpen` is no longer true), and a cancelled or
+  finished raid removes them as it removes the post's. The bot finds the message among the
+  thread's first ten by its buttons; none found, nothing is edited.
   **Changed (810, 834), pair core ping:** only when `postPingPair` is true,
   mention the deduplicated union the site sends, then "You're on the core roster for
   <first night's name> and <follow-up night's name>. Answer for each night on its raid post."
@@ -2579,6 +2588,10 @@ the rows that exist. **Changed (731):** the tick creates unanswered `ROSTER` row
 unchanged and the bot needs no change.
 
 ## Contract follow-ups
+
+- **Core ping links the post (bot-side):** consumer `bureaucracy-forever-discord-bot` (this change).
+  §8's core ping words its single-night sentence "answer with the buttons below", adds " Jump to the post: <link>", puts the post's buttons on that message and keeps them in step with the post on `raid.update`. The site sends nothing new and
+  needs no code change: copy the §8 wording word for word into the site repo's `SYNC-SPEC.md`.
 
 - **Stand-by off (868):** site https://github.com/robpaolella/bureaucracy-forever/issues/868.
   §3 adds `Raid.standbyAllowed`; §4 adds the optional `standbyAllowed` to `GET /raids/:id` and the
