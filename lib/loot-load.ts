@@ -117,7 +117,7 @@ export async function writeMergePreview(
   meta: Pick<ApplyLootTableInput, 'templateId' | 'sourceName' | 'officerId' | 'officerName' | 'replace'>,
 ) {
   if (!preview.added && !preview.newBosses && !preview.removed && !preview.removedBosses) return { ok: true as const, added: 0, newBosses: 0, removed: 0 };
-  // Removal is recomputed here from the locked state, never taken from the request.
+  // The preview was computed from the locked state by the caller, never taken from the request.
   for (const boss of preview.bosses) {
     // Awards keep the boss name; their link to a removed boss is cleared by the schema.
     if (boss.absent === 'remove') await tx.lootBoss.delete({ where: { id: boss.bossId! } });

@@ -335,6 +335,14 @@ describe('PATCH /api/raids/[id]/loot/[awardId]', () => {
     expect((await voidIt({})).status).toBe(409);
   });
 
+  it('answers a retry message, not a framework error, when the tier lock cannot be had in time', async () => {
+    mocks.lock.mockRejectedValueOnce(new Error('transaction timed out'));
+    const res = await voidIt({});
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ error: 'The loot table is busy. Try voiding it again in a moment.' });
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+  });
+
   it('answers 409 when another officer voided it first, 404 for another raid’s record', async () => {
     mocks.updateMany.mockResolvedValue({ count: 0 });
     expect((await voidIt({})).status).toBe(409);

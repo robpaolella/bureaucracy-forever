@@ -1016,7 +1016,7 @@ overlapping ticks do one thing once; ending an interview also sets `endedAt` and
     list is not read), the checked-in Wowhead additions file for that page (read from the site's
     own files, never from Wowhead, and used even when the web is blocked or the page cannot be
     read; where both name an item the page's boss wins, so a tier's additions wait until its page
-    read today has finished or no read will start), and awards: items awarded on the tier's raids
+    has been read today, or until a block or the day's end means no read will start), and awards: items awarded on the tier's raids
     that are on none of the tier's bosses, checked again under the tier lock when the item is
     placed (the site's void and the add-on's void both take that lock) so an award voided
     meanwhile, or made in practice, adds nothing, and the boss comes from the newest award still
@@ -1025,12 +1025,16 @@ overlapping ticks do one thing once; ending an interview also sets `endedAt` and
     Wowhead is never asked. A new item goes under the tier's existing boss of the same name (an
     additions file's Wowhead names go through the checked-in boss map), else on the tier's Trash
     row; with neither it waits. The only outside requests are foreverchanges.pro page reads. The
-    whole step ends 9 seconds after the tick began (the bot gives the tick 15): time is read again
-    when each page read and each tier's database work starts, and that work cannot outlast the
-    deadline (it is rolled back, never left running); unstarted work waits for a later tick. Each tier's page is read at most once per Pacific day, at most 2 pages a
-    tick, each cut off after 3 seconds. The first 403 or 429, or a page with no site data, stops
-    every page read, in every tick, until the next Pacific day (a read is admitted and the block is
-    recorded one at a time, so no read starts after the first block; awards and the checked-in
+    whole step ends 9 seconds after the tick began (the bot gives the tick 15): every database step
+    and page read has its own transaction that cannot outlast that deadline (it is rolled back, never
+    left running), time is read again when a page request starts, and unstarted work waits for a later
+    tick. A tier's placement holds its tier lock for at most 3 seconds, so an officer's save or void
+    waits briefly at most. Each tier's page is read at most once per Pacific day, at most 2 pages a
+    tick, each cut off after 3 seconds. A page is read and its drops noted in one transaction, so a
+    failed or timed-out read leaves no claim and is tried again. The first 403 or 429, or a page with
+    no site data, stops every page read, in every tick, until the next Pacific day: deciding to read,
+    the request itself and recording the block happen one at a time under one lock, so no read starts
+    after a block is recorded (awards and the checked-in
     additions need no request and go on). A page the site cannot read (Barrow Deeps today) adds
     nothing from that page and does not stop other tiers. One row per tier and item records each
     find the step is waiting on, added or has put on Trash (status waiting, added, on Trash or

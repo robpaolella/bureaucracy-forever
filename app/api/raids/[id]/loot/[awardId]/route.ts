@@ -23,12 +23,17 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   if (!decision.ok) return NextResponse.json({ error: decision.reason }, { status: decision.status, headers: NO_STORE });
 
   const officer = await ensureUser(auth.session);
-  // Under the tier lock the add-on's void and the automatic loot update take, so the update never places an award that was voided meanwhile.
-  // voidedAt: null in the where clause, so two officers voiding at once cannot both win.
-  const done = await db.$transaction(async (tx) => {
-    if (award.raid.templateId) await lockReserveTier(tx, award.raid.templateId);
-    return tx.lootAward.updateMany({ where: { id: awardId, voidedAt: null }, data: { voidedAt: new Date(), voidedById: officer.id, voidReason: reason || null } });
-  }, { isolationLevel: 'ReadCommitted' });
+  // Under the tier lock the add-on's void and the automatic loot update take, so the update never places an award voided meanwhile.
+  // The update holds that lock for at most a few seconds, so this waits it out. voidedAt: null in the where clause, so two officers voiding at once cannot both win.
+  let done: { count: number };
+  try {
+    done = await db.$transaction(async (tx) => {
+      if (award.raid.templateId) await lockReserveTier(tx, award.raid.templateId);
+      return tx.lootAward.updateMany({ where: { id: awardId, voidedAt: null }, data: { voidedAt: new Date(), voidedById: officer.id, voidReason: reason || null } });
+    }, { isolationLevel: 'ReadCommitted', timeout: 15_000 });
+  } catch {
+    return NextResponse.json({ error: 'The loot table is busy. Try voiding it again in a moment.' }, { status: 503, headers: NO_STORE });
+  }
   if (done.count === 0) return NextResponse.json({ error: 'That record is already void.' }, { status: 409, headers: NO_STORE });
   return NextResponse.json({ id: awardId, voided: true }, { headers: NO_STORE });
 }

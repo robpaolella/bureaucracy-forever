@@ -280,23 +280,59 @@ describe.skipIf(process.env.LOOT_WORKER_INTEGRATION !== '1')('automatic loot-tab
     expect((await entries('hs')).filter((e) => e.itemId === 278206).map((e) => e.boss.name)).toEqual(['Old Gloomlurker']);
   });
 
-  it('starts no page read once the first block is being published by another tick', async () => {
+  it('starts no page read in a second tick once the first tick’s request has come back blocked', async () => {
     await tier('a', 'Sunken Temple', [{ name: 'Boss', items: [1] }]);
+    await tier('b', 'Scholomance', [{ name: 'Boss', items: [1] }]);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const first = vi.fn(async (): Promise<PageResult> => { await gate; return { ok: false, reason: 'blocked' }; });
+    const second = vi.fn(async (): Promise<PageResult> => ({ ok: true, html: '' }));
+    const a = runLootWorker(now, { fetchPage: first });
+    await vi.waitFor(() => expect(first).toHaveBeenCalledTimes(1));
+    // The second tick starts while the first tick's request is still out; it must wait for it, then find the block.
+    const b = runLootWorker(now, { fetchPage: second });
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(second).not.toHaveBeenCalled();
+    release();
+    await Promise.all([a, b]);
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).not.toHaveBeenCalled();
+    expect(await db.botRequest.findMany({ where: { key: { startsWith: 'tick:loot-' } }, select: { key: true }, orderBy: { key: 'asc' } })).toEqual([{ key: 'tick:loot-block:2026-12-20' }, { key: expect.stringMatching(/^tick:loot-read:2026-12-20:b$/) }]);
+  });
+
+  it('places a tier’s additions under the page’s boss when another tick’s read of that page is still out', async () => {
+    await cache(278202, 278206);
+    await tier('hs', 'Hyjal Summit', [{ name: 'Bandalar', items: [278202] }, { name: 'Old Gloomlurker', items: [] }, { name: 'Trash', trash: true, items: [] }]);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const slow = vi.fn(async (): Promise<PageResult> => { await gate; return page([{ name: 'Old Gloomlurker', kind: 'boss', items: epic(278206) }]); });
+    const a = runLootWorker(now, { fetchPage: slow });
+    await vi.waitFor(() => expect(slow).toHaveBeenCalledTimes(1));
+    const b = runLootWorker(now, deps());
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(await entries('hs')).toEqual([{ itemId: 278202, position: 3, boss: { name: 'Bandalar' } }]);
+    release();
+    await Promise.all([a, b]);
+    expect((await entries('hs')).filter((e) => e.itemId === 278206).map((e) => e.boss.name)).toEqual(['Old Gloomlurker']);
+  });
+
+  it('leaves no claim and writes nothing when a candidate write is held past its deadline', async () => {
+    await tier('dme', 'Dire Maul East', [{ name: 'Zevrim', items: [1] }]);
+    pages['/dungeons/dire-maul-east'] = page([{ name: 'Zevrim', kind: 'boss', items: epic(10) }]);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const lock = await pool.connect();
     try {
-      // Another tick's block publication: the admission lock, the block row, then commit.
       await lock.query('BEGIN');
-      await lock.query("SELECT pg_advisory_xact_lock(hashtext('loot-worker-read-admission'))");
-      const run = runLootWorker(now, deps());
-      await new Promise((resolve) => setTimeout(resolve, 400));
-      expect(fetchPage).not.toHaveBeenCalled();
-      await lock.query('INSERT INTO "BotRequest" ("key", "statusCode", "body") VALUES ($1, 200, \'{}\')', ['tick:loot-block:2026-12-20']);
+      await lock.query('LOCK TABLE "LootTableFind" IN ACCESS EXCLUSIVE MODE');
+      const started = Date.now();
+      await runLootWorker(now, deps({ deadline: started + 2_000 })).catch(() => undefined);
+      expect(Date.now() - started).toBeLessThan(3_000);
       await lock.query('COMMIT');
-      await run;
-      expect(fetchPage).not.toHaveBeenCalled();
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      expect(await db.lootTableFind.count()).toBe(0);
       expect(await db.botRequest.count({ where: { key: { startsWith: 'tick:loot-read:' } } })).toBe(0);
     } finally {
-      lock.release();
+      lock.release(); error.mockRestore();
     }
   });
 
@@ -322,7 +358,7 @@ describe.skipIf(process.env.LOOT_WORKER_INTEGRATION !== '1')('automatic loot-tab
     }
   });
 
-  it('does not place an award voided on the site or by the add-on while the update waited for the tier lock', async () => {
+  it('does not place an award the site’s void route voided while the update waited for the tier lock, and takes the boss from the award still counting', async () => {
     await tier('dme', 'Custom Tier', [{ name: 'Zevrim', items: [1] }, { name: 'Mid', items: [] }]);
     await db.user.create({ data: { id: 'member', discordId: 'sample-member', discordName: 'Sample', characters: { create: { id: 'char', name: 'Sample', class: 'MAGE', spec: 'Fire', raidRole: 'RANGED' } } } });
     await db.raid.create({ data: { id: 'r1', name: 'r1', templateId: 'dme', startsAt: now, locksAt: now, requirements: {} } });
@@ -331,20 +367,45 @@ describe.skipIf(process.env.LOOT_WORKER_INTEGRATION !== '1')('automatic loot-tab
     // Item 21 was awarded twice; the newer award names Mid and is voided while the update waits, so the older award's boss must win.
     await award(21, 'Zevrim', new Date(now.getTime() - 2_000));
     const newer = await award(21, 'Mid', new Date(now.getTime() - 1_000));
+    const voidIt = (awardId: string) => VOID_AWARD(new Request('http://localhost/', { method: 'PATCH', body: '{}' }), { params: Promise.resolve({ id: 'r1', awardId }) });
     const lock = await pool.connect();
     try {
       await lock.query('BEGIN');
       await lock.query('SELECT "id" FROM "RaidTemplate" WHERE "id" = $1 FOR NO KEY UPDATE', ['dme']);
+      // The void requests queue for the tier lock first, then the worker's run.
+      const voids = [voidIt(only.id), voidIt(newer.id)];
+      await new Promise((resolve) => setTimeout(resolve, 400));
       const run = runLootWorker(now, deps());
-      await new Promise((resolve) => setTimeout(resolve, 500));
-      await lock.query('UPDATE "LootAward" SET "voidedAt" = now() WHERE "id" = ANY($1)', [[only.id, newer.id]]);
+      await new Promise((resolve) => setTimeout(resolve, 400));
       await lock.query('COMMIT');
+      expect((await Promise.all(voids)).map((res) => res.status)).toEqual([200, 200]);
       expect(await run).toBe(1);
     } finally {
       lock.release();
     }
     expect(await entries('dme')).toEqual([{ itemId: 1, position: 3, boss: { name: 'Zevrim' } }, { itemId: 21, position: 4, boss: { name: 'Zevrim' } }]);
     expect(await find('dme', 20)).toBeNull();
+  });
+
+  it('does not place an award the add-on’s void path voided while the update waited for the tier lock', async () => {
+    await tier('dme', 'Custom Tier', [{ name: 'Zevrim', items: [1] }]);
+    await db.user.create({ data: { id: 'member', discordId: 'sample-member', discordName: 'Sample', characters: { create: { id: 'char', name: 'Sample', class: 'MAGE', spec: 'Fire', raidRole: 'RANGED' } } } });
+    await db.raid.create({ data: { id: 'r1', name: 'r1', templateId: 'dme', startsAt: now, locksAt: now, requirements: {} } });
+    const award = await db.lootAward.create({ data: { raidId: 'r1', itemId: 20, bossName: 'Zevrim', characterId: 'char', characterName: 'Sample', method: 'MAIN_SPEC', recordedById: 'officer' } });
+    const lock = await pool.connect();
+    try {
+      // The add-on's batch takes the tier lock and voids with `voidedAt: null` (lib/addon-batch.ts); this stands in for it with the same two statements.
+      await lock.query('BEGIN');
+      await lock.query('SELECT "id" FROM "RaidTemplate" WHERE "id" = $1 FOR NO KEY UPDATE', ['dme']);
+      const run = runLootWorker(now, deps());
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      await lock.query('UPDATE "LootAward" SET "voidedAt" = now() WHERE "id" = $1 AND "voidedAt" IS NULL', [award.id]);
+      await lock.query('COMMIT');
+      expect(await run).toBe(0);
+    } finally {
+      lock.release();
+    }
+    expect((await entries('dme')).map((e) => e.itemId)).toEqual([1]);
   });
 
   it('makes the site’s void of an award wait for the tier lock the automatic update takes', async () => {
