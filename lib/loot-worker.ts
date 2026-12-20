@@ -206,7 +206,7 @@ async function readPage(day: string, tier: { id: string; source: { slug: string;
     const admitted = await boundedTx(deadline, async (tx) => {
       await takeAdmissionLock(tx);
       if ((await isBlockedIn(tx, day)) || (await tx.botRequest.findUnique({ where: { key: openKey(day) }, select: { key: true } }))) return 'blocked' as const;
-      // Time and the day are read again here, at dispatch: the lock wait may have used some of the budget or crossed midnight.
+      // The lock wait may have used some of the budget; the Pacific-day cutoff is judged on the fixed deadline, the same as after the commit.
       if (!canSend(deadline, day)) throw new OutOfTime();
       if (!(await claimIn(tx, readKey(day, tier.id), now, true))) return 'taken' as const;
       await claimIn(tx, openKey(day), now);
@@ -218,7 +218,7 @@ async function readPage(day: string, tier: { id: string; source: { slug: string;
     throw error;
   }
 
-  // Committed above; if the time or the day ran out meanwhile nothing is sent. The claim and open row then stay, which only closes reads for `day` (a past day's keys end with it).
+  // Committed above; if the time left or the deadline's Pacific day no longer fits, nothing is sent. The claim and open row then stay, which only closes reads for `day` (a past day's keys end with it).
   if (!canSend(deadline, day)) return 'blocked';
   const page = await fetchPage(`/${tier.source.section}/${tier.source.slug}`, Math.min(PAGE_TIMEOUT_MS, deadline - Date.now() - FINISH_MS));
   const isBlock = (!page.ok && page.reason === 'blocked') || (page.ok && looksBlocked(page.html));
