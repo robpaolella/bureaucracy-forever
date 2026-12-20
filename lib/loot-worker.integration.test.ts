@@ -292,7 +292,7 @@ describe.skipIf(process.env.LOOT_WORKER_INTEGRATION !== '1')('automatic loot-tab
     const gate = new Promise<void>((resolve) => { release = resolve; });
     const first = vi.fn(async (): Promise<PageResult> => { await gate; return { ok: false, reason: 'blocked' }; });
     const second = vi.fn(async (): Promise<PageResult> => ({ ok: true, html: '' }));
-    const a = runLootWorker(now, { fetchPage: first });
+    const a = runLootWorker(now, { fetchPage: first, deadline: Date.now() + 120_000 });
     await vi.waitFor(() => expect(first).toHaveBeenCalledTimes(1));
     // The second tick starts while the first tick's request is still out; its admission finds the open one and sends nothing.
     const b = runLootWorker(now, { fetchPage: second });
@@ -311,7 +311,7 @@ describe.skipIf(process.env.LOOT_WORKER_INTEGRATION !== '1')('automatic loot-tab
     const gate = new Promise<void>((resolve) => { release = resolve; });
     const first = vi.fn(async (): Promise<PageResult> => { await gate; return { ok: false, reason: 'blocked' }; });
     const second = vi.fn(async (): Promise<PageResult> => ({ ok: true, html: '' }));
-    const a = runLootWorker(now, { fetchPage: first });
+    const a = runLootWorker(now, { fetchPage: first, deadline: Date.now() + 120_000 });
     await vi.waitFor(() => expect(first).toHaveBeenCalledTimes(1));
     // Scholomance only gains a table while Sunken Temple's request is out, so the second tick's first pick is a tier the first tick never claimed.
     await tier('b', 'Scholomance', [{ name: 'Boss', items: [1] }]);
@@ -470,11 +470,11 @@ describe.skipIf(process.env.LOOT_WORKER_INTEGRATION !== '1')('automatic loot-tab
       await late.query('COMMIT');
       expect((await entries('dme')).map((e) => e.itemId)).toEqual([1]);
     } finally {
-      early.release(); late.release(); error.mockRestore();
+      for (const client of [early, late]) { await client.query('ROLLBACK').catch(() => undefined); client.release(); } error.mockRestore();
     }
   });
 
-  it('sends no page request when the Pacific day changed after the tick began, and starts none under the old day’s keys', async () => {
+  it('sends no page request when the tick began on an earlier Pacific day, and starts none under the old day’s keys', async () => {
     await tier('a', 'Sunken Temple', [{ name: 'Boss', items: [1] }]);
     // The tick began on 2026-12-20 (Pacific); the clock now reads 2026-12-21.
     vi.setSystemTime(new Date('2026-12-21T09:00:00Z'));
@@ -487,10 +487,55 @@ describe.skipIf(process.env.LOOT_WORKER_INTEGRATION !== '1')('automatic loot-tab
     expect((await db.botRequest.findMany({ select: { key: true } })).map((r) => r.key)).toEqual(['tick:loot-read:2026-12-21:a']);
   });
 
-  it('sends no page request when admission leaves too little time to send it', async () => {
+  /** Makes the admission's own insert of the open row take `seconds`, so time and the clock pass between its commit and the request. */
+  const slowOpenRow = async (seconds: number) => {
+    await db.$executeRawUnsafe(`CREATE FUNCTION slow_open() RETURNS trigger AS $$ BEGIN IF NEW."key" LIKE 'tick:loot-open:%' THEN PERFORM pg_sleep(${seconds}); END IF; RETURN NEW; END $$ LANGUAGE plpgsql`);
+    await db.$executeRawUnsafe('CREATE TRIGGER slow_open BEFORE INSERT ON "BotRequest" FOR EACH ROW EXECUTE FUNCTION slow_open()');
+  };
+  const normalOpenRow = async () => { await db.$executeRawUnsafe('DROP TRIGGER IF EXISTS slow_open ON "BotRequest"'); await db.$executeRawUnsafe('DROP FUNCTION IF EXISTS slow_open()'); };
+
+  it('sends no page request when too little time is left after the admission committed, and keeps that day’s reads closed', async () => {
     await tier('a', 'Sunken Temple', [{ name: 'Boss', items: [1] }]);
-    await runLootWorker(now, deps({ deadline: Date.now() + 1_000 }));
-    expect(fetchPage).not.toHaveBeenCalled();
+    await slowOpenRow(2.75);
+    try {
+      // Enough time at admission (4 s); the open-row insert then takes 2.75 s, leaving less than the page request and its saving need.
+      await runLootWorker(now, deps({ deadline: Date.now() + 4_000 }));
+      expect(fetchPage).not.toHaveBeenCalled();
+      expect((await db.botRequest.findMany({ select: { key: true }, orderBy: { key: 'asc' } })).map((r) => r.key)).toEqual(['tick:loot-open:2026-12-20', 'tick:loot-read:2026-12-20:a']);
+    } finally { await normalOpenRow(); }
+  });
+
+  it('sends no page request when the Pacific day ends after the admission committed, and starts none under the old day’s keys', async () => {
+    await tier('a', 'Sunken Temple', [{ name: 'Boss', items: [1] }]);
+    const lastSecond = new Date('2026-12-21T07:59:59.200Z');
+    vi.setSystemTime(lastSecond);
+    await slowOpenRow(1.5);
+    try {
+      // The tick began on 2026-12-20 (Pacific); the open-row insert carries the clock past midnight before the request would go out.
+      await runLootWorker(new Date('2026-12-21T07:59:59Z'), deps({ deadline: Date.now() + 9_000 }));
+      expect(fetchPage).not.toHaveBeenCalled();
+      expect((await db.botRequest.findMany({ select: { key: true }, orderBy: { key: 'asc' } })).map((r) => r.key)).toEqual(['tick:loot-open:2026-12-20', 'tick:loot-read:2026-12-20:a']);
+    } finally { await normalOpenRow(); }
+  });
+
+  it('stops the new Pacific day too when a request sent before midnight comes back blocked after it, and sends nothing from a tick that starts meanwhile', async () => {
+    await tier('a', 'Sunken Temple', [{ name: 'Boss', items: [1] }]);
+    vi.setSystemTime(new Date('2026-12-21T07:59:50Z'));
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const first = vi.fn(async (): Promise<PageResult> => { await gate; return { ok: false, reason: 'blocked' }; });
+    const second = vi.fn(async (): Promise<PageResult> => ({ ok: true, html: '' }));
+    const a = runLootWorker(new Date('2026-12-21T07:59:50Z'), { fetchPage: first, deadline: Date.now() + 120_000 });
+    await vi.waitFor(() => expect(first).toHaveBeenCalledTimes(1));
+    vi.setSystemTime(new Date('2026-12-21T08:00:30Z'));
+    await tier('b', 'Scholomance', [{ name: 'Boss', items: [1] }]);
+    await runLootWorker(new Date('2026-12-21T08:00:30Z'), { fetchPage: second });
+    expect(second).not.toHaveBeenCalled();
+    release();
+    await a;
+    await runLootWorker(new Date('2026-12-21T08:00:31Z'), { fetchPage: second });
+    expect(second).not.toHaveBeenCalled();
+    expect((await db.botRequest.findMany({ select: { key: true }, orderBy: { key: 'asc' } })).map((r) => r.key)).toEqual(['tick:loot-block:2026-12-20', 'tick:loot-block:2026-12-21', 'tick:loot-read:2026-12-20:a']);
   });
 
   it('ends a nested tier read at the deadline when its first statement used most of the time and a later one blocks', async () => {
@@ -520,7 +565,7 @@ describe.skipIf(process.env.LOOT_WORKER_INTEGRATION !== '1')('automatic loot-tab
       expect(Date.now() - started).toBeLessThan(3_900);
       await late.query('COMMIT');
     } finally {
-      officer.release(); early.release(); late.release(); error.mockRestore();
+      for (const client of [officer, early, late]) { await client.query('ROLLBACK').catch(() => undefined); client.release(); } error.mockRestore();
     }
   });
 
@@ -752,7 +797,7 @@ describe.skipIf(process.env.LOOT_WORKER_INTEGRATION !== '1')('automatic loot-tab
         await late.query('COMMIT');
         expect((await entries('dme')).map((e) => e.itemId)).toEqual([1]);
       } finally {
-        officer.release(); early.release(); late.release(); error.mockRestore();
+        for (const client of [officer, early, late]) { await client.query('ROLLBACK').catch(() => undefined); client.release(); } error.mockRestore();
       }
     }, 30_000);
   });
