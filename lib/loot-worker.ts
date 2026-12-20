@@ -72,8 +72,8 @@ const blockKey = (day: string) => `tick:loot-block:${day}`;
 /** One lock for deciding to read a page, the request itself and recording a block, so they happen one at a time across every tick. */
 const takeAdmissionLock = (tx: Prisma.TransactionClient) => tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext('loot-worker-read-admission'))::text`;
 /** The key is the claim: an insert that finds the key already there adds nothing and returns false. */
-const claimIn = async (tx: Prisma.TransactionClient, key: string, now: Date) =>
-  (await tx.botRequest.createMany({ data: [{ key, statusCode: 200, body: { at: now.toISOString() } }], skipDuplicates: true })).count === 1;
+const claimIn = async (tx: Prisma.TransactionClient, key: string, now: Date, unsaved = false) =>
+  (await tx.botRequest.createMany({ data: [{ key, statusCode: 200, body: unsaved ? { at: now.toISOString(), unsaved: true } : { at: now.toISOString() } }], skipDuplicates: true })).count === 1;
 const isBlockedIn = async (tx: Prisma.TransactionClient, day: string) => (await tx.botRequest.findUnique({ where: { key: blockKey(day) }, select: { key: true } })) !== null;
 
 /** A page that is not foreverchanges.pro's own (no Next.js data at all) is a block or challenge page, not a layout change. */
@@ -135,12 +135,14 @@ export async function runLootWorker(now: Date, deps: LootWorkerDeps = {}): Promi
     // until something else (an officer's load, an award) saves them. No outside request.
     // A tier whose page may still come keeps its checked-in additions waiting, so the page's boss wins as in the Load table's merge.
     // A page is read and recorded in one transaction another tick cannot see until it commits, so a tier with no read row today may still be read; once blocked, none will start.
-    // A new Pacific day starts a new set of read rows, so the next day's pages hold their tiers' additions again.
+    // A new Pacific day starts a new set of pending pages (read rows are per day), so a tier whose page is unresolved holds its additions until that day's read or block.
+    // A request already sent whose outcome is unknown (the recovery in readPage) is recorded as unsaved too: its result may have been lost, so the tier's additions keep waiting.
     const pending = await boundedTx(deadline, async (tx) => {
+      // The block is read before the read rows: a tick commits its read row, its unsaved mark and its block together, so seeing a block means seeing every row that came with it.
+      const blocked = await isBlockedIn(tx, day);
       const rows = await tx.botRequest.findMany({ where: { key: { startsWith: `tick:loot-read:${day}:` } }, select: { key: true, body: true } });
       const read = new Set(rows.map((row) => row.key));
       const unsaved = new Set(rows.filter((row) => (row.body as { unsaved?: boolean }).unsaved === true).map((row) => row.key));
-      const blocked = await isBlockedIn(tx, day);
       return mapped.filter((t) => unsaved.has(readKey(day, t.id)) || (!blocked && !read.has(readKey(day, t.id)))).map((t) => t.id);
     });
     return await placeAll(now, dayStart, pending, deadline);
@@ -189,7 +191,7 @@ async function readPage(day: string, tier: { id: string; source: { slug: string;
     });
   } catch (error) {
     if (!sent) { if (error instanceof OutOfTime) return 'blocked'; throw error; }
-    try { await boundedTx(Date.now() + FAIL_CLOSED_MS, async (tx) => { await takeAdmissionLock(tx); await claimIn(tx, readKey(day, tier.id), now); await claimIn(tx, blockKey(day), now); }); }
+    try { await boundedTx(Date.now() + FAIL_CLOSED_MS, async (tx) => { await takeAdmissionLock(tx); await claimIn(tx, readKey(day, tier.id), now, true); await claimIn(tx, blockKey(day), now); }); }
     catch (inner) { console.error('loot update: could not record the stop after an unknown outcome', inner); }
     return 'blocked';
   }

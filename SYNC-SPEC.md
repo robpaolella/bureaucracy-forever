@@ -1016,7 +1016,7 @@ overlapping ticks do one thing once; ending an interview also sets `endedAt` and
     list is not read), the checked-in Wowhead additions file for that page (read from the site's
     own files, never from Wowhead, and used even when the web is blocked or the page cannot be
     read; where both name an item the page's boss wins, so a tier's additions wait until its page
-    has been read today, or until a block or the day's end means no read will start), and awards: items awarded on the tier's raids
+    has been read today, or until a block means no read will start today; a new Pacific day starts a new set of pending pages, it does not release them), and awards: items awarded on the tier's raids
     that are on none of the tier's bosses, checked again under the tier lock when the item is
     placed (the site's void and the add-on's void both take that lock) so an award voided
     meanwhile, or made in practice, adds nothing, and the boss comes from the newest award still
@@ -1033,7 +1033,7 @@ overlapping ticks do one thing once; ending an interview also sets `endedAt` and
     tick, each cut off after 3 seconds. A page is read and its drops noted in one transaction another tick
     cannot see until it commits. A request that fails or times out keeps the day's claim (it is not
     asked again that day); a step that fails before the request is sent leaves no claim and is tried
-    again. A page that was read but whose drops could not be saved keeps its tier's checked-in additions waiting for the rest of that day. If the transaction fails after the request was sent, its outcome is unknown, so the claim and
+    again. A page that was read but whose drops could not be saved keeps its tier's checked-in additions waiting for the rest of that day. If the transaction fails after the request was sent, its outcome is unknown, so the claim (marked as a result that may be lost, so the tier's additions keep waiting) and
     a stop for the day are recorded. The first 403 or 429, or a page with no site data, stops every page
     read, in every tick, until the next Pacific day: deciding to read, the request itself and recording
     the block happen one at a time under one lock, so no read starts after a block is recorded (awards

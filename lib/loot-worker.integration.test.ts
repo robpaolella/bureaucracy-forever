@@ -338,6 +338,25 @@ describe.skipIf(process.env.LOOT_WORKER_INTEGRATION !== '1')('automatic loot-tab
     expect((await entries('hs')).filter((e) => e.itemId === 278206).map((e) => e.boss.name)).toEqual(['Old Gloomlurker']);
   });
 
+  it('keeps a tier’s checked-in additions waiting when its page was read but not saved and a later tier in the same tick is blocked', async () => {
+    await cache(278202, 278206);
+    await tier('hs', 'Hyjal Summit', [{ name: 'Bandalar', items: [278202] }, { name: 'Old Gloomlurker', items: [] }, { name: 'Trash', trash: true, items: [] }]);
+    await tier('sc', 'Scholomance', [{ name: 'Boss', items: [1] }]);
+    pages['/raids/hyjal-summit'] = page([{ name: 'Old Gloomlurker', kind: 'boss', items: epic(278206) }]);
+    pages['/dungeons/scholomance'] = { ok: false, reason: 'blocked' };
+    await db.$executeRawUnsafe(`ALTER TABLE "LootTableFind" ADD CONSTRAINT "refuse_page_finds" CHECK ("source" <> 'foreverchanges') NOT VALID`);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      expect(await runLootWorker(now, deps())).toBe(0);
+      expect(fetchPage.mock.calls.map(([path]) => path)).toEqual(['/raids/hyjal-summit', '/dungeons/scholomance']);
+      expect(await db.botRequest.findUnique({ where: { key: 'tick:loot-block:2026-12-20' } })).not.toBeNull();
+      expect(await entries('hs')).toEqual([{ itemId: 278202, position: 3, boss: { name: 'Bandalar' } }]);
+      expect((await find('hs', 278206))?.status).toBe('waiting');
+    } finally {
+      await db.$executeRawUnsafe('ALTER TABLE "LootTableFind" DROP CONSTRAINT "refuse_page_finds"'); error.mockRestore();
+    }
+  });
+
   it('keeps the day’s claim and stops further requests when a request already sent cannot have its drops saved before the deadline', async () => {
     await tier('dme', 'Dire Maul East', [{ name: 'Zevrim', items: [1] }]);
     pages['/dungeons/dire-maul-east'] = page([{ name: 'Zevrim', kind: 'boss', items: epic(10) }]);
@@ -354,6 +373,8 @@ describe.skipIf(process.env.LOOT_WORKER_INTEGRATION !== '1')('automatic loot-tab
       // The request cannot be taken back, so its claim stays and, its outcome being unknown, so does a stop for the day.
       expect((await db.botRequest.findMany({ select: { key: true }, orderBy: { key: 'asc' } })).map((r) => r.key)).toEqual(['tick:loot-block:2026-12-20', 'tick:loot-read:2026-12-20:dme']);
       expect(await db.lootTableFind.count()).toBe(0);
+      // Its result may have been lost, so the tier's checked-in additions keep waiting for the page.
+      expect((await db.botRequest.findUnique({ where: { key: 'tick:loot-read:2026-12-20:dme' } }))?.body).toMatchObject({ unsaved: true });
       await runLootWorker(now, deps());
       expect(fetchPage).toHaveBeenCalledTimes(1);
     } finally {
