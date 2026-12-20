@@ -733,7 +733,7 @@ describe.skipIf(process.env.LOOT_WORKER_INTEGRATION !== '1')('automatic loot-tab
       const early = await pool.connect();
       const late = await pool.connect();
       try {
-        // Placement waits for the tier lock, then reads the tier's bosses (held until 6 s) and then its entries (held to the end).
+        // Placement waits for the tier lock, then reads the tier's bosses (held until 2.6 s, near the 3 s a tier's placement may hold the lock) and then its entries (held to the end).
         await officer.query('BEGIN');
         await officer.query('SELECT "id" FROM "RaidTemplate" WHERE "id" = $1 FOR NO KEY UPDATE', ['dme']);
         const started = Date.now();
@@ -744,10 +744,10 @@ describe.skipIf(process.env.LOOT_WORKER_INTEGRATION !== '1')('automatic loot-tab
         await late.query('BEGIN');
         await late.query('LOCK TABLE "LootTableEntry" IN ACCESS EXCLUSIVE MODE');
         await officer.query('COMMIT');
-        await new Promise((resolve) => setTimeout(resolve, 5_000));
+        await new Promise((resolve) => setTimeout(resolve, 1_600));
         await early.query('COMMIT');
         const res = await reply;
-        expect(Date.now() - started).toBeLessThan(10_500);
+        expect(Date.now() - started).toBeLessThan(4_500);
         expect(await res.json()).toMatchObject({ lootItemsAdded: 0 });
         await late.query('COMMIT');
         expect((await entries('dme')).map((e) => e.itemId)).toEqual([1]);
