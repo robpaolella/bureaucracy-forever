@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CLOSING, HERO } from './home';
+import { CLOSING, HERO, PROGRESSION } from './home';
 
 describe('home copy', () => {
   it('opens with the approved hero intro', () => {
@@ -17,5 +17,13 @@ describe('home copy', () => {
 
   it('has no exclamation marks', () => {
     expect(`${HERO.lede}${CLOSING.headline}${CLOSING.text}`).not.toContain('!');
+  });
+
+  it('shows the guild\'s raid progress: 8/9 Barrow Deeps, 13/13 Hyjal Summit, 1/1 Onyxia\'s Lair', () => {
+    expect(PROGRESSION.map(({ name, state, killed, total }) => ({ name, state, killed, total }))).toEqual([
+      { name: 'The Barrow Deeps', state: 'current', killed: 8, total: 9 },
+      { name: 'Hyjal Summit', state: 'cleared', killed: 13, total: 13 },
+      { name: "Onyxia's Lair", state: 'cleared', killed: 1, total: 1 },
+    ]);
   });
 });

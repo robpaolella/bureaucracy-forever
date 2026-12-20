@@ -36,11 +36,11 @@ export type ProgressionRow = {
   total: number;
 };
 
-/** Pre-launch: nothing is released yet, so every tier is locked with an unknown boss count. */
+/** Forever raid progress, set by hand: the site keeps no record of boss kills. */
 export const PROGRESSION: ProgressionRow[] = [
-  { name: 'The Barrow Deeps', size: '10-player', state: 'locked', killed: 0, total: 0 },
-  { name: 'Hyjal Summit', size: '20-player', state: 'locked', killed: 0, total: 0 },
-  { name: "Onyxia's Lair", size: '40-player', state: 'locked', killed: 0, total: 0 },
+  { name: 'The Barrow Deeps', size: '10-player', state: 'current', killed: 8, total: 9 },
+  { name: 'Hyjal Summit', size: '20-player', state: 'cleared', killed: 13, total: 13 },
+  { name: "Onyxia's Lair", size: '40-player', state: 'cleared', killed: 1, total: 1 },
 ];
 
 export const CLOSING = {
