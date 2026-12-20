@@ -302,6 +302,26 @@ describe.skipIf(process.env.LOOT_WORKER_INTEGRATION !== '1')('automatic loot-tab
     expect(await db.botRequest.findMany({ where: { key: { startsWith: 'tick:loot-' } }, select: { key: true }, orderBy: { key: 'asc' } })).toEqual([{ key: 'tick:loot-block:2026-12-20' }, { key: expect.stringMatching(/^tick:loot-read:2026-12-20:b$/) }]);
   });
 
+  it('starts no read of a different tier in a second tick once the first tick’s request for another tier has come back blocked', async () => {
+    await tier('a', 'Sunken Temple', [{ name: 'Boss', items: [1] }]);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const first = vi.fn(async (): Promise<PageResult> => { await gate; return { ok: false, reason: 'blocked' }; });
+    const second = vi.fn(async (): Promise<PageResult> => ({ ok: true, html: '' }));
+    const a = runLootWorker(now, { fetchPage: first });
+    await vi.waitFor(() => expect(first).toHaveBeenCalledTimes(1));
+    // Scholomance only gains a table while Sunken Temple's request is out, so the second tick's first pick is a tier the first tick never claimed.
+    await tier('b', 'Scholomance', [{ name: 'Boss', items: [1] }]);
+    const b = runLootWorker(now, { fetchPage: second });
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(second).not.toHaveBeenCalled();
+    release();
+    await Promise.all([a, b]);
+    expect(first.mock.calls).toHaveLength(1);
+    expect(second).not.toHaveBeenCalled();
+    expect(await db.botRequest.findMany({ where: { key: { startsWith: 'tick:loot-' } }, select: { key: true }, orderBy: { key: 'asc' } })).toEqual([{ key: 'tick:loot-block:2026-12-20' }, { key: 'tick:loot-read:2026-12-20:a' }]);
+  });
+
   it('places a tier’s additions under the page’s boss when another tick’s read of that page is still out', async () => {
     await cache(278202, 278206);
     await tier('hs', 'Hyjal Summit', [{ name: 'Bandalar', items: [278202] }, { name: 'Old Gloomlurker', items: [] }, { name: 'Trash', trash: true, items: [] }]);
