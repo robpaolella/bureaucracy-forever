@@ -66,8 +66,11 @@ describe.skipIf(process.env.LOOT_WORKER_INTEGRATION !== '1')('automatic loot-tab
     // Wowhead is never asked: any request but foreverchanges.pro's (which the tests stub through fetchPage) fails the test.
     vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('the loot update made an outside request'); }));
     await cache(1, 2, 3, 10, 11, 12, 13, 14, 20, 21, 22, 23, 24);
+    // The worker reads the clock for the day a request starts on, so the tests run on the tick's day, advancing in real time.
+    vi.useFakeTimers({ toFake: ['Date'], shouldAdvanceTime: true });
+    vi.setSystemTime(now);
   });
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
   it('adds new page items under the boss of the same name, and under Trash when the boss is unknown, appending only', async () => {
     await tier('dme', 'Dire Maul East', [{ name: 'Zevrim', items: [1] }, { name: 'Trash', trash: true, items: [2] }]);
@@ -468,6 +471,56 @@ describe.skipIf(process.env.LOOT_WORKER_INTEGRATION !== '1')('automatic loot-tab
       expect((await entries('dme')).map((e) => e.itemId)).toEqual([1]);
     } finally {
       early.release(); late.release(); error.mockRestore();
+    }
+  });
+
+  it('sends no page request when the Pacific day changed after the tick began, and starts none under the old day’s keys', async () => {
+    await tier('a', 'Sunken Temple', [{ name: 'Boss', items: [1] }]);
+    // The tick began on 2026-12-20 (Pacific); the clock now reads 2026-12-21.
+    vi.setSystemTime(new Date('2026-12-21T09:00:00Z'));
+    await runLootWorker(now, deps({ deadline: Date.now() + 9_000 }));
+    expect(fetchPage).not.toHaveBeenCalled();
+    expect(await db.botRequest.count()).toBe(0);
+    // The next tick, on the new day, reads the page once under the new day's key.
+    await runLootWorker(new Date('2026-12-21T09:00:00Z'), deps({ deadline: Date.now() + 9_000 }));
+    expect(fetchPage).toHaveBeenCalledTimes(1);
+    expect((await db.botRequest.findMany({ select: { key: true } })).map((r) => r.key)).toEqual(['tick:loot-read:2026-12-21:a']);
+  });
+
+  it('sends no page request when admission leaves too little time to send it', async () => {
+    await tier('a', 'Sunken Temple', [{ name: 'Boss', items: [1] }]);
+    await runLootWorker(now, deps({ deadline: Date.now() + 1_000 }));
+    expect(fetchPage).not.toHaveBeenCalled();
+  });
+
+  it('ends a nested tier read at the deadline when its first statement used most of the time and a later one blocks', async () => {
+    await tier('dme', 'Custom Tier', [{ name: 'Zevrim', items: [1] }]);
+    await db.user.create({ data: { id: 'member', discordId: 'sample-member', discordName: 'Sample', characters: { create: { id: 'char', name: 'Sample', class: 'MAGE', spec: 'Fire', raidRole: 'RANGED' } } } });
+    await db.raid.create({ data: { id: 'r1', name: 'r1', templateId: 'dme', startsAt: now, locksAt: now, requirements: {} } });
+    await db.lootAward.create({ data: { raidId: 'r1', itemId: 20, bossName: 'Zevrim', characterId: 'char', characterName: 'Sample', method: 'MAIN_SPEC', recordedById: 'officer' } });
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const officer = await pool.connect();
+    const early = await pool.connect();
+    const late = await pool.connect();
+    try {
+      // Placement waits on the tier lock, then reads the tier's bosses (held until 2.6 s) and then its entries (held to the end), one statement each.
+      await officer.query('BEGIN');
+      await officer.query('SELECT "id" FROM "RaidTemplate" WHERE "id" = $1 FOR NO KEY UPDATE', ['dme']);
+      const started = Date.now();
+      const run = runLootWorker(now, deps({ deadline: started + 3_200 }));
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      await early.query('BEGIN');
+      await early.query('LOCK TABLE "LootBoss" IN ACCESS EXCLUSIVE MODE');
+      await late.query('BEGIN');
+      await late.query('LOCK TABLE "LootTableEntry" IN ACCESS EXCLUSIVE MODE');
+      await officer.query('COMMIT');
+      await new Promise((resolve) => setTimeout(resolve, 2_100));
+      await early.query('COMMIT');
+      await run.catch(() => undefined);
+      expect(Date.now() - started).toBeLessThan(3_900);
+      await late.query('COMMIT');
+    } finally {
+      officer.release(); early.release(); late.release(); error.mockRestore();
     }
   });
 

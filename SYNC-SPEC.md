@@ -1026,20 +1026,21 @@ overlapping ticks do one thing once; ending an interview also sets `endedAt` and
     additions file's Wowhead names go through the checked-in boss map), else on the tier's Trash
     row; with neither it waits. The only outside requests are foreverchanges.pro page reads. The
     whole step ends 9 seconds after the tick began (the bot gives the tick 15): every database step
-    and page read is a transaction that cannot outlast that deadline (it is rolled back, never left
-    running), the database's statement time limit is set again from the time left before each
-    database call, time is read again when a page request starts, and unstarted work waits for a
-    later tick. A tier's placement holds its tier lock for at most 3 seconds, so an officer's save or
+    is a transaction that cannot outlast that deadline (it is rolled back, never left running), the
+    database's statement time limit is set again from the time left before each database call (the
+    tier's table is read one statement per table, so each call is one statement), a page request is
+    sent only if time remains for it and the Pacific day it was admitted on has not ended, and
+    unstarted work waits for a later tick. A tier's placement holds its tier lock for at most 3 seconds, so an officer's save or
     void waits briefly at most. Each tier's page is read at most once per Pacific day, at most 2
     pages a tick, each cut off after 3 seconds. Before a request is sent, one transaction (under one
-    lock) checks that no block and no other read is open, then commits the tier's claim for the day,
-    marked as a result not yet saved, and one shared "open" row. The request holds no lock. A second
+    lock) checks that time and the day allow it, checks that no block and no other read is open, then commits the tier's claim for the day,
+    marked as a result not yet saved, and one shared "open" row. The request holds no lock or transaction. A second
     transaction under the same lock then removes the open row, records a block if the answer is one,
     and notes the page's drops. While the open row is there no tick starts a read, so a request
     whose answer could not be saved (the second transaction failed or ran out of time, or the tick
     died) leaves reads closed until the next Pacific day and never causes a second request. A
     request that fails or times out keeps the day's claim (it is not asked again that day); a step
-    that fails before the request is sent leaves no claim and is tried again. A tier whose claim is
+    that fails before its admission commits leaves no claim and is tried again; one declined after the admission committed (no time or a new day) sends nothing and leaves that day's reads closed. A tier whose claim is
     still marked as not yet saved (its request is out, its answer was lost, or its page was read but
     its drops could not be saved) keeps its checked-in additions waiting; an open row more than a
     minute old belongs to a dead tick, so tiers never read stop waiting. The first 403 or 429, or a
