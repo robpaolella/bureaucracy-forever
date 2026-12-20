@@ -722,6 +722,39 @@ describe.skipIf(process.env.LOOT_WORKER_INTEGRATION !== '1')('automatic loot-tab
         lock.release(); error.mockRestore();
       }
     }, 30_000);
+
+    it('answers inside the bot’s 15 seconds when a late statement of the update blocks after an early one used most of the time', async () => {
+      await tier('dme', 'Custom Tier', [{ name: 'Zevrim', items: [1] }]);
+      await db.user.create({ data: { id: 'member', discordId: 'sample-member', discordName: 'Sample', characters: { create: { id: 'char', name: 'Sample', class: 'MAGE', spec: 'Fire', raidRole: 'RANGED' } } } });
+      await db.raid.create({ data: { id: 'r1', name: 'r1', templateId: 'dme', startsAt: now, locksAt: now, requirements: {} } });
+      await db.lootAward.create({ data: { raidId: 'r1', itemId: 20, bossName: 'Zevrim', characterId: 'char', characterName: 'Sample', method: 'MAIN_SPEC', recordedById: 'officer' } });
+      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const officer = await pool.connect();
+      const early = await pool.connect();
+      const late = await pool.connect();
+      try {
+        // Placement waits for the tier lock, then reads the tier's bosses (held until 6 s) and then its entries (held to the end).
+        await officer.query('BEGIN');
+        await officer.query('SELECT "id" FROM "RaidTemplate" WHERE "id" = $1 FOR NO KEY UPDATE', ['dme']);
+        const started = Date.now();
+        const reply = tick();
+        await new Promise((resolve) => setTimeout(resolve, 1_000));
+        await early.query('BEGIN');
+        await early.query('LOCK TABLE "LootBoss" IN ACCESS EXCLUSIVE MODE');
+        await late.query('BEGIN');
+        await late.query('LOCK TABLE "LootTableEntry" IN ACCESS EXCLUSIVE MODE');
+        await officer.query('COMMIT');
+        await new Promise((resolve) => setTimeout(resolve, 5_000));
+        await early.query('COMMIT');
+        const res = await reply;
+        expect(Date.now() - started).toBeLessThan(10_500);
+        expect(await res.json()).toMatchObject({ lootItemsAdded: 0 });
+        await late.query('COMMIT');
+        expect((await entries('dme')).map((e) => e.itemId)).toEqual([1]);
+      } finally {
+        officer.release(); early.release(); late.release(); error.mockRestore();
+      }
+    }, 30_000);
   });
 
   it('two overlapping runs add each item once and write one history row', async () => {
