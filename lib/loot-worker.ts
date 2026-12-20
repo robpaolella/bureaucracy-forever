@@ -53,8 +53,12 @@ const PLACE_MS = 3_000;
 
 class OutOfTime extends Error {}
 
-/** A request is sent only with room for it and for saving its answer, and on the Pacific day its claim is for. */
-const canSend = (deadline: number, day: string) => deadline - Date.now() - FINISH_MS >= MIN_STEP_MS + ADMIT_SLACK_MS && pacificDay(new Date()) <= day;
+/**
+ * A request is sent only with room for it and for saving its answer, and only if the whole step, which ends by
+ * `deadline`, ends on the Pacific day its claim is for: a read near midnight waits for a later tick, so no
+ * request, answer or block ever spans two days' keys.
+ */
+const canSend = (deadline: number, day: string) => deadline - Date.now() - FINISH_MS >= MIN_STEP_MS + ADMIT_SLACK_MS && pacificDay(new Date(deadline)) <= day;
 
 /**
  * Every database step of the worker runs in one of these: it cannot outlive `deadline`. Waiting for a
@@ -193,18 +197,15 @@ export async function runLootWorker(now: Date, deps: LootWorkerDeps = {}): Promi
  * resolution, a tick that died) leaves reads closed for the day and its tier's checked-in additions
  * waiting, never a second request. A request that fails or times out keeps the day's claim. An admission
  * that fails rolls back and the tier is tried again by a later tick; one that committed but finds no time
- * or a new Pacific day left sends nothing and leaves its claim and open row (closing that day's reads).
- * A block answered after midnight is recorded for the new day as well, and an open row of the previous
- * day closes admission while it is fresh.
+ * left sends nothing and leaves its claim and open row (closing that day's reads).
+ * A read whose step could end after Pacific midnight is deferred to a later tick, so a request and its
+ * answer never span two days' keys.
  */
 async function readPage(day: string, tier: { id: string; source: { slug: string; section: string } }, now: Date, deadline: number, fetchPage: typeof fetchForeverPage): Promise<'blocked' | 'taken' | 'read'> {
   try {
     const admitted = await boundedTx(deadline, async (tx) => {
       await takeAdmissionLock(tx);
       if ((await isBlockedIn(tx, day)) || (await tx.botRequest.findUnique({ where: { key: openKey(day) }, select: { key: true } }))) return 'blocked' as const;
-      // A read another tick sent just before midnight is still out under the previous day's open row: its answer, perhaps a block, is not in yet.
-      const earlier = await tx.botRequest.findMany({ where: { key: { startsWith: 'tick:loot-open:', not: openKey(day) } }, select: { body: true } });
-      if (earlier.some((row) => Date.now() - Date.parse((row.body as { at: string }).at) < STALE_OPEN_MS)) return 'blocked' as const;
       // Time and the day are read again here, at dispatch: the lock wait may have used some of the budget or crossed midnight.
       if (!canSend(deadline, day)) throw new OutOfTime();
       if (!(await claimIn(tx, readKey(day, tier.id), now, true))) return 'taken' as const;
@@ -228,12 +229,7 @@ async function readPage(day: string, tier: { id: string; source: { slug: string;
     await boundedTx(deadline, async (tx) => {
       await takeAdmissionLock(tx);
       await tx.botRequest.deleteMany({ where: { key: openKey(day) } });
-      if (isBlock) {
-        await claimIn(tx, blockKey(day), now);
-        // An answer that came after midnight stops the new day too, not only the day it was admitted on.
-        const today = pacificDay(new Date());
-        if (today > day) await claimIn(tx, blockKey(today), now);
-      }
+      if (isBlock) await claimIn(tx, blockKey(day), now);
       let saved = true;
       if (found) {
         // The claim must outlive a failed write of the drops, so they are written under a savepoint.

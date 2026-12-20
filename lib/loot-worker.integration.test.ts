@@ -505,37 +505,21 @@ describe.skipIf(process.env.LOOT_WORKER_INTEGRATION !== '1')('automatic loot-tab
     } finally { await normalOpenRow(); }
   });
 
-  it('sends no page request when the Pacific day ends after the admission committed, and starts none under the old day’s keys', async () => {
+  it('defers a page read to a later tick when its step could end after Pacific midnight, and reads once the step fits before it', async () => {
     await tier('a', 'Sunken Temple', [{ name: 'Boss', items: [1] }]);
-    const lastSecond = new Date('2026-12-21T07:59:59.200Z');
-    vi.setSystemTime(lastSecond);
-    await slowOpenRow(1.5);
-    try {
-      // The tick began on 2026-12-20 (Pacific); the open-row insert carries the clock past midnight before the request would go out.
-      await runLootWorker(new Date('2026-12-21T07:59:59Z'), deps({ deadline: Date.now() + 9_000 }));
-      expect(fetchPage).not.toHaveBeenCalled();
-      expect((await db.botRequest.findMany({ select: { key: true }, orderBy: { key: 'asc' } })).map((r) => r.key)).toEqual(['tick:loot-open:2026-12-20', 'tick:loot-read:2026-12-20:a']);
-    } finally { await normalOpenRow(); }
-  });
-
-  it('stops the new Pacific day too when a request sent before midnight comes back blocked after it, and sends nothing from a tick that starts meanwhile', async () => {
-    await tier('a', 'Sunken Temple', [{ name: 'Boss', items: [1] }]);
-    vi.setSystemTime(new Date('2026-12-21T07:59:50Z'));
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => { release = resolve; });
-    const first = vi.fn(async (): Promise<PageResult> => { await gate; return { ok: false, reason: 'blocked' }; });
-    const second = vi.fn(async (): Promise<PageResult> => ({ ok: true, html: '' }));
-    const a = runLootWorker(new Date('2026-12-21T07:59:50Z'), { fetchPage: first, deadline: Date.now() + 120_000 });
-    await vi.waitFor(() => expect(first).toHaveBeenCalledTimes(1));
-    vi.setSystemTime(new Date('2026-12-21T08:00:30Z'));
-    await tier('b', 'Scholomance', [{ name: 'Boss', items: [1] }]);
-    await runLootWorker(new Date('2026-12-21T08:00:30Z'), { fetchPage: second });
-    expect(second).not.toHaveBeenCalled();
-    release();
-    await a;
-    await runLootWorker(new Date('2026-12-21T08:00:31Z'), { fetchPage: second });
-    expect(second).not.toHaveBeenCalled();
-    expect((await db.botRequest.findMany({ select: { key: true }, orderBy: { key: 'asc' } })).map((r) => r.key)).toEqual(['tick:loot-block:2026-12-20', 'tick:loot-block:2026-12-21', 'tick:loot-read:2026-12-20:a']);
+    // 23:59:55 on 2026-12-20 Pacific with a 9 s step: it could end on 2026-12-21, so nothing is claimed or sent.
+    vi.setSystemTime(new Date('2026-12-21T07:59:55Z'));
+    await runLootWorker(new Date('2026-12-21T07:59:55Z'), deps({ deadline: Date.now() + 9_000 }));
+    expect(fetchPage).not.toHaveBeenCalled();
+    expect(await db.botRequest.count()).toBe(0);
+    // The same tick with a step that ends before midnight reads once.
+    await runLootWorker(new Date('2026-12-21T07:59:55Z'), deps({ deadline: Date.now() + 3_000 }));
+    expect(fetchPage).toHaveBeenCalledTimes(1);
+    // The first tick of the new day reads nothing more of that tier under the old day's key and takes its own day's claim.
+    vi.setSystemTime(new Date('2026-12-21T08:00:10Z'));
+    await runLootWorker(new Date('2026-12-21T08:00:10Z'), deps({ deadline: Date.now() + 9_000 }));
+    expect(fetchPage).toHaveBeenCalledTimes(2);
+    expect((await db.botRequest.findMany({ select: { key: true }, orderBy: { key: 'asc' } })).map((r) => r.key)).toEqual(['tick:loot-read:2026-12-20:a', 'tick:loot-read:2026-12-21:a']);
   });
 
   it('ends a nested tier read at the deadline when its first statement used most of the time and a later one blocks', async () => {

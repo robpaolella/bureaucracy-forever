@@ -1040,7 +1040,7 @@ overlapping ticks do one thing once; ending an interview also sets `endedAt` and
     whose answer could not be saved (the second transaction failed or ran out of time, or the tick
     died) leaves reads closed until the next Pacific day and never causes a second request. A
     request that fails or times out keeps the day's claim (it is not asked again that day); a step
-    that fails before its admission commits leaves no claim and is tried again; one declined after the admission committed (no time or a new day) sends nothing and leaves that day's reads closed. A block answered after midnight also stops the new day, and an open row from the previous day under a minute old closes admission. A tier whose claim is
+    that fails before its admission commits leaves no claim and is tried again; one declined after the admission committed (no time left) sends nothing and leaves that day's reads closed. A page read is deferred to a later tick when the step could end after Pacific midnight (the step ends within 9 seconds), so a request and its answer never span two days. A tier whose claim is
     still marked as not yet saved (its request is out, its answer was lost, or its page was read but
     its drops could not be saved) keeps its checked-in additions waiting; an open row more than a
     minute old belongs to a dead tick, so tiers never read stop waiting. The first 403 or 429, or a
