@@ -2663,8 +2663,7 @@ unchanged and the bot needs no change.
   sends nothing new and must tolerate the count missing or ignore it. Consumer:
   `bureaucracy-forever-discord-bot` copies the step 17 wording word for word and changes no code.
   No add-on or helper change: the loot table they read only gains items, and neither reads Load
-  history. Companion documentation pull request for the bot copy:
-  https://github.com/robpaolella/bureaucracy-forever-discord-bot/pull/564. The site may merge first.
+  history. The site may merge first.
 
 - **Raid Leads named in §3, §9.5, §9.6 and §9.8 (865):** site
   https://github.com/robpaolella/bureaucracy-forever/issues/865. Wording only, finishing 831 below. Consumer:
