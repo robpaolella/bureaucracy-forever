@@ -282,7 +282,7 @@ describe.skipIf(process.env.LOOT_WORKER_INTEGRATION !== '1')('automatic loot-tab
     expect((await entries('hs')).filter((e) => e.itemId === 278206).map((e) => e.boss.name)).toEqual(['Old Gloomlurker']);
   });
 
-  it('starts no page read in a second tick once the first tick’s request has come back blocked', async () => {
+  it('starts no page read in a second tick while the first tick’s request is out, and none after it has come back blocked', async () => {
     await tier('a', 'Sunken Temple', [{ name: 'Boss', items: [1] }]);
     await tier('b', 'Scholomance', [{ name: 'Boss', items: [1] }]);
     let release!: () => void;
@@ -291,7 +291,7 @@ describe.skipIf(process.env.LOOT_WORKER_INTEGRATION !== '1')('automatic loot-tab
     const second = vi.fn(async (): Promise<PageResult> => ({ ok: true, html: '' }));
     const a = runLootWorker(now, { fetchPage: first });
     await vi.waitFor(() => expect(first).toHaveBeenCalledTimes(1));
-    // The second tick starts while the first tick's request is still out; it must wait for it, then find the block.
+    // The second tick starts while the first tick's request is still out; its admission finds the open one and sends nothing.
     const b = runLootWorker(now, { fetchPage: second });
     await new Promise((resolve) => setTimeout(resolve, 400));
     expect(second).not.toHaveBeenCalled();
@@ -302,7 +302,7 @@ describe.skipIf(process.env.LOOT_WORKER_INTEGRATION !== '1')('automatic loot-tab
     expect(await db.botRequest.findMany({ where: { key: { startsWith: 'tick:loot-' } }, select: { key: true }, orderBy: { key: 'asc' } })).toEqual([{ key: 'tick:loot-block:2026-12-20' }, { key: expect.stringMatching(/^tick:loot-read:2026-12-20:b$/) }]);
   });
 
-  it('starts no read of a different tier in a second tick once the first tick’s request for another tier has come back blocked', async () => {
+  it('starts no read of a different tier in a second tick while the first tick’s request for another tier is out, and none after it has come back blocked', async () => {
     await tier('a', 'Sunken Temple', [{ name: 'Boss', items: [1] }]);
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
@@ -357,26 +357,28 @@ describe.skipIf(process.env.LOOT_WORKER_INTEGRATION !== '1')('automatic loot-tab
     }
   });
 
-  it('keeps the day’s claim and stops further requests when a request already sent cannot have its drops saved before the deadline', async () => {
-    await tier('dme', 'Dire Maul East', [{ name: 'Zevrim', items: [1] }]);
-    pages['/dungeons/dire-maul-east'] = page([{ name: 'Zevrim', kind: 'boss', items: epic(10) }]);
+  it('keeps reads closed for the day, and the page’s tier waiting, when the answer to a request already sent cannot be saved before the deadline', async () => {
+    await tier('a', 'Sunken Temple', [{ name: 'Boss', items: [1] }]);
     const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const lock = await pool.connect();
     try {
-      await lock.query('BEGIN');
-      await lock.query('LOCK TABLE "LootTableFind" IN ACCESS EXCLUSIVE MODE');
+      // The admission is committed before the request; the request's answer then cannot be saved because BotRequest is locked.
+      const sent = vi.fn(async (): Promise<PageResult> => {
+        await lock.query('BEGIN');
+        await lock.query('LOCK TABLE "BotRequest" IN ACCESS EXCLUSIVE MODE');
+        return { ok: false, reason: 'blocked' };
+      });
       const started = Date.now();
-      await runLootWorker(now, deps({ deadline: started + 2_000 })).catch(() => undefined);
+      await runLootWorker(now, { fetchPage: sent, deadline: started + 2_000 }).catch(() => undefined);
       expect(Date.now() - started).toBeLessThan(3_500);
       await lock.query('COMMIT');
-      expect(fetchPage).toHaveBeenCalledTimes(1);
-      // The request cannot be taken back, so its claim stays and, its outcome being unknown, so does a stop for the day.
-      expect((await db.botRequest.findMany({ select: { key: true }, orderBy: { key: 'asc' } })).map((r) => r.key)).toEqual(['tick:loot-block:2026-12-20', 'tick:loot-read:2026-12-20:dme']);
-      expect(await db.lootTableFind.count()).toBe(0);
-      // Its result may have been lost, so the tier's checked-in additions keep waiting for the page.
-      expect((await db.botRequest.findUnique({ where: { key: 'tick:loot-read:2026-12-20:dme' } }))?.body).toMatchObject({ unsaved: true });
+      expect(sent).toHaveBeenCalledTimes(1);
+      // The block was never saved, but the open admission and the unsaved claim were committed before the request, so nothing else may be sent today.
+      expect((await db.botRequest.findMany({ select: { key: true }, orderBy: { key: 'asc' } })).map((r) => r.key)).toEqual(['tick:loot-open:2026-12-20', 'tick:loot-read:2026-12-20:a']);
+      expect((await db.botRequest.findUnique({ where: { key: 'tick:loot-read:2026-12-20:a' } }))?.body).toMatchObject({ unsaved: true });
+      await tier('b', 'Scholomance', [{ name: 'Boss', items: [1] }]);
       await runLootWorker(now, deps());
-      expect(fetchPage).toHaveBeenCalledTimes(1);
+      expect(fetchPage).not.toHaveBeenCalled();
     } finally {
       lock.release(); error.mockRestore();
     }
@@ -439,6 +441,33 @@ describe.skipIf(process.env.LOOT_WORKER_INTEGRATION !== '1')('automatic loot-tab
       expect((await entries('dme')).map((e) => e.itemId)).toEqual([1]);
     } finally {
       held[0].release(); error.mockRestore();
+    }
+  });
+
+  it('ends a step at the deadline when an early statement used most of the time and a later one blocks', async () => {
+    await tier('dme', 'Custom Tier', [{ name: 'Zevrim', items: [1] }]);
+    await db.user.create({ data: { id: 'member', discordId: 'sample-member', discordName: 'Sample', characters: { create: { id: 'char', name: 'Sample', class: 'MAGE', spec: 'Fire', raidRole: 'RANGED' } } } });
+    await db.raid.create({ data: { id: 'r1', name: 'r1', templateId: 'dme', startsAt: now, locksAt: now, requirements: {} } });
+    await db.lootAward.create({ data: { raidId: 'r1', itemId: 20, bossName: 'Zevrim', characterId: 'char', characterName: 'Sample', method: 'MAIN_SPEC', recordedById: 'officer' } });
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const early = await pool.connect();
+    const late = await pool.connect();
+    try {
+      // The step that finds awards reads LootAward first and LootItem second: the first read waits 1.6 s of the 3 s, the second waits until the test ends it.
+      await early.query('BEGIN');
+      await early.query('LOCK TABLE "LootAward" IN ACCESS EXCLUSIVE MODE');
+      await late.query('BEGIN');
+      await late.query('LOCK TABLE "LootItem" IN ACCESS EXCLUSIVE MODE');
+      const started = Date.now();
+      const run = runLootWorker(now, deps({ deadline: started + 3_000 }));
+      await new Promise((resolve) => setTimeout(resolve, 1_600));
+      await early.query('COMMIT');
+      await run.catch(() => undefined);
+      expect(Date.now() - started).toBeLessThan(3_600);
+      await late.query('COMMIT');
+      expect((await entries('dme')).map((e) => e.itemId)).toEqual([1]);
+    } finally {
+      early.release(); late.release(); error.mockRestore();
     }
   });
 
