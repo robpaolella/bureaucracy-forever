@@ -1595,11 +1595,38 @@ accepted, roster or stand-by).
 - **Core ping (new, 808).** When `postPing` is `"core"` (§5 `raid.post`), the post has no
   Raider line, and the bot posts this in the thread once it is open, the mentions first:
   "<@member> <@member> … You're on the core roster for this raid. Your core slot is held until
-  <t:LOCKIN:F>, so answer on the post above before then." LOCKIN is `lockInAt` from
+  <t:LOCKIN:F>, so answer with the buttons below before then." LOCKIN is `lockInAt` from
   `GET /raids/:id`. When `lockedInAt` is set or `lockInAt` has passed, the sentence after the
-  mentions is "You're on the core roster for this raid. Answer on the post above." When the
+  mentions is "You're on the core roster for this raid. Answer with the buttons below." When the
   mentions are split over several messages, the sentence goes at the end of the first and the
   rest carry mentions only. With `"none"` there is no line and no thread message.
+  **Changed (thread link):** Discord draws the thread's starter copy of the post with its buttons
+  greyed out, so the sentence, single-night or pair, is followed by " Jump to the post: <link to
+  the raid message in `RAID_SIGNUPS_CHANNEL_ID`>", where the buttons work. The message that ends
+  with the sentence also carries the raid post's buttons (Accept, Tentative, Decline, and Accept
+  both nights when `linked.bothOpen` is true; same custom ids, so clicks route as on the post), and
+  no later mentions-only message does. `raid.update` re-draws that message's buttons exactly as the
+  post's (so Accept both nights goes when `linked.bothOpen` is no longer true; a message already as
+  wanted is not edited). `raid.cancel`, `raid.close` and a `raid.update` for a finished raid take
+  them off before the thread is archived, as they take the post's, and so does the archive the bot
+  falls back to when `raid.delete` cannot delete the thread; a `raid.update` for a restored raid
+  puts them back. An archived thread is opened to edit the message and archived again as it was.
+  The bot records the id of the message that carries the sentence and the buttons, per raid, and
+  edits that message, reading no history. Only when no id is recorded, or the recorded message is
+  gone, it looks in the thread for its own messages ending with " Jump to the post: <link>" (a
+  notice that only carries the link is not one). It takes the buttons off every copy but the oldest
+  and records the oldest only once that has succeeded, so a failed edit is looked up again. A lookup
+  that finds nothing is recorded as a confirmed absence and not repeated. A ping sent again after a
+  send the bot lost track of first clears the earlier copy, then forgets the recorded id (and any
+  confirmed absence) before sending, so a second send whose id was never saved is found by the
+  lookup. This applies only to a `postPing` of `"core"`; none found, nothing is edited. A Discord or network failure while
+  refreshing never stops the job's other work (the post's edit, the thread's rename, the lock
+  notice, the post's and the thread's deletion); the job then fails so it is retried. So does a
+  failure to archive the thread again, or to clear the ping when `raid.delete` could not delete
+  the thread, or a Discord 5xx while fetching the thread for `raid.update`, `raid.lock`,
+  `raid.cancel`, `raid.close` or `raid.delete` (a missing or inaccessible thread is still nothing to
+  refresh). A retried `raid.cancel` does nothing once the raid is no longer cancelled (a Restore came
+  first), and a retried `raid.lock` announces nothing once it is no longer locked.
   **Changed (810, 834), pair core ping:** only when `postPingPair` is true,
   mention the deduplicated union the site sends, then "You're on the core roster for
   <first night's name> and <follow-up night's name>. Answer for each night on its raid post."
@@ -2588,6 +2615,13 @@ unchanged and the bot needs no change.
   https://github.com/robpaolella/bureaucracy-forever-discord-bot/issues/544, closed): copy this contract
   word for word. No bot behaviour, route or payload change; trial check-ins stay officer-only. No other
   consumer repo reads these sections.
+
+- **Core ping links the post and carries the buttons:** consumer the site repo
+  `bureaucracy-forever`, which copies §8's core-ping paragraphs word for word and changes no code. The
+  single-night sentence now reads "answer with the buttons below", " Jump to the post: <link>" follows
+  every sentence, and the post's buttons ride the message ending with it and follow the post through
+  update, cancel, close and restore. The site sends nothing new. The implementer is
+  `bureaucracy-forever-discord-bot`, in the same change.
 
 - **Stand-by off (868):** site https://github.com/robpaolella/bureaucracy-forever/issues/868.
   §3 adds `Raid.standbyAllowed`; §4 adds the optional `standbyAllowed` to `GET /raids/:id` and the
