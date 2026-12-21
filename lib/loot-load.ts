@@ -79,45 +79,64 @@ export function mergePreview(state: LoadTableState, file: ParsedTable, available
   };
 }
 
-/** Caller authorizes the officer and validates file/source/metadata. Never fetches items. */
-export async function applyLootTable(input: {
+export type ApplyLootTableInput = {
   templateId: string; file: ParsedTable; source: ItemSource; token: string;
   sourceName: string; officerId: string; officerName: string; replace?: boolean;
-}) {
-  return db.$transaction(async (tx) => {
-    // Reserve and award writes take this lock too, so protection read below is final. No award
-    // table lock: two tiers' replaces would each hold it and deadlock removing bosses (#233).
-    await lockReserveTier(tx, input.templateId);
-    const state = await tx.raidTemplate.findUnique({ where: { id: input.templateId }, select: LOAD_TABLE_SELECT });
-    if (!state) return { ok: false as const, status: 404, error: 'No such raid tier.' };
-    const protection = input.replace ? await protectedItems(tx, state) : undefined;
-    if (tableStateToken(state, protection) !== input.token) return { ok: false as const, status: 409, error: 'The table changed since this preview.' };
-    const cached = await tx.lootItem.findMany({ where: { id: { in: allItemIds(input.file) } }, select: { id: true, source: true } });
-    const conflicts = cached.filter((item) => item.source !== input.source).map((item) => item.id);
-    if (conflicts.length) return { ok: false as const, status: 409, error: `Item ids ${conflicts.join(', ')}: ${SOURCE_CONFLICT}`, conflicts };
-    const preview = mergePreview(state, input.file, new Set(cached.map((item) => item.id)), protection);
-    if (!preview.added && !preview.newBosses && !preview.removed && !preview.removedBosses) return { ok: true as const, added: 0, newBosses: 0, removed: 0 };
-    // Removal is recomputed here from the locked state, never taken from the request.
-    for (const boss of preview.bosses) {
-      // Awards keep the boss name; their link to a removed boss is cleared by the schema.
-      if (boss.absent === 'remove') await tx.lootBoss.delete({ where: { id: boss.bossId! } });
-      else if (boss.remove.length) await tx.lootTableEntry.deleteMany({ where: { bossId: boss.bossId!, itemId: { in: boss.remove } } });
-    }
-    let bossPosition = Math.max(-1, ...state.lootBosses.map((boss) => boss.position)) + 1;
-    for (const boss of preview.bosses.filter((entry) => entry.absent !== 'remove')) {
-      const id = boss.bossId ?? (await tx.lootBoss.create({
-        data: { templateId: input.templateId, name: boss.name, isTrash: boss.isTrash, position: bossPosition++ }, select: { id: true },
-      })).id;
-      const existing = state.lootBosses.find((entry) => entry.id === id);
-      const position = Math.max(-1, ...(existing?.entries.map((entry) => entry.position) ?? [])) + 1;
-      if (boss.add.length) await tx.lootTableEntry.createMany({ data: boss.add.map((itemId, index) => ({ bossId: id, itemId, position: position + index })) });
-    }
-    await tx.lootTableLoad.create({ data: {
-      templateId: input.templateId, sourceName: input.sourceName, officerId: input.officerId,
-      officerName: input.officerName, mode: input.replace ? 'replace' : 'merge', added: preview.added, removed: preview.removed,
-    } });
-    return { ok: true as const, added: preview.added, newBosses: preview.newBosses, removed: preview.removed };
-  }, { isolationLevel: 'ReadCommitted' });
+};
+
+/** Caller authorizes the officer and validates file/source/metadata. Never fetches items. */
+export async function applyLootTable(input: ApplyLootTableInput) {
+  return db.$transaction((tx) => applyLootTableIn(tx, input), { isolationLevel: 'ReadCommitted' });
+}
+
+/**
+ * applyLootTable inside the caller's ReadCommitted transaction. Takes the tier lock itself; it is re-entrant for the one transaction.
+ */
+export async function applyLootTableIn(tx: Prisma.TransactionClient, input: ApplyLootTableInput) {
+  // Reserve and award writes take this lock too, so protection read below is final. No award
+  // table lock: two tiers' replaces would each hold it and deadlock removing bosses (#233).
+  await lockReserveTier(tx, input.templateId);
+  const state = await tx.raidTemplate.findUnique({ where: { id: input.templateId }, select: LOAD_TABLE_SELECT });
+  if (!state) return { ok: false as const, status: 404, error: 'No such raid tier.' };
+  const protection = input.replace ? await protectedItems(tx, state) : undefined;
+  if (tableStateToken(state, protection) !== input.token) return { ok: false as const, status: 409, error: 'The table changed since this preview.' };
+  const cached = await tx.lootItem.findMany({ where: { id: { in: allItemIds(input.file) } }, select: { id: true, source: true } });
+  const conflicts = cached.filter((item) => item.source !== input.source).map((item) => item.id);
+  if (conflicts.length) return { ok: false as const, status: 409, error: `Item ids ${conflicts.join(', ')}: ${SOURCE_CONFLICT}`, conflicts };
+  const preview = mergePreview(state, input.file, new Set(cached.map((item) => item.id)), protection);
+  return writeMergePreview(tx, state, preview, input);
+}
+
+/**
+ * Writes a preview computed from the locked, current state. The caller holds the tier lock and has
+ * already checked the token and the item sources; the automatic update, which has read the same state
+ * itself, calls this directly instead of repeating those reads.
+ */
+export async function writeMergePreview(
+  tx: Prisma.TransactionClient, state: LoadTableState, preview: ReturnType<typeof mergePreview>,
+  meta: Pick<ApplyLootTableInput, 'templateId' | 'sourceName' | 'officerId' | 'officerName' | 'replace'>,
+) {
+  if (!preview.added && !preview.newBosses && !preview.removed && !preview.removedBosses) return { ok: true as const, added: 0, newBosses: 0, removed: 0 };
+  // The preview was computed from the locked state by the caller, never taken from the request.
+  for (const boss of preview.bosses) {
+    // Awards keep the boss name; their link to a removed boss is cleared by the schema.
+    if (boss.absent === 'remove') await tx.lootBoss.delete({ where: { id: boss.bossId! } });
+    else if (boss.remove.length) await tx.lootTableEntry.deleteMany({ where: { bossId: boss.bossId!, itemId: { in: boss.remove } } });
+  }
+  let bossPosition = Math.max(-1, ...state.lootBosses.map((boss) => boss.position)) + 1;
+  for (const boss of preview.bosses.filter((entry) => entry.absent !== 'remove')) {
+    const id = boss.bossId ?? (await tx.lootBoss.create({
+      data: { templateId: meta.templateId, name: boss.name, isTrash: boss.isTrash, position: bossPosition++ }, select: { id: true },
+    })).id;
+    const existing = state.lootBosses.find((entry) => entry.id === id);
+    const position = Math.max(-1, ...(existing?.entries.map((entry) => entry.position) ?? [])) + 1;
+    if (boss.add.length) await tx.lootTableEntry.createMany({ data: boss.add.map((itemId, index) => ({ bossId: id, itemId, position: position + index })) });
+  }
+  await tx.lootTableLoad.create({ data: {
+    templateId: meta.templateId, sourceName: meta.sourceName, officerId: meta.officerId,
+    officerName: meta.officerName, mode: meta.replace ? 'replace' : 'merge', added: preview.added, removed: preview.removed,
+  } });
+  return { ok: true as const, added: preview.added, newBosses: preview.newBosses, removed: preview.removed };
 }
 
 /** Officer page callers authorize access; no public history endpoint. */

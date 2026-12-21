@@ -1007,6 +1007,55 @@ overlapping ticks do one thing once; ending an interview also sets `endedAt` and
     `respond` and `bench`); the first response carries them, a replay of the same key reads the level
     as unknown, which the bot already tolerates. No outbox job carries a level.
 
+17. **Loot tables.** Keeps every live loot table current with nobody's click, adding only, and only
+    when the loot switch is on (with it off the step reads and writes nothing). Only a tier that
+    already has a table (at least one item on one of its bosses) gets additions; an empty tier is
+    never filled. A boss is never created, removed, moved or reordered, no entry is removed, moved
+    or reordered, and reserve settings never change. Three inputs: the tier's foreverchanges.pro
+    page (tiers are matched to pages by a fixed list in the site, not by name; a tier not on the
+    list is not read), the checked-in Wowhead additions file for that page (read from the site's
+    own files, never from Wowhead, and used even when the web is blocked or the page cannot be
+    read; where both name an item the page's boss wins, so a tier's additions wait until its page
+    has been read today, or until a block means no read will start today; a new Pacific day starts a new set of pending pages, it does not release them), and awards: items awarded on the tier's raids
+    that are on none of the tier's bosses, checked again under the tier lock when the item is
+    placed (the site's void and the add-on's void both take that lock) so an award voided
+    meanwhile, or made in practice, adds nothing, and the boss comes from the newest award still
+    counting. Only an item whose details the site already
+    holds (its item cache) is added; any other waits until something else saves its details, and
+    Wowhead is never asked. A new item goes under the tier's existing boss of the same name (an
+    additions file's Wowhead names go through the checked-in boss map), else on the tier's Trash
+    row; with neither it waits. The only outside requests are foreverchanges.pro page reads. The
+    whole step ends 9 seconds after the tick began (the bot gives the tick 15): every database step
+    is a transaction that cannot outlast that deadline (it is rolled back, never left running), the
+    database's statement time limit is set again from the time left before each database call (the
+    tier's table is read one statement per table, so each call is one statement), a page request is
+    sent only if time remains for it and the Pacific day it was admitted on has not ended, and
+    unstarted work waits for a later tick. A tier's placement holds its tier lock for at most 3 seconds, so an officer's save or
+    void waits briefly at most. Each tier's page is read at most once per Pacific day, at most 2
+    pages a tick, each cut off after 3 seconds. Before a request is sent, one transaction (under one
+    lock) checks that time and the day allow it, checks that no block and no other read is open, then commits the tier's claim for the day,
+    marked as a result not yet saved, and one shared "open" row. The request holds no lock or transaction. A second
+    transaction under the same lock then removes the open row, records a block if the answer is one,
+    and notes the page's drops. While the open row is there no tick starts a read, so a request
+    whose answer could not be saved (the second transaction failed or ran out of time, or the tick
+    died) leaves reads closed until the next Pacific day and never causes a second request. A
+    request that fails or times out keeps the day's claim (it is not asked again that day); a step
+    that fails before its admission commits leaves no claim and is tried again; one declined after the admission committed (no time left) sends nothing and leaves that day's reads closed. A page read is deferred to a later tick when the step could end after Pacific midnight (the step ends within 9 seconds), so a request and its answer never span two days. A tier whose claim is
+    still marked as not yet saved (its request is out, its answer was lost, or its page was read but
+    its drops could not be saved) keeps its checked-in additions waiting; an open row more than a
+    minute old belongs to a dead tick, so tiers never read stop waiting. The first 403 or 429, or a
+    page with no site data, stops every page read, in every tick, until the next Pacific day (awards
+    and the checked-in additions need no request and go on, and a failing page step does not stop them). A page the site cannot read (Barrow Deeps today) adds
+    nothing from that page and does not stop other tiers. One row per tier and item records each
+    find the step is waiting on, added or has put on Trash (status waiting, added, on Trash or
+    removed by an officer); an item the step added that an officer later takes off the table, even
+    the last one, is marked removed and never added again by this step. A tier's additions are
+    applied under the same tier lock an officer's load takes, so overlapping ticks add nothing
+    twice. A run that adds items writes a Load history row (merge, officer name "Automatic
+    update"). The reply counts the added items as `lootItemsAdded` (0 with the switch off). The bot
+    sends nothing new and may ignore the count; a failure here never fails the tick. This step
+    needs one additive table, `LootTableFind`.
+
 ### Application reminders (step 14)
 
 An application that sits PENDING gets a reminder in its thread, at most once per Pacific day,
@@ -2608,6 +2657,13 @@ the rows that exist. **Changed (731):** the tick creates unanswered `ROSTER` row
 unchanged and the bot needs no change.
 
 ## Contract follow-ups
+
+- **Automatic loot-table update (883):** site https://github.com/robpaolella/bureaucracy-forever/issues/883.
+  §6 gains step 17 and the `POST /tick` reply gains a `lootItemsAdded` count. Additive: the bot
+  sends nothing new and must tolerate the count missing or ignore it. Consumer:
+  `bureaucracy-forever-discord-bot` copies the step 17 wording word for word and changes no code.
+  No add-on or helper change: the loot table they read only gains items, and neither reads Load
+  history. The site may merge first.
 
 - **Raid Leads named in §3, §9.5, §9.6 and §9.8 (865):** site
   https://github.com/robpaolella/bureaucracy-forever/issues/865. Wording only, finishing 831 below. Consumer:

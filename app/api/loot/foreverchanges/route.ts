@@ -14,7 +14,7 @@ const TOO_LARGE = `foreverchanges.pro sent more than this site will read. ${FALL
 const UNKNOWN_SHAPE = `foreverchanges.pro’s page isn’t in a shape this site knows. ${FALLBACK}`;
 
 const fail = (error: string, status: number) => NextResponse.json({ error }, { status, headers: NO_STORE });
-const pageFailure = (reason: 'unreachable' | 'too-large') => fail(reason === 'too-large' ? TOO_LARGE : UNREACHABLE, 502);
+const pageFailure = (reason: 'unreachable' | 'too-large' | 'blocked') => fail(reason === 'too-large' ? TOO_LARGE : UNREACHABLE, 502);
 
 /**
  * Both indexes, dungeons then raids. Either failing fails the whole list (never half of it), and

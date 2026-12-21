@@ -534,7 +534,8 @@ applies, `practice`.
   (3.1), `replace`'s new award, chat lines (9) and copy-out text (12). `boss` is the snapshot's boss `id`; `item` is a
   WoW Forever game item id. An item in the raid's loot table is taken as it is. An item on
   no table ("unlisted", section 11) is recorded against `boss` too, without being added to
-  the table, once the site knows it is a Forever item: from its item cache, or else by
+  the table by that award (the site's automatic loot-table update may add it later while the
+  award stands; SYNC-SPEC section 6 step 17), once the site knows it is a Forever item: from its item cache, or else by
   asking Wowhead's Forever database and caching the answer with the award. Otherwise it is
   refused `item-not-forever` (Wowhead Forever has no such item, or the site holds that id
   as a Classic item) or `item-lookup-failed` (Wowhead couldn't be asked; send it again
@@ -993,6 +994,12 @@ heading (`components/loot/LootLog.tsx`) and a test pins it; the id never changes
 this section changing in the same PR.
 
 ## Contract follow-ups
+
+Automatic loot-table update (site#883), wording only in the award and unlisted-item rows: the award is still recorded
+without being added to the table, and the site's automatic update may add the item later. No wire change.
+- Add-on (`bureaucracy-forever-addon`): none; it reads the loot table it is sent, which only gains
+  items, and the format is unchanged.
+- Helper (`bureaucracy-forever-helper`): none; it never reads the table or Load history.
 
 Raid Lead loot access (site#830): the format stays unchanged, including the `officers`
 list, `/me`'s `officer` display name and `not-officer` error code. Both consumers were read.
@@ -2122,7 +2129,7 @@ applies to that award only.
 | Item on **exactly one** boss's table | That boss, wherever it drops and whether or not it has been killed. |
 | Item on **several** tables; one of them was killed, and the corpse was first opened after that kill and before the next pull | The most recently killed of those bosses. |
 | Item on several tables; the corpse was first opened after the next pull began, or none of those bosses has been killed | None: the officer picks. The pop-up has no default boss. |
-| Item on **no** table ("unlisted") | Trash (the raid's Trash row). The site records the award like any other if the item is a WoW Forever item, without adding it to the loot table (section 4). With no Trash row, the officer picks. |
+| Item on **no** table ("unlisted") | Trash (the raid's Trash row). The site records the award like any other if the item is a WoW Forever item, without adding it to the loot table at that moment (section 4; the site's automatic update may add it later, SYNC-SPEC section 6 step 17). With no Trash row, the officer picks. |
 | A corpse **reopened** | Its first-opened time stands, so an item on it gets the attribution it would have had the first time, even after a new kill or pull. |
 | A **failed attempt** (`ENCOUNTER_END` without success) | No kill is recorded, so nothing is attributed to that boss. The attempt still counts as a pull: a several-table item on a corpse first opened after it is not given to an earlier kill; the officer picks. |
 

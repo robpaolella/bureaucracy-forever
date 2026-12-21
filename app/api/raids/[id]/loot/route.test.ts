@@ -24,7 +24,7 @@ const mocks = vi.hoisted(() => ({
 mocks.tx = {
   // The first findFirst asks whether the item is on the tier's table; one by bossId asks for the last position.
   lootTableEntry: { findFirst: (q: { where: { bossId?: string } }) => (q.where.bossId ? mocks.lastEntry(q) : mocks.entry(q)), create: mocks.createEntry },
-  lootAward: { create: mocks.create, findUnique: mocks.byKey },
+  lootAward: { create: mocks.create, findUnique: mocks.byKey, updateMany: mocks.updateMany },
   lootBoss: { findFirst: mocks.boss },
   lootItem: { upsert: mocks.upsertItem },
 };
@@ -81,7 +81,7 @@ beforeEach(() => {
   mocks.boss.mockResolvedValue({ name: 'Ragnaros' });
   mocks.character.mockResolvedValue({ name: 'Addendum', userId: 'u2' });
   mocks.create.mockResolvedValue({ id: 'a1' });
-  mocks.findAward.mockResolvedValue({ voidedAt: null });
+  mocks.findAward.mockResolvedValue({ voidedAt: null, raid: { templateId: 't1' } });
   mocks.updateMany.mockResolvedValue({ count: 1 });
 });
 
@@ -329,8 +329,18 @@ describe('PATCH /api/raids/[id]/loot/[awardId]', () => {
   it('voids once, keeping the record', async () => {
     expect((await voidIt({ reason: ' wrong person ' })).status).toBe(200);
     expect(mocks.updateMany.mock.calls[0][0]).toMatchObject({ where: { id: 'a1', voidedAt: null }, data: { voidedById: 'officer-user', voidReason: 'wrong person' } });
-    mocks.findAward.mockResolvedValue({ voidedAt: new Date() });
+    // The same tier lock the automatic loot update takes, so it never places an award voided meanwhile.
+    expect(mocks.lock).toHaveBeenCalledWith(mocks.tx, 't1');
+    mocks.findAward.mockResolvedValue({ voidedAt: new Date(), raid: { templateId: 't1' } });
     expect((await voidIt({})).status).toBe(409);
+  });
+
+  it('answers a retry message, not a framework error, when the tier lock cannot be had in time', async () => {
+    mocks.lock.mockRejectedValueOnce(new Error('transaction timed out'));
+    const res = await voidIt({});
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ error: 'The loot table is busy. Try voiding it again in a moment.' });
+    expect(mocks.updateMany).not.toHaveBeenCalled();
   });
 
   it('answers 409 when another officer voided it first, 404 for another raid’s record', async () => {
