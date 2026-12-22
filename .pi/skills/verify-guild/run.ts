@@ -4,6 +4,8 @@ import { closeSync, openSync, readFileSync, realpathSync, writeFileSync } from '
 import { createServer } from 'node:net';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { DEV_SESSION_COOKIE, devSessionFromCookie } from '../../../lib/dev-session';
+import type { ReserveTargetRow } from '../../../lib/loot-data';
 import { assertOwner, identity, localUrl, OWNER_LABEL } from '../../../prisma/local-database';
 import { isLocalDatabaseUrl } from '../../../prisma/write-guard';
 
@@ -59,7 +61,47 @@ async function doctor(state: State) {
   if (reply.status !== 400 || !(await reply.text()).includes('as must be one of')) throw new Error('Development session route is not answering correctly.');
   console.log(`Doctor PASS: this folder’s server and local database; http://127.0.0.1:${state.port}`);
 }
-async function main(action: string, evidence: string) {
+type Kind = 'HR' | 'SR';
+/**
+ * The officer saves that make sample holders of `itemId`: members other than the officer and
+ * `skip` (the stub users whose own picks the recipes drive), with that slot empty, not holding
+ * the item in their other slot and not barred from it by a win. The other slot is kept.
+ */
+export function reserveSaves(targets: ReserveTargetRow[], itemId: number, kind: Kind, skip: string[]) {
+  const skipped = new Set(skip.map((name) => name.toLowerCase()));
+  return targets.flatMap((t) => {
+    const characterId = t.current.characterId ?? (t.characters.find((c) => c.isMain) ?? t.characters[0])?.id;
+    const [slot, other] = kind === 'HR' ? [t.current.hr, t.current.sr] : [t.current.sr, t.current.hr];
+    if (t.self || skipped.has(t.name.toLowerCase()) || !characterId || slot !== null || other === itemId || t.blockedHr[characterId]?.includes(itemId)) return [];
+    return [{ name: t.name, body: { characterId, forUserId: t.userId, hr: kind === 'HR' ? itemId : t.current.hr, sr: kind === 'SR' ? itemId : t.current.sr } }];
+  });
+}
+// Sends the window's own Save request as the officer stub to the Doctor-checked server, so the route applies every reserve rule.
+async function reserve(state: State, [raidId = '', item, kind, count]: string[]) {
+  const itemId = Number(item), wanted = Number(count);
+  if (!/^\w+$/.test(raidId) || !Number.isSafeInteger(itemId) || (kind !== 'HR' && kind !== 'SR') || !Number.isSafeInteger(wanted) || wanted < 1) {
+    throw new Error('Use reserve <evidence> <raid id> <item id> HR|SR <count>.');
+  }
+  await doctor(state);
+  const url = `http://127.0.0.1:${state.port}/api/raids/${raidId}/reserves`;
+  const headers = { Cookie: `${DEV_SESSION_COOKIE}=officer`, 'Content-Type': 'application/json' };
+  const read = await fetch(url, { headers, signal: AbortSignal.timeout(60_000) });
+  if (!read.ok) throw new Error(`Reading the raid's reserves answered ${read.status}; check the raid id.`);
+  const { targets, table } = await read.json() as { targets: ReserveTargetRow[]; table: { items: Record<number, { name: string }> } };
+  const name = table.items[itemId]?.name ?? `item ${itemId}`;
+  const stubs = (['member', 'raid-lead'] as const).map((stub) => devSessionFromCookie(stub)?.name ?? stub);
+  let saved = 0;
+  for (const save of reserveSaves(targets, itemId, kind, stubs)) {
+    if (saved === wanted) break;
+    const res = await fetch(url, { method: 'PUT', headers, body: JSON.stringify(save.body), signal: AbortSignal.timeout(60_000) });
+    const answer = await res.json().catch(() => ({})) as { error?: string };
+    console.log(`${save.name}: ${res.ok ? `${kind} ${name}` : `refused (${answer.error ?? res.status})`}`);
+    if (res.ok) saved++;
+  }
+  if (saved < wanted) throw new Error(`Saved ${saved} of ${wanted} ${kind} holders of ${name}; too few eligible members, so choose a raid with more sign-ups.`);
+  console.log(`Reserve PASS: ${saved} ${kind} holders of ${name} on raid ${raidId}.`);
+}
+async function main(action: string, evidence: string, rest: string[] = []) {
   if (!evidence) throw new Error('Pass an absolute mktemp evidence directory.');
   const folder = realpathSync(process.cwd());
   const dir = realpathSync(evidence);
@@ -96,7 +138,8 @@ async function main(action: string, evidence: string) {
   const state: State = JSON.parse(readFileSync(file, 'utf8'));
   if (state.folder !== folder) throw new Error('Run belongs to another checkout.');
   if (action === 'doctor') return doctor(state);
-  if (action !== 'cleanup') throw new Error('Use launch, doctor or cleanup.');
+  if (action === 'reserve') return reserve(state, rest);
+  if (action !== 'cleanup') throw new Error('Use launch, doctor, reserve or cleanup.');
   if (state.pid) {
     let alive = true;
     try { process.kill(-state.pid, 0); } catch { alive = false; }
@@ -118,7 +161,7 @@ async function main(action: string, evidence: string) {
   console.log(`Cleanup PASS: owned server group gone; database gone (${OWNER_LABEL}); evidence retained at ${dir}`);
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  main(process.argv[2], process.argv[3]).catch((error: unknown) => {
+  main(process.argv[2], process.argv[3], process.argv.slice(4)).catch((error: unknown) => {
     console.error(error instanceof Error ? error.message : 'Verification helper failed.');
     console.error('Check run state and server.log; run cleanup after launch failures.'); process.exitCode = 1;
   });
