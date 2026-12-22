@@ -113,4 +113,7 @@ conductor, the design session owns that follow-up. Later revisions use new issue
 
 ## Equal loot reserves (2026-12-22)
 
-The approved equal-reserves plan replaces hard/soft priority with two equal slots. Counts and holder details no longer distinguish slot kinds; all existing other decisions remain in force.
+Two equal loot-reserve slots replace hard/soft priority. The section and window ledes in
+pins 10 and 7 describe equal reserves instead; the slot cards say Reserve 1 and Reserve 2.
+The separate HR/SR pills in pins 5 and 6 and the round-3 details panel become one combined
+count and holder list. Other design decisions remain in force.

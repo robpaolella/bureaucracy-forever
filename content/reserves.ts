@@ -72,6 +72,7 @@ export const RESERVES = {
   removed: (_kind: 'HR' | 'SR', item: string, reason: string) => `Removed reserve on ${item}: ${reason}`,
   sameItem: REASONS.sameItem,
   reservedForRaid: 'reserved for this raid',
+  count: (n: number) => `${n} reserved`,
   reservedBy: 'Currently reserved by',
   noOne: 'No one has reserved this yet.',
   /** Screen-reader label for opening the list of holders. */

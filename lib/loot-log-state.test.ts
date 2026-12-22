@@ -21,7 +21,7 @@ describe('mergeAwards', () => {
     expect(out).toEqual({ raidAwards: [], hrAwards: [] });
   });
 
-  it('counts legacy SR wins with a character as reserve blocks (equal-reserves plan)', () => {
+  it('counts legacy SR wins with a character as reserve blocks', () => {
     expect(mergeAwards([], [], [local('b', 'SR'), { ...local('c', 'DISENCHANT_BANK'), characterId: null, userId: null }], new Set()).hrAwards).toEqual([{ id: 'b', characterId: 'c1', itemId: 100 }]);
   });
 });

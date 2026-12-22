@@ -2657,7 +2657,7 @@ unchanged and the bot needs no change.
 
 ## Contract follow-ups
 
-- **Equal loot reserves:** the bot mirrors this contract and removes slot-kind wording from removed-reserve messages. The site may merge first; payloads are unchanged. The add-on and helper do not consume this contract.
+- **Equal loot reserves:** `bureaucracy-forever-discord-bot` mirrors this contract and removes slot-kind wording from removed-reserve messages. The site may merge first; payloads are unchanged. The add-on and helper do not consume this contract.
 
 - **Automatic loot-table update (883):** site https://github.com/robpaolella/bureaucracy-forever/issues/883.
   §6 gains step 17 and the `POST /tick` reply gains a `lootItemsAdded` count. Additive: the bot

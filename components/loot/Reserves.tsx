@@ -166,7 +166,7 @@ function PickRow({ kind, item, from }: { kind: ReserveKind; item?: LootTableView
 export function ReserveList({ table, holders, mark }: { table: LootTableView; holders: Holders; mark?: OwnMark }) {
   const rows = [...holders.entries()]
     .filter(([id]) => table.items[id])
-    .sort(([a, ha], [b, hb]) => (hb.HR.length + hb.SR.length) - (ha.HR.length + ha.SR.length) || table.items[a].name.localeCompare(table.items[b].name));
+    .sort(([a, ha], [b, hb]) => hb.length - ha.length || table.items[a].name.localeCompare(table.items[b].name));
   const [open, setOpen] = useState(false);
   const id = useId();
   return (
@@ -188,14 +188,14 @@ export function ReserveList({ table, holders, mark }: { table: LootTableView; ho
           <ul id={id} hidden={!open} className="divide-y divide-line-faint rounded-card border border-line-faint">
             {rows.map(([itemId, list]) => {
               const item = table.items[itemId];
-              const own = mark && (['HR', 'SR'] as const).find((kind) => list[kind].some((r) => r.userId === mark.userId));
+              const own = mark && list.some((r) => r.userId === mark.userId);
               return (
                 <li key={itemId} className="flex items-center gap-2 px-3 py-1">
                   <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2">
                     <ItemName item={item} className="text-sm" />
                     {own && <span className="text-xs font-semibold text-teal">{mark.label}</span>}
                   </span>
-                  <ReserverCount item={item.name} list={[...list.HR, ...list.SR]} mark={mark} />
+                  <ReserverCount item={item.name} list={list} mark={mark} />
                 </li>
               );
             })}

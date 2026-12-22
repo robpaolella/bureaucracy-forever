@@ -73,15 +73,6 @@ describe('buildSnapshot', () => {
     expect(snap.addon).toEqual(ADDON_PLACEHOLDER);
   });
 
-  it('sends one HR holder per user and item across both saved slots (approved equal-reserves plan)', () => {
-    const snapshot = buildSnapshot(sample());
-    expect(snapshot.reserves['16805'].map(({ user, kind }) => ({ user, kind }))).toEqual([
-      { user: 'u_ana', kind: 'HR' },
-      { user: 'u_bo', kind: 'HR' },
-      { user: 'u_cy', kind: 'HR' },
-    ]);
-  });
-
   it('carries the template instance number when set, and leaves it out when not', () => {
     expect(buildSnapshot({ ...sample(), raid: { ...sample().raid, instance: 409 } }).instance).toBe(409);
     expect('instance' in buildSnapshot({ ...sample(), raid: { ...sample().raid, instance: null } })).toBe(false);

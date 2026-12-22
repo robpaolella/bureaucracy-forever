@@ -168,6 +168,7 @@ export const LOOT_RESERVES = {
   shared: (bosses: string[]) => `Also drops from ${bosses.length > 1 ? `${bosses.slice(0, -1).join(', ')} and ${bosses[bosses.length - 1]}` : bosses[0]}. This setting applies there too.`,
   done: 'Done',
   blockedTag: 'Not open to reserves',
+  reservedTag: 'Reserved',
   limitTag: (n: number) => `Win limit ${n}`,
   limit: 'Win limit',
   lower: 'Lower the win limit',

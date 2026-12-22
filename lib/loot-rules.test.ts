@@ -76,7 +76,7 @@ describe('decideReserve', () => {
     ['unanswered sign-ups', member, raid, pick, { ...ctx, response: null }, 409, REASONS.notEligible],
     ["someone else's character", member, raid, { ...pick, characterId: 'x' }, ctx, 403, REASONS.notYourCharacter],
     ['items outside the table', member, raid, { ...pick, sr: 999 }, ctx, 409, REASONS.notInTable],
-    ['the same item twice (approved equal-reserves plan)', member, raid, { ...pick, sr: 100 }, ctx, 409, 'Your two reserves must be different items.'],
+    ['the same item twice', member, raid, { ...pick, sr: 100 }, ctx, 409, 'Your two reserves must be different items.'],
     ['an HR on an item already won through HR', member, raid, pick, { ...ctx, hrAwards: [{ characterId: 'c1', itemId: 100 }] }, 409, REASONS.hrReceived],
   ])('refuses %s', (_label, actor, r, input, c, status, reason) => {
     expect(decideReserve(actor, r, input, c, now)).toEqual({ ok: false, status, reason });
@@ -224,11 +224,11 @@ describe('resolveDrop', () => {
   const r = (userId: string, kind: 'HR' | 'SR', itemId = 100): ActiveReserve => ({ userId, characterId: `char-${userId}`, itemId, kind });
   const reserves = [r('a', 'HR'), r('b', 'HR'), r('c', 'SR'), r('d', 'SR', 200), r('e', 'HR', 300)];
 
-  it('includes holders of both slots in the same roll (approved equal-reserves plan)', () => {
+  it('includes holders of both slots in the same roll', () => {
     expect(resolveDrop(100, reserves, [], [])).toEqual({ mode: 'RESERVE', contenders: [r('a', 'HR'), r('b', 'HR'), r('c', 'SR')] });
   });
 
-  it('orders contenders independently of slot and input order (approved equal-reserves plan)', () => {
+  it('orders contenders independently of slot and input order', () => {
     expect(resolveDrop(100, [r('b', 'HR'), r('a', 'SR')], [], [])).toEqual({
       mode: 'RESERVE', contenders: [r('a', 'SR'), r('b', 'HR')],
     });
@@ -284,11 +284,11 @@ describe('resolveDrop', () => {
     expect(LOOT_LOG_METHODS).toEqual(['HR', 'OPEN_ROLL', 'LOOT_COUNCIL', 'DISENCHANT_BANK']);
   });
 
-  it('groups holders by item and kind, keeping their order', () => {
-    expect(Object.fromEntries(reserveHolders(reserves))).toEqual({
-      100: { HR: [r('a', 'HR'), r('b', 'HR')], SR: [r('c', 'SR')] },
-      200: { HR: [], SR: [r('d', 'SR', 200)] },
-      300: { HR: [r('e', 'HR', 300)], SR: [] },
+  it('groups holders by item without separating slots, keeping their order', () => {
+    expect(Object.fromEntries(reserveHolders([r('c', 'SR'), ...reserves.filter((holder) => holder.userId !== 'c')]))).toEqual({
+      100: [r('c', 'SR'), r('a', 'HR'), r('b', 'HR')],
+      200: [r('d', 'SR', 200)],
+      300: [r('e', 'HR', 300)],
     });
   });
 });
@@ -363,11 +363,10 @@ describe('reserve picker totals and ownership copy', () => {
     { userId: 'redtape', characterId: 'c1', itemId: 200, kind: 'SR' },
   ];
 
-  it('includes both members in the same saved total, with HR and SR separate', () => {
+  it('includes members from either slot in the item total', () => {
     const holders = reserveHolders(saved);
-    expect(holders.get(100)?.HR.map((h) => h.userId)).toEqual(['redtape', 'ledgerline']);
-    expect(holders.get(100)?.SR).toEqual([]);
-    expect(holders.get(200)?.SR.map((h) => h.userId)).toEqual(['redtape']);
+    expect(holders.get(100)?.map((h) => h.userId)).toEqual(['redtape', 'ledgerline']);
+    expect(holders.get(200)?.map((h) => h.userId)).toEqual(['redtape']);
     expect(holders.has(300)).toBe(false);
     expect(reserveHolders([]).size).toBe(0);
   });
