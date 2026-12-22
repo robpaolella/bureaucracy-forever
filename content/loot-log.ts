@@ -2,7 +2,7 @@
 import type { DropMode, LootMethod } from '@/lib/loot-rules';
 
 export const METHOD_LABEL: Record<LootMethod, string> = {
-  HR: 'Hard reserve',
+  HR: 'Loot reserve',
   SR: 'Soft reserve',
   MAIN_SPEC: 'Main spec',
   OFF_SPEC: 'Off spec',
@@ -19,13 +19,12 @@ export const LOOT_LOG = {
   pickBoss: 'Pick a boss',
   pickItem: 'Pick an item',
   mode: {
-    HR: 'Hard reserved: only these members roll.',
-    SR: 'No hard reserves: soft reserves roll.',
+    RESERVE: 'Reserved: these members roll.',
     OPEN: 'Nobody reserved it: open roll.',
   } satisfies Record<DropMode, string>,
   winner: 'Winner',
   pickWinner: 'Pick who won',
-  notContender: (mode: DropMode) => `Not ${mode === 'HR' ? 'a hard' : 'a soft'} reserve holder for this item.`,
+  notContender: () => 'Not a reserve holder for this item.',
   contenders: 'Who rolls',
   everyone: 'Everyone else signed up',
   roll: 'Roll (optional)',
@@ -56,7 +55,7 @@ export const LOOT_LOG = {
   },
   void: 'Void',
   voidTitle: 'Void this record?',
-  voidBody: 'It stays in the log, struck through, and stops counting: the item can drop to its reserve holders again and an HR win no longer blocks that character. Record the right winner separately.',
+  voidBody: 'It stays in the log, struck through, and stops counting: the item can drop to its reserve holders again and a reserve win no longer blocks that character. Record the right winner separately.',
   voidReason: 'Reason (optional)',
   voidConfirm: 'Void the record',
   cancel: 'Cancel',

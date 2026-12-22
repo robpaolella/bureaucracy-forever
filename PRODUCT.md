@@ -94,7 +94,7 @@ Examples of the voice, approved by Robert on 2026-10-12.
   - "US · Alliance · PvP" is correct.
   - No guild player counts ("40-player", "a spot in the 40"). Raid sizes on the progression table (10-, 20-, 40-player) stay, because they describe the raids.
   - Social members: no list of perks; people can apply as social, and that's it.
-  - Loot runs on hard reserve, then soft reserve, then open roll (as built).
+  - Each eligible member can pick two equal loot reserves per raid; holders roll off or loot council decides.
   - **Not true, never state:** strategy is posted in Discord before raids; world buffs are expected; the guild bank pays for repairs; addons are required; a single caller during pulls; a published attendance target.
 - Current public copy lives in `content/`; implemented routes and shared components are the evidence for existing workflows. Handover sample characters, progression counts, schedules, and loot policy are not verified facts.
 - Existing guild assets are in `public/brand/`. Do not fabricate testimonials, rankings, raid results, or external endorsements to fill a layout.

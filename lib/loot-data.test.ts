@@ -78,7 +78,7 @@ describe('previous reserve wins', () => {
         { characterId: 'c1', hr: kind === 'HR' ? 100 : null, sr: kind === 'SR' ? 100 : null },
         { response: 'accept', ownCharacterIds: ['c1'], tableItemIds: new Set([100]), hrAwards: awards }, new Date('2030-01-01'));
       expect(result).toEqual(blocked ? { ok: false, status: 409, reason: REASONS.hrReceived } : { ok: true });
-      expect(resolveDrop(100, [{ userId: 'u1', characterId: 'c1', itemId: 100, kind }], [], awards).mode).toBe(blocked ? 'OPEN' : kind);
+      expect(resolveDrop(100, [{ userId: 'u1', characterId: 'c1', itemId: 100, kind }], [], awards).mode).toBe(blocked ? 'OPEN' : 'RESERVE');
     }
   });
 

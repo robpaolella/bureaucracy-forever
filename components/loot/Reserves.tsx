@@ -149,9 +149,7 @@ type Holders = ReturnType<typeof reserveHolders<ReserveView>>;
 function PickRow({ kind, item, from }: { kind: ReserveKind; item?: LootTableView['items'][number]; from: string[] }) {
   return (
     <div className="flex min-h-8 flex-wrap items-center gap-x-2.5 gap-y-1 text-sm">
-      <span className={cn('w-7 shrink-0 font-semibold', kind === 'HR' ? 'text-sand' : 'text-teal')}>
-        {kind}<span className="sr-only"> ({kind === 'HR' ? RESERVES.hr : RESERVES.sr})</span>
-      </span>
+      <span className="shrink-0 font-semibold text-teal">{kind === 'HR' ? RESERVES.hr : RESERVES.sr}</span>
       {item ? (
         <>
           <ItemName item={item} className="text-sm" />
@@ -164,11 +162,11 @@ function PickRow({ kind, item, from }: { kind: ReserveKind; item?: LootTableView
   );
 }
 
-/** Everyone's reserves by item, hard reserves first; each count opens the names. */
+/** Everyone's reserves by item, sorted by the combined count. */
 export function ReserveList({ table, holders, mark }: { table: LootTableView; holders: Holders; mark?: OwnMark }) {
   const rows = [...holders.entries()]
     .filter(([id]) => table.items[id])
-    .sort(([a, ha], [b, hb]) => hb.HR.length - ha.HR.length || table.items[a].name.localeCompare(table.items[b].name));
+    .sort(([a, ha], [b, hb]) => (hb.HR.length + hb.SR.length) - (ha.HR.length + ha.SR.length) || table.items[a].name.localeCompare(table.items[b].name));
   const [open, setOpen] = useState(false);
   const id = useId();
   return (
@@ -195,11 +193,9 @@ export function ReserveList({ table, holders, mark }: { table: LootTableView; ho
                 <li key={itemId} className="flex items-center gap-2 px-3 py-1">
                   <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2">
                     <ItemName item={item} className="text-sm" />
-                    {own && <span className={cn('text-xs font-semibold', own === 'HR' ? 'text-sand' : 'text-teal')}>
-                      {mark.label}<span className="sr-only"> ({own === 'HR' ? RESERVES.hr : RESERVES.sr})</span>
-                    </span>}
+                    {own && <span className="text-xs font-semibold text-teal">{mark.label}</span>}
                   </span>
-                  {(['HR', 'SR'] as const).map((kind) => list[kind].length > 0 && <ReserverCount key={kind} kind={kind} item={item.name} list={list[kind]} mark={mark} />)}
+                  <ReserverCount item={item.name} list={[...list.HR, ...list.SR]} mark={mark} />
                 </li>
               );
             })}

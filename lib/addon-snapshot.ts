@@ -101,7 +101,7 @@ export function buildSnapshot(input: SnapshotInput): Snapshot {
   const { raid, env, now } = input;
   const reserves: Record<string, SnapshotHolder[]> = {};
   for (const r of input.reserves) {
-    const holder: SnapshotHolder = { user: r.userId, char: r.characterName, kind: r.kind, trial: r.onTrial };
+    const holder: SnapshotHolder = { user: r.userId, char: r.characterName, kind: 'HR', trial: r.onTrial };
     if (r.wowClass) holder.class = r.wowClass;
     if (hrBlocked(r.characterId, r.itemId, input.earlierWins, [], winLimitOf(r.itemId, input.winLimits))) holder.blocked = 'win-limit';
     (reserves[String(r.itemId)] ??= []).push(holder);

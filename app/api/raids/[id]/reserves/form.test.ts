@@ -34,39 +34,39 @@ describe('reserve picker', () => {
   it.each([false, true])('keeps a previously-won item readable, but refuses choosing (officer: %s)', (officer) => {
     const html = render({ officer, locked: officer, targets: target({ self: !officer }) });
     expect(html.match(/role="option"/g)).toHaveLength(1);
-    expect(html).toContain('aria-label="Deathbringer — Epic — Onyxia — HR 0, SR 0 — Previously won"');
-    expect(html).toMatch(/<button[^>]*aria-disabled="true"[^>]*>Choose as hard reserve<\/button>/);
+    expect(html).toContain('aria-label="Deathbringer — Epic — Onyxia — 0 reserved — Previously won"');
+    expect(html).toMatch(/<button[^>]*aria-disabled="true"[^>]*>Choose as reserve 1<\/button>/);
     expect(html).toContain('This item is ineligible to be reserved for this raid.');
     expect(html).toContain('Previously won');
-    expect(html).toContain('HR</span> · Hard reserve');
-    expect(html).toContain('SR</span> · Soft reserve');
+    expect(html).toContain('Reserve 1');
+    expect(html).toContain('Reserve 2');
   });
 
   it('does not offer the other slot’s item, or a Clear/None control', () => {
     const html = render({ targets: target({ blockedHr: {}, current: { characterId: 'c1', hr: null, sr: 100 } }) });
-    expect(html).toContain('Picked as SR — Your soft reserve');
-    expect(html).toMatch(/<button[^>]*aria-disabled="true"[^>]*>Choose as hard reserve<\/button>/);
+    expect(html).toContain('Picked as reserve 2 — Your other reserve');
+    expect(html).toMatch(/<button[^>]*aria-disabled="true"[^>]*>Choose as reserve 1<\/button>/);
     expect(html).not.toMatch(/>Clear<|>None</);
   });
 
   it('names the member an officer picks for in the other slot’s reason', () => {
     const html = render({ officer: true, targets: target({ self: false, blockedHr: {}, current: { characterId: 'c1', hr: null, sr: 100 } }) });
-    expect(html).toContain('Picked as SR — redtape&#x27;s soft reserve');
-    expect(html).not.toContain('Your soft reserve');
+    expect(html).toContain('Picked as reserve 2 — redtape&#x27;s other reserve');
+    expect(html).not.toContain('Your other reserve');
   });
 
   it('allows removing a saved pick even if it became ineligible', () => {
     const html = render({ targets: target({ self: false, current: { characterId: 'c1', hr: 100, sr: null } }) });
-    expect(html).toContain('Picked as redtape&#x27;s hard reserve');
+    expect(html).toContain('Picked as redtape&#x27;s reserve 1');
     expect(html).toMatch(/<button[^>]*>Remove<\/button>/);
-    expect(html).not.toContain('>Choose as hard reserve<');
+    expect(html).not.toContain('>Choose as reserve 1<');
   });
 
   it('shows an officer-blocked item with a neutral reason, readable but not choosable', () => {
     const html = render({ table: { ...props.table, blocked: [100] }, targets: target({ blockedHr: {} }) });
     expect(html.match(/role="option"/g)).toHaveLength(1);
-    expect(html).toContain('aria-label="Deathbringer — Epic — Onyxia — HR 0, SR 0 — Not open to reserves"');
-    expect(html).toMatch(/<button[^>]*aria-disabled="true"[^>]*>Choose as hard reserve<\/button>/);
+    expect(html).toContain('aria-label="Deathbringer — Epic — Onyxia — 0 reserved — Not open to reserves"');
+    expect(html).toMatch(/<button[^>]*aria-disabled="true"[^>]*>Choose as reserve 1<\/button>/);
     expect(html).toContain('This item is ineligible to be reserved for this raid. Not open to reserves.');
     expect(html).toMatch(/<p id="[^"]*" class="text-sm text-fg-2"><span class="sr-only">This item is ineligible to be reserved for this raid. <\/span>Not open to reserves<\/p>/);
     expect(html).toContain('<span class="text-fg-2">Not open to reserves</span>');
@@ -75,16 +75,16 @@ describe('reserve picker', () => {
 
   it('gives an item both won and blocked only the previously-won reason', () => {
     const html = render({ table: { ...props.table, blocked: [100] } });
-    expect(html).toContain('aria-label="Deathbringer — Epic — Onyxia — HR 0, SR 0 — Previously won"');
+    expect(html).toContain('aria-label="Deathbringer — Epic — Onyxia — 0 reserved — Previously won"');
     expect(html).not.toContain('Not open to reserves');
   });
 
   it('keeps a saved pick on an item blocked afterwards, with Remove', () => {
     const html = render({ table: { ...props.table, blocked: [100] }, targets: target({ blockedHr: {}, current: { characterId: 'c1', hr: 100, sr: null } }) });
-    expect(html).toContain('Picked as your hard reserve');
+    expect(html).toContain('Picked as your reserve 1');
     expect(html).toMatch(/<button[^>]*>Remove<\/button>/);
-    expect(html).not.toContain('>Choose as hard reserve<');
-    expect(html).toContain('Picked as HR — Not open to reserves');
+    expect(html).not.toContain('>Choose as reserve 1<');
+    expect(html).toContain('Picked as reserve 1 — Not open to reserves');
     expect(html).toContain('<p class="basis-full text-sm text-fg-2">Not open to reserves. You can keep it or remove it.</p>');
   });
 
@@ -107,7 +107,7 @@ describe('reserve picker', () => {
       targets: target({ blockedHr: {} }),
       reserves: [{ userId: 'u2', name: 'ledgerline', characterId: 'c2', characterName: 'Ledgerline', wowClass: 'warrior', itemId: 100, kind: 'SR', onTrial: false }],
     });
-    expect(html).toContain('aria-label="Deathbringer — Epic — Onyxia, Nefarian — HR 0, SR 1"');
+    expect(html).toContain('aria-label="Deathbringer — Epic — Onyxia, Nefarian — 1 reserved"');
     expect(html).toContain('>Shared<');
     expect(html).toContain('Drops from Onyxia and Nefarian');
     expect(html).toContain('Deathbringer<span class="sr-only">');
@@ -129,9 +129,9 @@ describe('reserves section', () => {
     const html = section({ targets: saved });
     expect(html).toContain('Your reserves · Redtape · Warrior');
     expect(html).toMatch(/>Change reserves<\/button>/);
-    expect(html).toContain('HR<span class="sr-only"> (Hard reserve)</span>');
+    expect(html).toContain('>Reserve 1</span>');
     expect(html).toContain('>Onyxia<');
-    expect(html).toContain('SR<span class="sr-only"> (Soft reserve)</span></span><span class="text-fg-3">None</span>');
+    expect(html).toContain('>Reserve 2</span><span class="text-fg-3">None</span>');
   });
 
   it('shows a member their picks read-only after the lock', () => {

@@ -159,7 +159,7 @@ enum InterviewEndReason {
   PROPOSAL_LAPSED
 }
 
-/// Hard reserve: the holder rolls before anyone else. Soft reserve: rolls when nobody hard-reserved.
+/// Slot identifiers for two equal reserves, not priority.
 enum ReserveKind {
   HR
   SR
@@ -812,8 +812,8 @@ model LootTableFind {
   @@unique([templateId, itemId])
 }
 
-/// A member's hard or soft reserve for one raid (lib/loot-rules.ts). One of each per member
-/// per raid, never on the same item: both enforced here as well as in the rules.
+/// A member's loot reserve for one raid. Each slot is unique per member and raid,
+/// and the two slots cannot contain the same item.
 model Reserve {
   id          String      @id @default(cuid())
   raidId      String

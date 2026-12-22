@@ -51,7 +51,7 @@ describe('ReserveWindow character choice', () => {
       { kind: 'SR', itemId: 2, itemName: 'Ring', reason: 'Not open to reserves' },
     ] })); await save();
     expect(fetcher).toHaveBeenCalledTimes(1); expect(body(0)).toEqual({ characterId: 'alt', hr: 1, sr: 2 });
-    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ detail: 'Removed hard reserve on Blade: This character already won that item. Removed soft reserve on Ring: Not open to reserves' }));
+    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ detail: 'Removed reserve on Blade: This character already won that item. Removed reserve on Ring: Not open to reserves' }));
     expect(onClose).toHaveBeenCalledOnce(); expect(refresh).toHaveBeenCalledOnce();
   });
   it('clears first, then switches, forwarding the officer target to both routes', async () => {

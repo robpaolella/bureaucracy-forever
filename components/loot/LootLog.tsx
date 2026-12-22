@@ -135,7 +135,8 @@ export function LootLog({ raidId, templateId, templateName, table, reserves, can
     const isDisenchant = disenchant || method === 'DISENCHANT_BANK';
     const added = found !== null;
     if (added && requestKey.current?.itemId !== itemId) requestKey.current = { itemId, key: crypto.randomUUID() };
-    const common = { bossId: bossId || null, characterId: isDisenchant ? null : winner, method: isDisenchant ? 'DISENCHANT_BANK' : method, roll: isDisenchant || method === 'LOOT_COUNCIL' ? null : roll, note };
+    const soleHolder = resolution?.contenders.length === 1 && resolution.contenders[0].characterId === winner;
+    const common = { bossId: bossId || null, characterId: isDisenchant ? null : winner, method: isDisenchant ? 'DISENCHANT_BANK' : method, roll: isDisenchant || method === 'LOOT_COUNCIL' || (method === 'HR' && soleHolder) ? null : roll, note };
     setBusy(true);
     const r = await send(`/api/raids/${raidId}/loot`, 'POST', added ? { ...common, itemRef: String(itemId), requestKey: requestKey.current?.key } : { ...common, itemId }, added ? UNLISTED_SAVE_TIMEOUT_MS : undefined);
     setBusy(false);
@@ -253,7 +254,7 @@ export function LootLog({ raidId, templateId, templateName, table, reserves, can
             <>
               <div className="flex flex-wrap items-center gap-3">
                 {!found && <ItemName item={table.items[itemId]} />}
-                <span className={cn('text-sm font-semibold', resolution.mode === 'HR' ? 'text-sand' : resolution.mode === 'SR' ? 'text-teal' : 'text-fg-2')}>{LOOT_LOG.mode[resolution.mode]}</span>
+                <span className={cn('text-sm font-semibold', resolution.mode === 'RESERVE' ? 'text-teal' : 'text-fg-2')}>{LOOT_LOG.mode[resolution.mode]}</span>
               </div>
               {resolution.contenders.length > 0 && (
                 <fieldset className="flex flex-col gap-2">
@@ -269,7 +270,7 @@ export function LootLog({ raidId, templateId, templateName, table, reserves, can
                           card
                           checked={winner === c.characterId}
                           onChange={() => setWinner(c.characterId)}
-                          label={`${ch?.owner ?? '?'} · ${ch?.name ?? '?'} (${c.kind})`}
+                          label={`${ch?.owner ?? '?'} · ${ch?.name ?? '?'} (reserved)`}
                         />
                       );
                     })}
@@ -279,7 +280,7 @@ export function LootLog({ raidId, templateId, templateName, table, reserves, can
               <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
                 {method !== 'DISENCHANT_BANK' && (
                   <>
-                    <Field label={LOOT_LOG.winner} hint={winner && resolution.mode !== 'OPEN' && !contenderIds.has(winner) ? LOOT_LOG.notContender(resolution.mode) : undefined}>
+                    <Field label={LOOT_LOG.winner} hint={winner && resolution.mode !== 'OPEN' && !contenderIds.has(winner) ? LOOT_LOG.notContender() : undefined}>
                       <select className={select} value={winner} disabled={busy} onChange={(e) => setWinner(e.target.value)} required>
                         <option value="">{LOOT_LOG.pickWinner}</option>
                         {candidates.map((c) => (
@@ -287,14 +288,14 @@ export function LootLog({ raidId, templateId, templateName, table, reserves, can
                             {c.characters.map((ch) => (
                               <option key={ch.id} value={ch.id}>
                                 {ch.name} · {CLASS_COLORS[ch.wowClass].label}
-                                {contenderIds.has(ch.id) ? ` (${resolution.mode})` : ''}
+                                {contenderIds.has(ch.id) ? ' (reserved)' : ''}
                               </option>
                             ))}
                           </optgroup>
                         ))}
                       </select>
                     </Field>
-                    {method !== 'LOOT_COUNCIL' && (
+                    {method !== 'LOOT_COUNCIL' && !(method === 'HR' && resolution.contenders.length === 1 && resolution.contenders[0].characterId === winner) && (
                       <Field label={LOOT_LOG.roll}>
                         <Input type="number" inputMode="numeric" min={1} max={100} value={roll} disabled={busy} onChange={(e) => setRoll(e.target.value)} />
                       </Field>

@@ -172,7 +172,7 @@ export const LOOT_RESERVES = {
   limit: 'Win limit',
   lower: 'Lower the win limit',
   raise: 'Raise the win limit',
-  limitHint: 'How many times one character can win this through a hard or soft reserve.',
+  limitHint: 'How many times one character can win this through a loot reserve.',
   limitMax: (max: number) => `${max} is the most.`,
   limitBlocked: "Blocked items can't be reserved, whatever the limit.",
   raised: (n: number) => `Win limit ${n}.`,
