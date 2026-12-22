@@ -1718,7 +1718,7 @@ accepted, roster or stand-by).
     "<name>: You're already set to Accept. <placement>". Omit a null placement, otherwise
     show it verbatim. Skipped: "<name>: Nothing changed. <message>". The site supplies the
     refusal text, e.g. "Sign-ups are locked. Officers can still change answers on the web."
-    Explain any removed reserves for that night as for Accept. Do not imply both saved
+    Explain any removed reserves for that night in the same "• <item> (<reason>)" format as Bringing, without `kind`. Do not imply both saved
     when one did not.
   - Worked partial-save reply (sample raids):
     > Onyxia's Lair — Tue Dec 15: Nothing changed. Sign-ups are locked. Officers can still change answers on the web.
@@ -1772,7 +1772,7 @@ accepted, roster or stand-by).
     sends the same body again with `confirm: true` (a character pick still without `role`).
   - Success replies "You're bringing <character> as <a Role>." ("as a Tank", "as a Healer",
     "as DPS"), from the reply's `character` and `role`, with the placement sentence on its own
-    line and any removed reserves explained as today; picking the current character or role
+    line and any removed reserves under "These reserves were removed because they can't be taken on this character:" as one "• <item> (<reason>)" line each, without `removedReserves[].kind`; picking the current character or role
     again replies the same way. The bot then reads `GET /raids/:id?discordId=` and draws both
     controls again under the reply from the new `viewer`, so a member can switch character and
     then choose its role in the same message; if that read fails, the reply has no controls. A
