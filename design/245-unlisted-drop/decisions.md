@@ -51,3 +51,7 @@ live site govern the site-wide look. Reconcile both issues in prep before markin
 ## Equal loot reserves (2026-12-22)
 
 Robert approved the equal-reserves plan for issue #888. Loot reserves have equal standing. A sole eligible holder wins without a roll; multiple holders roll off or loot council decides.
+
+## Decided for Robert: sole reserve holder
+
+The loot log says “Reserved: this member takes it without a roll.” and labels the single choice “Reserve holder”. This clarifies the approved no-roll rule without changing the contended state.

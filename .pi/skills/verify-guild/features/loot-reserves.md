@@ -70,7 +70,8 @@ member and result; tee it into `$EVIDENCE`. Reload an open page to see the new h
 
 ## Removed-reserve toast on a character switch
 
-After Launch, Doctor PASS and the Onyxia import, use an upcoming open raid where the sample
+After Launch, Doctor PASS and fixture setup steps 1–3, run this recipe **before fixture setup
+step 4** records a Deathbringer win for Redtape. Use an upcoming open raid where the sample
 member Redtape has accepted and is bringing Redtape. Use only this local sample raid:
 
 1. As officer, in its Loot log record Deathbringer to `redtape · Carbonleaf` with method
@@ -86,8 +87,9 @@ member Redtape has accepted and is bringing Redtape. Use only this local sample 
    and `resize 1440 900` before the respective switch, and capture the toast with a screenshot
    immediately after the text appears. Reopen the raid to confirm the reserve was removed.
 
-If a different method was recorded, it may not count toward the win limit. Never use a real
-raid, account, database or Discord bot for this recipe.
+After the captures, continue with fixture setup steps 4–5. If a different method was
+recorded, it may not count toward the win limit. Never use a real raid, account, database or
+Discord bot for this recipe.
 
 ## Picker states (design 118)
 
