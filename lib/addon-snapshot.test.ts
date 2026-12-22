@@ -48,8 +48,8 @@ const expected = () => ({
   reserves: {
     '16805': [
       { user: 'u_ana', char: 'Ana Vale', kind: 'HR', trial: false },
-      { user: 'u_bo', char: 'Bo Marsh', kind: 'SR', trial: false },
-      { user: 'u_cy', char: 'Cy Orchard', kind: 'SR', trial: true },
+      { user: 'u_bo', char: 'Bo Marsh', kind: 'HR', trial: false },
+      { user: 'u_cy', char: 'Cy Orchard', kind: 'HR', trial: true },
     ],
     '16796': [{ user: 'u_bo', char: 'Bo Marsh', kind: 'HR', trial: false, blocked: 'win-limit' }],
   },
@@ -71,6 +71,15 @@ describe('buildSnapshot', () => {
     expect(snap).toEqual(expected());
     expect('instance' in snap).toBe(false);
     expect(snap.addon).toEqual(ADDON_PLACEHOLDER);
+  });
+
+  it('sends one HR holder per user and item across both saved slots (approved equal-reserves plan)', () => {
+    const snapshot = buildSnapshot(sample());
+    expect(snapshot.reserves['16805'].map(({ user, kind }) => ({ user, kind }))).toEqual([
+      { user: 'u_ana', kind: 'HR' },
+      { user: 'u_bo', kind: 'HR' },
+      { user: 'u_cy', kind: 'HR' },
+    ]);
   });
 
   it('carries the template instance number when set, and leaves it out when not', () => {

@@ -41,7 +41,7 @@ function CharacterAward({ award, raid }: { award: MemberAwardView; raid: LootHis
     <ItemName item={award.item} className="text-sm [&_button>span>span]:whitespace-normal [&_button>span>span]:[overflow-wrap:anywhere]" />
     <span className="flex flex-wrap items-baseline gap-y-0.5 text-fg-2 md:contents">
       <span className="min-w-0 basis-full [overflow-wrap:anywhere]"><Link href={`/members/calendar/${raid.id}`} className="inline-flex min-h-11 min-w-11 items-center font-semibold text-fg underline decoration-line-strong underline-offset-4 hover:decoration-current">{raid.name}</Link> <time dateTime={raid.startsAt} className="text-[13px]">{guildDate.format(new Date(raid.startsAt))}</time></span>
-      <span><span className={award.method === 'HR' ? 'font-semibold text-sand' : award.method === 'SR' ? 'font-semibold text-teal' : award.method === 'DISENCHANT_BANK' ? 'text-fg-2' : 'font-semibold text-fg'}>{METHOD_LABEL[award.method]}</span>{award.roll !== null && <span className="tabular-nums"> · {award.roll}</span>}</span>
+      <span><span className={award.method === 'HR' || award.method === 'SR' ? 'font-semibold text-teal' : award.method === 'DISENCHANT_BANK' ? 'text-fg-2' : 'font-semibold text-fg'}>{METHOD_LABEL[award.method]}</span>{award.roll !== null && <span className="tabular-nums"> · {award.roll}</span>}</span>
       <span className={`text-[13px] ${separator}`}>{award.bossName ?? '—'}</span>
     </span>
   </li>;

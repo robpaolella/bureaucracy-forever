@@ -227,7 +227,7 @@ export function linkOpensReserves(param: string | readonly string[] | undefined,
 /**
  * The reserve fields of the bot's `viewer` block (SYNC-SPEC §4). `lootTable` is false while loot
  * is off; `reservesLocked` is the reserve lock, not the sign-up lock; `reservesComplete` needs
- * both a hard and a soft reserve, like the reserve reminder.
+ * both reserve slots filled, like the reserve reminder.
  */
 export function viewerReserves(raid: { id: string; startsAt: Date; hasLootTable: boolean }, kinds: readonly ('HR' | 'SR')[], now: Date, enabled: boolean) {
   return {

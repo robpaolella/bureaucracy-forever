@@ -76,7 +76,7 @@ describe('decideReserve', () => {
     ['unanswered sign-ups', member, raid, pick, { ...ctx, response: null }, 409, REASONS.notEligible],
     ["someone else's character", member, raid, { ...pick, characterId: 'x' }, ctx, 403, REASONS.notYourCharacter],
     ['items outside the table', member, raid, { ...pick, sr: 999 }, ctx, 409, REASONS.notInTable],
-    ['the same item twice', member, raid, { ...pick, sr: 100 }, ctx, 409, REASONS.sameItem],
+    ['the same item twice (approved equal-reserves plan)', member, raid, { ...pick, sr: 100 }, ctx, 409, 'Your two reserves must be different items.'],
     ['an HR on an item already won through HR', member, raid, pick, { ...ctx, hrAwards: [{ characterId: 'c1', itemId: 100 }] }, 409, REASONS.hrReceived],
   ])('refuses %s', (_label, actor, r, input, c, status, reason) => {
     expect(decideReserve(actor, r, input, c, now)).toEqual({ ok: false, status, reason });
@@ -154,9 +154,9 @@ describe('blocked tier items', () => {
 
   it('still counts kept blocked reserves when resolving drops', () => {
     const holder = { ...existing, userId: 'u1' };
-    expect(resolveDrop(100, [holder], [], [])).toEqual({ mode: 'HR', contenders: [holder] });
+    expect(resolveDrop(100, [holder], [], [])).toEqual({ mode: 'RESERVE', contenders: [holder] });
     const soft = { ...holder, kind: 'SR' as const };
-    expect(resolveDrop(100, [soft], [], [])).toEqual({ mode: 'SR', contenders: [soft] });
+    expect(resolveDrop(100, [soft], [], [])).toEqual({ mode: 'RESERVE', contenders: [soft] });
   });
 });
 
@@ -224,17 +224,23 @@ describe('resolveDrop', () => {
   const r = (userId: string, kind: 'HR' | 'SR', itemId = 100): ActiveReserve => ({ userId, characterId: `char-${userId}`, itemId, kind });
   const reserves = [r('a', 'HR'), r('b', 'HR'), r('c', 'SR'), r('d', 'SR', 200), r('e', 'HR', 300)];
 
-  it('gives HR holders the roll when anyone hard-reserved', () => {
-    expect(resolveDrop(100, reserves, [], [])).toEqual({ mode: 'HR', contenders: [r('a', 'HR'), r('b', 'HR')] });
+  it('includes holders of both slots in the same roll (approved equal-reserves plan)', () => {
+    expect(resolveDrop(100, reserves, [], [])).toEqual({ mode: 'RESERVE', contenders: [r('a', 'HR'), r('b', 'HR'), r('c', 'SR')] });
   });
 
-  it('falls to SR holders when nobody hard-reserved', () => {
-    expect(resolveDrop(200, reserves, [], [])).toEqual({ mode: 'SR', contenders: [r('d', 'SR', 200)] });
+  it('orders contenders independently of slot and input order (approved equal-reserves plan)', () => {
+    expect(resolveDrop(100, [r('b', 'HR'), r('a', 'SR')], [], [])).toEqual({
+      mode: 'RESERVE', contenders: [r('a', 'SR'), r('b', 'HR')],
+    });
+  });
+
+  it('includes a lone second-slot holder', () => {
+    expect(resolveDrop(200, reserves, [], [])).toEqual({ mode: 'RESERVE', contenders: [r('d', 'SR', 200)] });
   });
 
   it("does not count a trial's reserves, so the drop falls through", () => {
     const trial = { ...r('t', 'HR'), onTrial: true };
-    expect(resolveDrop(100, [trial, r('c', 'SR')], [], [])).toEqual({ mode: 'SR', contenders: [r('c', 'SR')] });
+    expect(resolveDrop(100, [trial, r('c', 'SR')], [], [])).toEqual({ mode: 'RESERVE', contenders: [r('c', 'SR')] });
     expect(resolveDrop(100, [trial, { ...r('u', 'SR'), onTrial: true }], [], [])).toEqual({ mode: 'OPEN', contenders: [] });
   });
 
@@ -242,41 +248,40 @@ describe('resolveDrop', () => {
     expect(resolveDrop(400, reserves, [], [])).toEqual({ mode: 'OPEN', contenders: [] });
   });
 
-  it('sends a second copy to the HR holders who have not received it yet', () => {
-    expect(resolveDrop(100, reserves, [{ itemId: 100, userId: 'a' }], [{ characterId: 'char-a', itemId: 100 }])).toEqual({ mode: 'HR', contenders: [r('b', 'HR')] });
+  it('keeps every remaining holder after a win', () => {
+    expect(resolveDrop(100, reserves, [{ itemId: 100, userId: 'a' }], [{ characterId: 'char-a', itemId: 100 }])).toEqual({ mode: 'RESERVE', contenders: [r('b', 'HR'), r('c', 'SR')] });
   });
 
-  it('moves on to SR, then open, as copies are handed out', () => {
+  it('moves to an open roll after all holders receive a copy', () => {
     const both = [{ itemId: 100, userId: 'a' }, { itemId: 100, userId: 'b' }];
-    expect(resolveDrop(100, reserves, both, [])).toEqual({ mode: 'SR', contenders: [r('c', 'SR')] });
+    expect(resolveDrop(100, reserves, both, [])).toEqual({ mode: 'RESERVE', contenders: [r('c', 'SR')] });
     expect(resolveDrop(100, reserves, [...both, { itemId: 100, userId: 'c' }], [])).toMatchObject({ mode: 'OPEN' });
   });
 
   it('ignores disenchanted copies and awards of other items', () => {
-    expect(resolveDrop(100, reserves, [{ itemId: 100, userId: null }, { itemId: 200, userId: 'a' }], [])).toMatchObject({ mode: 'HR', contenders: [r('a', 'HR'), r('b', 'HR')] });
+    expect(resolveDrop(100, reserves, [{ itemId: 100, userId: null }, { itemId: 200, userId: 'a' }], [])).toMatchObject({ mode: 'RESERVE', contenders: [r('a', 'HR'), r('b', 'HR'), r('c', 'SR')] });
   });
 
   it('skips an HR holder whose character already won the item through HR on another raid', () => {
     expect(resolveDrop(300, reserves, [], [{ characterId: 'char-e', itemId: 300 }])).toMatchObject({ mode: 'OPEN' });
-    expect(resolveDrop(300, reserves, [], [{ characterId: 'char-e', itemId: 300 }], [{ characterId: 'char-e', itemId: 300 }])).toMatchObject({ mode: 'HR' });
+    expect(resolveDrop(300, reserves, [], [{ characterId: 'char-e', itemId: 300 }], [{ characterId: 'char-e', itemId: 300 }])).toMatchObject({ mode: 'RESERVE' });
   });
 
-  it('skips previously winning SR holders and falls through HR, SR, then open', () => {
+  it('skips previously winning holders regardless of slot', () => {
     const wins = ['a', 'b', 'c'].map((id) => ({ characterId: `char-${id}`, itemId: 100 }));
-    expect(resolveDrop(100, reserves, [], wins.slice(0, 1))).toEqual({ mode: 'HR', contenders: [r('b', 'HR')] });
-    expect(resolveDrop(100, reserves, [], wins.slice(0, 2))).toEqual({ mode: 'SR', contenders: [r('c', 'SR')] });
+    expect(resolveDrop(100, reserves, [], wins.slice(0, 1))).toEqual({ mode: 'RESERVE', contenders: [r('b', 'HR'), r('c', 'SR')] });
+    expect(resolveDrop(100, reserves, [], wins.slice(0, 2))).toEqual({ mode: 'RESERVE', contenders: [r('c', 'SR')] });
     expect(resolveDrop(100, reserves, [], wins)).toEqual({ mode: 'OPEN', contenders: [] });
-    expect(resolveDrop(100, reserves, [], wins, [{ characterId: 'char-c', itemId: 100 }])).toEqual({ mode: 'SR', contenders: [r('c', 'SR')] });
+    expect(resolveDrop(100, reserves, [], wins, [{ characterId: 'char-c', itemId: 100 }])).toEqual({ mode: 'RESERVE', contenders: [r('c', 'SR')] });
   });
 
   it('preselects the matching method', () => {
-    expect(defaultMethodFor('HR')).toBe('HR');
-    expect(defaultMethodFor('SR')).toBe('SR');
+    expect(defaultMethodFor('RESERVE')).toBe('HR');
     expect(defaultMethodFor('OPEN')).toBe('OPEN_ROLL');
   });
 
-  it('offers only the five current loot methods for new records', () => {
-    expect(LOOT_LOG_METHODS).toEqual(['HR', 'SR', 'OPEN_ROLL', 'LOOT_COUNCIL', 'DISENCHANT_BANK']);
+  it('offers only the four current loot methods for new records', () => {
+    expect(LOOT_LOG_METHODS).toEqual(['HR', 'OPEN_ROLL', 'LOOT_COUNCIL', 'DISENCHANT_BANK']);
   });
 
   it('groups holders by item and kind, keeping their order', () => {
@@ -322,14 +327,14 @@ describe('win limits', () => {
     for (const limit of [1, 2, 5]) expect(save([], limit, { blockedItemIds: new Set([100]) })).toMatchObject({ reason: REASONS.itemBlocked });
   });
 
-  it('drop resolution skips holders at the limit, HR then SR', () => {
+  it('drop resolution skips holders at the limit regardless of slot', () => {
     const r = (userId: string, kind: 'HR' | 'SR'): ActiveReserve => ({ userId, characterId: `char-${userId}`, itemId: 100, kind });
     const reserves = [r('a', 'HR'), r('b', 'SR')];
     const wins = (id: string, n: number) => Array.from({ length: n }, () => ({ characterId: `char-${id}`, itemId: 100 }));
-    expect(resolveDrop(100, reserves, [], wins('a', 1), [], { 100: 2 })).toEqual({ mode: 'HR', contenders: [r('a', 'HR')] });
-    expect(resolveDrop(100, reserves, [], wins('a', 2), [], { 100: 2 })).toEqual({ mode: 'SR', contenders: [r('b', 'SR')] });
+    expect(resolveDrop(100, reserves, [], wins('a', 1), [], { 100: 2 })).toEqual({ mode: 'RESERVE', contenders: [r('a', 'HR'), r('b', 'SR')] });
+    expect(resolveDrop(100, reserves, [], wins('a', 2), [], { 100: 2 })).toEqual({ mode: 'RESERVE', contenders: [r('b', 'SR')] });
     expect(resolveDrop(100, reserves, [], [...wins('a', 2), ...wins('b', 2)], [], { 100: 2 })).toEqual({ mode: 'OPEN', contenders: [] });
-    expect(resolveDrop(100, reserves, [], wins('a', 1))).toEqual({ mode: 'SR', contenders: [r('b', 'SR')] });
+    expect(resolveDrop(100, reserves, [], wins('a', 1))).toEqual({ mode: 'RESERVE', contenders: [r('b', 'SR')] });
   });
 
   it('lowering the limit keeps a saved reserve but holds it back from drops and new saves', () => {
@@ -337,7 +342,7 @@ describe('win limits', () => {
     // removes the row; it just stops counting.
     const saved = { userId: 'u1', characterId: 'c1', itemId: 100, kind: 'HR' as const };
     expect(save([win], 2)).toEqual({ ok: true });
-    expect(resolveDrop(100, [saved], [], [win], [], { 100: 2 })).toEqual({ mode: 'HR', contenders: [saved] });
+    expect(resolveDrop(100, [saved], [], [win], [], { 100: 2 })).toEqual({ mode: 'RESERVE', contenders: [saved] });
     expect(resolveDrop(100, [saved], [], [win], [], { 100: 1 })).toEqual({ mode: 'OPEN', contenders: [] });
     expect(save([win], 1, { existingReserves: [saved] })).toMatchObject({ reason: REASONS.hrReceived });
   });
@@ -368,9 +373,9 @@ describe('reserve picker totals and ownership copy', () => {
   });
 
   it('identifies the chosen slot separately from the item name and counts', () => {
-    expect(RESERVES.picked('HR')).toBe('Picked as HR');
-    expect(RESERVES.pickedDetails('HR', null)).toBe('Picked as your hard reserve');
-    expect(RESERVES.pickedDetails('SR', 'redtape')).toBe("Picked as redtape's soft reserve");
+    expect(RESERVES.picked('HR')).toBe('Picked as reserve 1');
+    expect(RESERVES.pickedDetails('HR', null)).toBe('Picked as your reserve 1');
+    expect(RESERVES.pickedDetails('SR', 'redtape')).toBe("Picked as redtape's reserve 2");
   });
 });
 

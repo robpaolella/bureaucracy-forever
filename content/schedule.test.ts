@@ -12,7 +12,7 @@ describe('schedule copy', () => {
     expect(SCHEDULE_ASIDES).toEqual([
       { title: 'Attendance', text: "Raiders attend both progression nights. If you can't make one, let us know in Discord ahead of time." },
       { title: 'Sign-ups', text: 'Sign up for each raid as Accept, Tentative or Absent, on the calendar or with our bot in Discord.' },
-      { title: 'Loot', text: 'Loot runs on hard reserve, then soft reserve, then open roll.' },
+      { title: 'Loot', text: 'Each raider can pick two equal loot reserves per raid. Reserved items are rolled off or decided by loot council.' },
     ]);
   });
 
