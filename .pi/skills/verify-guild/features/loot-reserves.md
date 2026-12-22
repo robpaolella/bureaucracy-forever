@@ -87,9 +87,10 @@ identify those slots, not priority. Pick an item with: click the slot, `fill` th
   Redtape in the character question with `Tentative`. The window opens over the calendar,
   "Marked tentative for …". Close with `Not now`.
 - **searching.** First run `reserve … <open raid> 16914 HR 4` and `… SR 7` (Netherwind Crown).
-  Open the window, search `crown`, select Netherwind Crown: details show `11 reserved` in one
-  holder list. At 390 the details open as an `Item details` sheet.
-- **details-empty.** Search `sinew`, select Mature Black Dragon Sinew: `0 reserved`,
+  Open the window, search `crown`, select Netherwind Crown: details show `11 reserved for this
+  raid` and one `11 reserved` pill. Press the pill to list all names together. At 390 the details
+  open as an `Item details` sheet.
+- **details-empty.** Search `sinew`, select Mature Black Dragon Sinew: `0 reserved for this raid`,
   "No one has reserved this yet."
 - **no-matches.** Search `zzz`: "No items match. Try another name.", `0 of 26 items`.
 - **shared-item.** Optional `reserve … 17064 SR 3`; search `scale`, select Shard of the Scale:
