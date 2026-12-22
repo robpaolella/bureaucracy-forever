@@ -13,8 +13,8 @@ import type { LootTableView, ReserveView } from '@/lib/loot-data';
 import { pickUnavailable, type PickUnavailable, type ReserveKind } from '@/lib/loot-rules';
 import { ItemLabel, ItemName } from './ItemName';
 
-type Holders = Record<ReserveKind, ReserveView[]>;
-const NO_HOLDERS: Holders = { HR: [], SR: [] };
+type Holders = ReserveView[];
+const NO_HOLDERS: Holders = [];
 
 /** The member whose saved picks are marked: "yours", or "editing" when an officer picks for them. */
 export type OwnMark = { userId: string; label: string };
@@ -155,11 +155,10 @@ export function ReservePicker({ table, holders, mark, won, hr, sr, forName, onCh
           <div ref={list} id={`${id}-list`} role="listbox" aria-label={RESERVES.items} className="max-h-[430px] overflow-y-auto">
             {filtered.map((item) => {
               const from = sources.get(item.id) ?? [];
-              const { HR, SR } = holders.get(item.id) ?? NO_HOLDERS;
-              const count = HR.length + SR.length;
+              const count = (holders.get(item.id) ?? NO_HOLDERS).length;
               const own = picked(item.id);
               const unavailable = reason(item.id);
-              const label = [item.name, itemQuality(item.quality).label, from.join(', '), `${count} reserved`, own && RESERVES.picked(own), unavailable?.text].filter(Boolean).join(' — ');
+              const label = [item.name, itemQuality(item.quality).label, from.join(', '), RESERVES.count(count), own && RESERVES.picked(own), unavailable?.text].filter(Boolean).join(' — ');
               return (
                 <button key={item.id} id={`${id}-item-${item.id}`} data-item-id={item.id} type="button" role="option"
                   aria-label={label} aria-selected={preview?.id === item.id} tabIndex={-1} onClick={() => select(item.id)}
@@ -174,7 +173,7 @@ export function ReservePicker({ table, holders, mark, won, hr, sr, forName, onCh
                     </span>
                   } />
                   <span aria-hidden="true" className="flex shrink-0 flex-col text-right text-xs tabular-nums">
-                    <span className={count ? 'text-fg' : 'text-fg-muted'}>{count} reserved</span>
+                    <span className={count ? 'text-fg' : 'text-fg-muted'}>{RESERVES.count(count)}</span>
                   </span>
                 </button>
               );
@@ -213,10 +212,10 @@ function ItemDetails({ item, sources, slot, picked, reason, forName, holders, ma
         <p id={id} className={cn('text-sm', REASON_TONE[reason.kind])}><span className="sr-only">{RESERVES.ineligible} </span>{reason.text}</p>
       </> : <Button onClick={onChoose}>{RESERVES.choose(slot)}</Button>}
     </div>
-    <p className="text-sm"><b className="tabular">{holders.HR.length + holders.SR.length}</b> <span className="text-fg-3">{RESERVES.reservedForRaid}</span></p>
-    {holders.HR.length + holders.SR.length ? <div className="flex flex-col gap-2">
+    <p className="text-sm"><b className="tabular">{holders.length}</b> <span className="text-fg-3">{RESERVES.reservedForRaid}</span></p>
+    {holders.length ? <div className="flex flex-col gap-2">
       <span className="text-label font-semibold uppercase tracking-[0.12em] text-fg-3">{RESERVES.reservedBy}</span>
-      <ReserverCount item={item.name} list={[...holders.HR, ...holders.SR]} mark={mark} wide />
+      <ReserverCount item={item.name} list={holders} mark={mark} wide />
     </div> : <p className="text-sm text-fg-2">{RESERVES.noOne}</p>}
   </div>;
 }
@@ -298,7 +297,7 @@ export function ReserverCount({ item, list, mark, wide = false }: {
         className={cn('inline-flex min-h-11 min-w-16 items-center justify-center gap-1.5 rounded-full border px-2.5 text-[13px] tabular-nums hover:bg-ink-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal',
           open ? 'border-teal bg-teal-wash' : 'border-line-strong bg-ink-800', wide && 'w-full')}
       >
-        <span className={cn('font-semibold', tone)}>{list.length} reserved</span>
+        <span className={cn('font-semibold', tone)}>{RESERVES.count(list.length)}</span>
         <span className="sr-only">{RESERVES.showNames(item)}</span>
         {wide && <Chevron className="text-fg-3" />}
       </button>
@@ -308,7 +307,7 @@ export function ReserverCount({ item, list, mark, wide = false }: {
         className="fixed inset-auto m-0 max-h-[calc(100dvh-16px)] w-[260px] max-w-[calc(100vw-16px)] overflow-y-auto rounded-card border border-line-strong bg-ink-800 px-3 py-2.5 text-sm text-fg shadow-pop"
       >
         <p className="text-label font-semibold uppercase tracking-[0.12em] text-fg-2">
-          <span className={tone}>{list.length} reserved</span> · {item}
+          <span className={tone}>{RESERVES.count(list.length)}</span> · {item}
         </p>
         <ul className="mt-1.5 flex flex-col gap-0.5">
           {list.map((r) => <li key={r.userId}>

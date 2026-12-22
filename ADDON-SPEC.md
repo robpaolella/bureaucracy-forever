@@ -1226,12 +1226,12 @@ unchanged. A line is limited to 255 characters. Two formats exist, by add-on ver
 - `BF1` stays the older line's format version. Section 6 does not change: no reader
   breaks, because a 2.0.0 line has nothing a reader parses.
 
-Examples (the text after `: ` in the log, the item as its plain name; counts are UTF-8
-bytes):
+Equal-reserves add-on examples (the text after `: ` in the log, the item as its plain name;
+counts are UTF-8 bytes). Add-ons through 2.0.0 say `hard reserve` instead:
 
 ```
-Felheart Gloves -> Zoé Brûlé (hard reserve)
-[Practice] Felheart Gloves -> Zoé Brûlé (hard reserve)
+Felheart Gloves -> Zoé Brûlé (loot reserve)
+[Practice] Felheart Gloves -> Zoé Brûlé (loot reserve)
 ```
 
 ### 9.1 Shape (older format, before add-on 2.0.0)
@@ -1295,7 +1295,10 @@ Every line is complete on its own. Fields are in this order; an empty field mean
 - `{link}` is the game item link where the add-on posts it, and the item's plain name in
   the chat log (9.5). `{how}` is `{method}[, {roll}]` in words: `loot reserve` (`HR`),
   `soft reserve` (`SR`, older records), `loot council` (`LOOT_COUNCIL`) or `open roll, {roll}`
-  (`OPEN_ROLL`, the only method whose words carry the roll). For example `Briarwood Reed -> Mung Biss (soft reserve) <BF1;A;...>`. The item name for display (an officer's screen,
+  (`OPEN_ROLL`, the only method whose words carry the roll). Add-ons through 2.0.0 write
+  `hard reserve` for `HR`; the equal-reserves add-on release writes `loot reserve`. Older
+  format examples retain their original wording. For example `Briarwood Reed -> Mung Biss
+  (soft reserve) <BF1;A;...>`. The item name for display (an officer's screen,
   copy-out text) comes from the site's item data for `item`, never from the human part.
 - `raid` is the raid code (section 2). It also gives the environment (`P`/`S`).
 - `key` is the award's key (section 4). In an award line it is the new award's key; in

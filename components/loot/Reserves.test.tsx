@@ -33,7 +33,7 @@ function WindowState() {
 }
 
 describe('ReserveList', () => {
-  it('shows one combined count and sorts by total holders (approved equal-reserves plan)', async () => {
+  it('shows one combined count and sorts by total holders', async () => {
     const holders = reserveHolders([reserve(1, 'HR', 'a'), reserve(2, 'HR', 'b'), reserve(2, 'SR', 'c')]);
     await act(async () => root.render(<ReserveList table={table} holders={holders} />));
     const toggle = host.querySelector<HTMLButtonElement>('h3 button')!;

@@ -26,6 +26,7 @@ export const LOOT_LOG = {
   pickWinner: 'Pick who won',
   notContender: () => 'Not a reserve holder for this item.',
   contenders: 'Who rolls',
+  reserved: 'reserved',
   everyone: 'Everyone else signed up',
   roll: 'Roll (optional)',
   method: 'Method',

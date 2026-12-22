@@ -270,7 +270,7 @@ export function LootLog({ raidId, templateId, templateName, table, reserves, can
                           card
                           checked={winner === c.characterId}
                           onChange={() => setWinner(c.characterId)}
-                          label={`${ch?.owner ?? '?'} · ${ch?.name ?? '?'} (reserved)`}
+                          label={`${ch?.owner ?? '?'} · ${ch?.name ?? '?'} (${LOOT_LOG.reserved})`}
                         />
                       );
                     })}
@@ -288,7 +288,7 @@ export function LootLog({ raidId, templateId, templateName, table, reserves, can
                             {c.characters.map((ch) => (
                               <option key={ch.id} value={ch.id}>
                                 {ch.name} · {CLASS_COLORS[ch.wowClass].label}
-                                {contenderIds.has(ch.id) ? ' (reserved)' : ''}
+                                {contenderIds.has(ch.id) ? ` (${LOOT_LOG.reserved})` : ''}
                               </option>
                             ))}
                           </optgroup>

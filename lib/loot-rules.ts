@@ -1,4 +1,10 @@
-/** Two equal loot reserves per eligible member. HR and SR identify slots, not priority. */
+/**
+ * Pure, unit-tested reserve and drop rules, applied by routes to loaded rows. Each eligible member picks
+ * up to two different items for one of their own characters; HR and SR identify equal slots.
+ * All eligible holders contend together. A character cannot reserve an item after reaching
+ * its win limit (one unless an officer raises it). `exceptions` reserves the place for
+ * officer-granted exceptions when those are implemented.
+ */
 import { openUntilStart } from '@/lib/flags';
 import type { RaidResponse } from '@/lib/raids';
 
@@ -173,12 +179,12 @@ export function defaultMethodFor(mode: DropMode): LootMethod {
   return mode === 'OPEN' ? 'OPEN_ROLL' : 'HR';
 }
 
-/** Who reserved each item, by kind and in input order; the counts are the list lengths. */
-export function reserveHolders<T extends ActiveReserve>(reserves: readonly T[]): Map<number, Record<ReserveKind, T[]>> {
-  const out = new Map<number, Record<ReserveKind, T[]>>();
+/** Who reserved each item, in input order. */
+export function reserveHolders<T extends ActiveReserve>(reserves: readonly T[]): Map<number, T[]> {
+  const out = new Map<number, T[]>();
   for (const r of reserves) {
-    const holders = out.get(r.itemId) ?? { HR: [], SR: [] };
-    holders[r.kind].push(r);
+    const holders = out.get(r.itemId) ?? [];
+    holders.push(r);
     out.set(r.itemId, holders);
   }
   return out;

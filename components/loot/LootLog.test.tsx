@@ -56,7 +56,7 @@ async function foundAndWinner() {
   await choose(select('Winner'), 'c1');
 }
 
-describe('Equal reserves (approved plan)', () => {
+describe('Equal reserves', () => {
   const people = [
     { userId: 'u_ana', name: 'ana', characters: [{ id: 'c_ana', name: 'Ana Vale', wowClass: 'warrior' as const, isMain: true }] },
     { userId: 'u_bo', name: 'bo', characters: [{ id: 'c_bo', name: 'Bo Marsh', wowClass: 'mage' as const, isMain: true }] },

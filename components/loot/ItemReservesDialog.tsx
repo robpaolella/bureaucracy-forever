@@ -313,7 +313,7 @@ export function Confirmation({ holders, stale }: { holders: Holder[]; stale: boo
             {list.map((h) => (
               <li key={h.key} className="flex min-h-9 items-center justify-between gap-3 border-t border-line-faint text-fg">
                 <span>{h.character}</span>
-                <span className="inline-flex items-center rounded-full border border-teal-line bg-teal-wash px-2.5 py-0.5 text-xs font-semibold text-teal">Reserved</span>
+                <span className="inline-flex items-center rounded-full border border-teal-line bg-teal-wash px-2.5 py-0.5 text-xs font-semibold text-teal">{LOOT_RESERVES.reservedTag}</span>
               </li>
             ))}
           </ul>
