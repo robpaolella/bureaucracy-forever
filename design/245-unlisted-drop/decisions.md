@@ -47,3 +47,7 @@ None.
 ## Build handoff
 This merged folder/revision is the feature authority for #98 and #243; DESIGN.md and the
 live site govern the site-wide look. Reconcile both issues in prep before marking ready.
+
+## Equal loot reserves (2026-12-22)
+
+Robert approved the equal-reserves plan for issue #888. Loot reserves have equal standing. A sole eligible holder wins without a roll; multiple holders roll off or loot council decides.

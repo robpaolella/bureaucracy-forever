@@ -68,6 +68,27 @@ one accepts the officer's saves but its holders never appear in a block confirma
 helper fails with `Saved N of M …` when too few members are eligible. Each line names the
 member and result; tee it into `$EVIDENCE`. Reload an open page to see the new holders.
 
+## Removed-reserve toast on a character switch
+
+After Launch, Doctor PASS and the Onyxia import, use an upcoming open raid where the sample
+member Redtape has accepted and is bringing Redtape. Use only this local sample raid:
+
+1. As officer, in its Loot log record Deathbringer to `redtape · Carbonleaf` with method
+   `Loot reserve`. Confirm the recorded row before proceeding. This is a sample award, not a
+   proof that Carbonleaf held a reserve.
+2. In `Loot reserves`, select `redtape`, open `Change reserves`, keep `Redtape · Warrior`,
+   choose Deathbringer as Reserve 1 and save. Reopen the raid and confirm the saved reserve.
+3. Turn on `Manage sign-ups`, open `Change what Redtape brings`, choose `Carbonleaf`, and
+   save. Capture immediately after `Removed reserve` appears: the toast says
+   `Removed reserve on Deathbringer: This character already won that item.` The local bot is
+   disabled by default; no Discord message is sent.
+4. For another viewport, switch back to Redtape and repeat steps 2–3. Use `resize 390 844`
+   and `resize 1440 900` before the respective switch, and capture the toast with a screenshot
+   immediately after the text appears. Reopen the raid to confirm the reserve was removed.
+
+If a different method was recorded, it may not count toward the win limit. Never use a real
+raid, account, database or Discord bot for this recipe.
+
 ## Picker states (design 118)
 
 Sign in with `/dev/session?as=member&back=/members/calendar` unless a recipe says officer. The

@@ -254,11 +254,13 @@ export function LootLog({ raidId, templateId, templateName, table, reserves, can
             <>
               <div className="flex flex-wrap items-center gap-3">
                 {!found && <ItemName item={table.items[itemId]} />}
-                <span className={cn('text-sm font-semibold', resolution.mode === 'RESERVE' ? 'text-teal' : 'text-fg-2')}>{LOOT_LOG.mode[resolution.mode]}</span>
+                <span className={cn('text-sm font-semibold', resolution.mode === 'RESERVE' ? 'text-teal' : 'text-fg-2')}>
+                  {resolution.mode === 'RESERVE' && resolution.contenders.length === 1 ? LOOT_LOG.soleReserve : LOOT_LOG.mode[resolution.mode]}
+                </span>
               </div>
               {resolution.contenders.length > 0 && (
                 <fieldset className="flex flex-col gap-2">
-                  <legend className="mb-2 text-xs font-semibold uppercase tracking-[0.08em] text-fg-2">{LOOT_LOG.contenders}</legend>
+                  <legend className="mb-2 text-xs font-semibold uppercase tracking-[0.08em] text-fg-2">{resolution.contenders.length === 1 ? LOOT_LOG.soleContender : LOOT_LOG.contenders}</legend>
                   <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
                     {resolution.contenders.map((c) => {
                       const ch = characters.get(c.characterId);

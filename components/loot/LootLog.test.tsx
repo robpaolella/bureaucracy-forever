@@ -87,6 +87,8 @@ describe('Equal reserves', () => {
     await choose(select('Item'), '1');
     expect(select('Winner').value).toBe('c_ana');
     expect(host.textContent).not.toContain('bo · Bo Marsh (reserved)');
+    expect(host.textContent).toContain('Reserved: this member takes it without a roll.');
+    expect(host.querySelector('legend')?.textContent).toBe('Reserve holder');
     expect(host.querySelector('input[type="number"]')).toBeNull();
     fetcher.mockResolvedValueOnce(answer(201, { id: 'award-ana' }));
     await submit();

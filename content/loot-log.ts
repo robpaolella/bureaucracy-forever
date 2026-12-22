@@ -13,7 +13,7 @@ export const METHOD_LABEL: Record<LootMethod, string> = {
 
 export const LOOT_LOG = {
   heading: 'Loot log',
-  lede: 'Pick the boss and the item; the log shows who may roll under the reserve rules. Record the winner and the roll. A mistake is voided, never deleted.',
+  lede: 'Pick the boss and the item; the log shows who may win under the reserve rules. Record the winner and any roll. A mistake is voided, never deleted.',
   boss: 'Boss',
   item: 'Item',
   pickBoss: 'Pick a boss',
@@ -22,6 +22,8 @@ export const LOOT_LOG = {
     RESERVE: 'Reserved: these members roll.',
     OPEN: 'Nobody reserved it: open roll.',
   } satisfies Record<DropMode, string>,
+  soleReserve: 'Reserved: this member takes it without a roll.',
+  soleContender: 'Reserve holder',
   winner: 'Winner',
   pickWinner: 'Pick who won',
   notContender: () => 'Not a reserve holder for this item.',

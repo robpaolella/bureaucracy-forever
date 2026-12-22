@@ -54,3 +54,6 @@ Merged folder/revision is the feature authority; DESIGN.md/live site govern site
 look. Reconcile issues and paused branches in prep before marking ready. Without a
 conductor, the design session owns that follow-up. Later revisions use new issues/PRs.
 
+## Equal loot reserves (2026-12-22)
+
+Robert approved the equal-reserves plan for issue #888. The Loot summary describes two equal reserves, a sole holder winning without a roll, a roll-off or loot council for multiple holders, and an open roll with no holders.
