@@ -20,6 +20,9 @@ another. Re-seeding destroys local changes, so use a fresh run for baseline data
 - [Officer loot tables](officer-loot.md): tier list, empty and populated template pages,
   and loading a table with its last-loaded line and history. Load approved local test data
   with [Loot data for local verification](loot-data.md) when the populated path is needed.
+- [Loot reserves](loot-reserves.md): the member reserve window and raid-page section, officer
+  picks for others, and the loot table's item `Reserves` window, with a recipe for every
+  approved picker and item-window state and an opt-in helper for sample holders.
 - [Officer availability](officer-availability.md): heatmap, window finder and not-submitted list.
 - [Officer applications](officer-applications.md): inbox, standalone detail, notes and decisions.
 - [Officer class needs](officer-needs.md): per-spec status and featured high-need spec.

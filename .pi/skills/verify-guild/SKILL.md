@@ -263,7 +263,10 @@ attempts. Never rerun `db:local` against pre-existing data just to tidy up.
 ## Helpers
 
 `run.ts` is executable (or invoke with `npx tsx` as above); it provides `launch`,
-`doctor`, `cleanup`, each with the evidence directory argument. Run guard tests:
+`doctor`, `cleanup`, each with the evidence directory argument, and
+`reserve <evidence> <raid id> <item id> HR|SR <count>`, which makes sample reserve holders
+through the real reserves route as the local officer stub after Doctor passes (opt-in, local
+only; see [loot reserves](features/loot-reserves.md)). Run guard tests:
 `npx vitest run .pi/skills/verify-guild/run.test.ts`.
 Keep this map current with pstack's `maintain-verification-skill` when routes,
 labels or flows change. Add new feature maps only when actually driven.
