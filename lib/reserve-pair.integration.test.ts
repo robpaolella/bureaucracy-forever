@@ -543,14 +543,13 @@ describe.skipIf(process.env.RESERVE_PAIR_INTEGRATION !== '1')('per-raid reserve 
     // The picker asks for the switch first; a character the member does not own is refused and nothing is cleared.
     expect((await swap('bo-main')).status).toBeGreaterThanOrEqual(400);
     expect(await stored()).toEqual([{ characterId: 'ana-main', itemId: 3, kind: 'SR' }]);
-    // Keep at the confirmation changes nothing; a committed switch, even to the character named on the stored row, removes the blocked pick; the clear that follows finds nothing left.
+    // Keep at the confirmation changes nothing; a committed switch, even to the character named on the stored row, removes the blocked pick; the picker sends nothing after it.
     const asked = await swap('ana-main');
     expect(asked.status).toBe(409);
     expect(await asked.json()).toMatchObject({ needsConfirm: true });
     expect(await stored()).toEqual([{ characterId: 'ana-main', itemId: 3, kind: 'SR' }]);
     expect((await swap('ana-main', true)).status).toBe(200);
     expect(await stored()).toEqual([]);
-    expect((await put('night2', { characterId: 'ana-main', picks: [], slots: [] })).status).toBe(200);
   });
 
   it('one reminder covers a pair: a member on both nights and one on night two alone are each named once', async () => {
