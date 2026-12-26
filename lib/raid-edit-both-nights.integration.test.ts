@@ -33,7 +33,7 @@ describe.skipIf(process.env.RAID_EDIT_BOTH_NIGHTS_INTEGRATION !== '1')('linked r
   afterAll(async () => { await db?.$disconnect(); await pool?.end(); if (container) execFileSync('docker', ['stop', container], { timeout: 120_000 }); });
   beforeEach(async () => {
     state.role = 'officer';
-    await pool.query('TRUNCATE "User", "Raid", "RaidTemplate", "OutboxJob" CASCADE');
+    await pool.query('TRUNCATE "User", "Raid", "RaidTemplate", "LootItem", "OutboxJob" CASCADE');
     await db.raidTemplate.create({ data: { id: 'tier', name: 'Onyxia', short: 'ONY', size: 10, requirements: form.requirements } });
     for (const id of ['member', 'other']) {
       await db.user.create({ data: { id, discordId: id, discordName: id, role: 'MEMBER', rank: 'RAIDER', inGuild: true } });
@@ -187,5 +187,126 @@ describe.skipIf(process.env.RAID_EDIT_BOTH_NIGHTS_INTEGRATION !== '1')('linked r
   });
   it('respects officer authorization before any paired write', async () => {
     state.role = 'member'; const before = await snapshot(); expect((await patch({ notes: 'Changed', scope: 'both' })).status).toBe(403); expect(await snapshot()).toEqual(before);
+  });
+  describe('shared reserves', () => {
+    beforeEach(async () => { await db.raid.updateMany({ data: { sharedReserves: true } }); });
+    it('sets the reserve count on both nights even when the scope is this night only', async () => {
+      expect((await patch({ reserveCount: 4, scope: 'this' })).status).toBe(200);
+      expect((await db.raid.findMany({ orderBy: { id: 'asc' }, select: { id: true, reserveCount: true } }))).toEqual([{ id: 'a-follow', reserveCount: 4 }, { id: 'z-first', reserveCount: 4 }]);
+    });
+    it('turns reserves off for both nights from the follow-up night', async () => {
+      expect((await patch({ date: '2099-06-04', reservesAllowed: false, scope: 'this' }, 'a-follow')).status).toBe(200);
+      expect((await db.raid.findMany({ select: { reservesAllowed: true } })).map((r) => r.reservesAllowed)).toEqual([false, false]);
+    });
+    it('refuses lowering the count under saved picks, naming the holder, and changes nothing', async () => {
+      await db.lootItem.createMany({ data: [100, 101, 102].map((id) => ({ id, name: `Item ${id}`, quality: 4, icon: 'sample', tooltipHtml: '', source: 'FOREVER' as const, fetchedAt: new Date() })) });
+      await db.reserve.createMany({ data: ['HR', 'SR', 'SLOT_3'].map((kind, i) => ({ raidId: 'z-first', userId: 'member', characterId: 'member', itemId: 100 + i, kind: kind as 'HR' })) });
+      await patch({ reserveCount: 3, scope: 'both' });
+      const res = await patch({ reserveCount: 2, scope: 'both' });
+      expect(res.status).toBe(409);
+      expect((await res.json()).error).toBe('Can’t lower to 2 yet. These members hold 3 reserves: member. Ask them to remove one, or keep 3.');
+      expect((await db.raid.findMany({ select: { reserveCount: true } })).map((r) => r.reserveCount)).toEqual([3, 3]);
+    });
+  });
+
+  // Review findings: refusals are atomic, an older pair's nights are judged one by one, and a skipped night writes no shared setting.
+  describe('reserve settings edge cases', () => {
+    const picks = async (raidId: string, n: number, base: number) => {
+      await db.lootItem.createMany({ data: Array.from({ length: n }, (_, i) => ({ id: base + i, name: `Item ${base + i}`, quality: 4, icon: 'sample', tooltipHtml: '', source: 'FOREVER' as const, fetchedAt: new Date() })) });
+      await db.reserve.createMany({ data: ['HR', 'SR', 'SLOT_3'].slice(0, n).map((kind, i) => ({ raidId, userId: 'member', characterId: 'member', itemId: base + i, kind: kind as 'HR' })) });
+    };
+    it('a refused lowering writes nothing else from the same single-raid edit', async () => {
+      const startsAt = new Date('2099-07-08T03:00:00Z');
+      await db.raid.create({ data: { id: 'solo', templateId: 'tier', name: 'Onyxia — Tue Jul 7', startsAt, durationMin: 180, locksAt: new Date(startsAt.getTime() - 120 * 60_000), lockInHours: 24, requirements: form.requirements, reserveCount: 3 } });
+      await picks('solo', 3, 200);
+      const before = await raid('solo');
+      const res = await PATCH(new Request('http://localhost', { method: 'PATCH', body: JSON.stringify({ ...form, date: '2099-07-07', notes: 'Changed under refusal', durationMin: 240, reserveCount: 2 }) }), { params: Promise.resolve({ id: 'solo' }) });
+      expect(res.status).toBe(409);
+      expect(await raid('solo')).toEqual(before);
+    });
+    it('an older pair judges each night alone: two picks on each night do not add up to three', async () => {
+      await db.raid.updateMany({ data: { reserveCount: 3 } });
+      await picks('z-first', 2, 300); await picks('a-follow', 2, 310);
+      const res = await patch({ reserveCount: 2, scope: 'both' });
+      expect(res.status).toBe(200);
+      expect((await db.raid.findMany({ select: { reserveCount: true } })).map((r) => r.reserveCount)).toEqual([2, 2]);
+    });
+    it('an older pair refuses only the night that holds more than the new number, and changes neither', async () => {
+      await db.raid.updateMany({ data: { reserveCount: 3 } });
+      await picks('a-follow', 3, 320);
+      const res = await patch({ reserveCount: 2, scope: 'both' });
+      expect(res.status).toBe(409);
+      // Names the night that blocks it and does not advise keeping one night's count for both.
+      const error: string = (await res.json()).error;
+      expect(error).toBe('Can’t lower to 2 yet on Thursday, Jun 4. These members hold more than 2 reserves that night: member. Ask them to remove some first.');
+      expect((await db.raid.findMany({ select: { reserveCount: true } })).map((r) => r.reserveCount)).toEqual([3, 3]);
+    });
+    it('a shared pair edit on a cancelled night is refused and writes no pair setting', async () => {
+      await db.raid.updateMany({ data: { sharedReserves: true } });
+      await db.raid.update({ where: { id: 'z-first' }, data: { cancelledAt: new Date(), status: 'CANCELLED' } });
+      const res = await patch({ reserveCount: 4, scope: 'this' });
+      expect(res.status).toBe(409);
+      expect((await db.raid.findMany({ select: { reserveCount: true } })).map((r) => r.reserveCount)).toEqual([2, 2]);
+    });
+    it('a scoped shared edit whose requested night is skipped writes no pair setting', async () => {
+      await db.raid.updateMany({ data: { sharedReserves: true } });
+      await db.raid.update({ where: { id: 'z-first' }, data: { cancelledAt: new Date(), status: 'CANCELLED' } });
+      const res = await patch({ notes: 'Changed', reserveCount: 4, scope: 'this' });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ results: [{ raidId: 'z-first', outcome: 'skipped' }] });
+      expect((await db.raid.findMany({ select: { reserveCount: true } })).map((r) => r.reserveCount)).toEqual([2, 2]);
+    });
+    it.each(['this', 'both'] as const)('a shared pair edit of notes and the count together (%s) leaves both nights on the new count', async (scope) => {
+      await db.raid.updateMany({ data: { sharedReserves: true } });
+      const res = await patch({ notes: 'Bring flasks', reserveCount: 3, scope });
+      expect(res.status).toBe(200);
+      expect((await db.raid.findMany({ select: { reserveCount: true }, orderBy: { id: 'asc' } })).map((r) => r.reserveCount)).toEqual([3, 3]);
+      expect((await raid('z-first')).notes).toBe('Bring flasks');
+    });
+    it('switching reserves off from the follow-up with a note on this night only switches both nights off', async () => {
+      await db.raid.updateMany({ data: { sharedReserves: true } });
+      const res = await patch({ notes: 'Changed', reservesAllowed: false, scope: 'this', date: '2099-06-04' }, 'a-follow');
+      expect(res.status).toBe(200);
+      expect((await db.raid.findMany({ select: { reservesAllowed: true } })).map((r) => r.reservesAllowed)).toEqual([false, false]);
+      const refreshed = (await db.outboxJob.findMany({ where: { type: 'raid.update' } })).map((j) => (j.payload as { raidId: string }).raidId).sort();
+      expect(refreshed).toEqual(['a-follow', 'z-first']);
+    });
+    it('a settings edit finishes when the posting tick holds the slot lock and then writes the raid row', async () => {
+      const startsAt = new Date('2099-07-08T03:00:00Z');
+      await db.raid.create({ data: { id: 'solo', templateId: 'tier', name: 'Onyxia — Tue Jul 7', startsAt, durationMin: 180, locksAt: new Date(startsAt.getTime() - 120 * 60_000), lockInHours: 24, requirements: { tank: 1, healer: 1, dps: 8 } } });
+      let editing!: Promise<Response>;
+      const tick = db.$transaction(async (tx) => {
+        await lockRaidSlots(tx, 'solo');
+        editing = PATCH(new Request('http://localhost', { method: 'PATCH', body: JSON.stringify({ ...form, date: '2099-07-07', reserveCount: 3 }) }), { params: Promise.resolve({ id: 'solo' }) });
+        // The edit must be queued behind this transaction's slot lock before the tick writes the row; a timeout fails the test.
+        const [{ pid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+        let blocked = 0;
+        for (let i = 0; i < 200 && blocked < 1; i++) {
+          blocked = (await pool.query(`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND $1 = ANY(pg_blocking_pids(pid))`, [pid])).rows[0].n;
+          if (blocked < 1) await new Promise((r) => setTimeout(r, 25));
+        }
+        expect(blocked).toBeGreaterThanOrEqual(1);
+        await tx.raid.update({ where: { id: 'solo' }, data: { postedAt: new Date() } });
+      }, { timeout: 20_000 });
+      // Whatever the tick does, the edit is drained after the lock is released so it cannot run on into the next test.
+      try { await tick; } finally { await editing?.catch(() => undefined); }
+      expect((await editing).status).toBe(200);
+      expect((await raid('solo')).reserveCount).toBe(3);
+    });
+    it('a Both nights edit whose requested night is skipped saves the partner\'s note and no reserve setting', async () => {
+      await db.raid.updateMany({ data: { sharedReserves: true } });
+      await db.raid.update({ where: { id: 'z-first' }, data: { cancelledAt: new Date(), status: 'CANCELLED' } });
+      const res = await patch({ notes: 'Changed', reserveCount: 4, reservesAllowed: false, scope: 'both' });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ results: [{ raidId: 'z-first', outcome: 'skipped' }, { raidId: 'a-follow', outcome: 'saved' }] });
+      expect((await raid('a-follow')).notes).toBe('Changed');
+      expect((await db.raid.findMany({ select: { reserveCount: true, reservesAllowed: true } }))).toEqual([{ reserveCount: 2, reservesAllowed: true }, { reserveCount: 2, reservesAllowed: true }]);
+    });
+    it('a pair-wide change queues a post refresh for both nights even when scoped to one', async () => {
+      await db.raid.updateMany({ data: { sharedReserves: true } });
+      await patch({ reserveCount: 4, scope: 'this' });
+      const jobs = await db.outboxJob.findMany({ where: { type: 'raid.update' } });
+      expect(jobs.map((j) => (j.payload as { raidId: string }).raidId).sort()).toEqual(['a-follow', 'z-first']);
+    });
   });
 });

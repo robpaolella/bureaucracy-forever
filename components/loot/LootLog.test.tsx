@@ -32,8 +32,8 @@ beforeEach(() => {
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
-const render = async (t = table(), awards: Parameters<typeof LootLog>[0]['awards'] = [], reserves: Parameters<typeof LootLog>[0]['reserves'] = [], raidAwards: Parameters<typeof LootLog>[0]['raidAwards'] = []) =>
-  act(async () => root.render(<ToastHost><LootLog raidId="raid" templateId="tpl" templateName="Onyxia’s Lair" table={t} reserves={reserves} candidates={candidates} raidAwards={raidAwards} hrAwards={[]} awards={awards} /></ToastHost>));
+const render = async (t = table(), awards: Parameters<typeof LootLog>[0]['awards'] = [], reserves: Parameters<typeof LootLog>[0]['reserves'] = [], raidAwards: Parameters<typeof LootLog>[0]['raidAwards'] = [], people: Parameters<typeof LootLog>[0]['candidates'] = candidates) =>
+  act(async () => root.render(<ToastHost><LootLog raidId="raid" templateId="tpl" templateName="Onyxia’s Lair" table={t} reserves={reserves} candidates={people} raidAwards={raidAwards} hrAwards={[]} awards={awards} /></ToastHost>));
 const select = (label: string) => [...host.querySelectorAll('select')].find((s) => host.querySelector(`label[for="${s.id}"]`)?.textContent === label)!;
 const choose = async (el: HTMLSelectElement, value: string) => act(async () => { el.value = value; el.dispatchEvent(new Event('change', { bubbles: true })); });
 const type = async (value: string) => act(async () => {
@@ -55,6 +55,49 @@ async function foundAndWinner() {
   await type('231044'); await settle();
   await choose(select('Winner'), 'c1');
 }
+
+describe('Equal reserves', () => {
+  const people = [
+    { userId: 'u_ana', name: 'ana', characters: [{ id: 'c_ana', name: 'Ana Vale', wowClass: 'warrior' as const, isMain: true }] },
+    { userId: 'u_bo', name: 'bo', characters: [{ id: 'c_bo', name: 'Bo Marsh', wowClass: 'mage' as const, isMain: true }] },
+  ];
+  const holders = [
+    { userId: 'u_ana', name: 'ana', characterId: 'c_ana', characterName: 'Ana Vale', wowClass: 'warrior' as const, itemId: 1, kind: 'HR' as const, onTrial: false },
+    { userId: 'u_bo', name: 'bo', characterId: 'c_bo', characterName: 'Bo Marsh', wowClass: 'mage' as const, itemId: 1, kind: 'SR' as const, onTrial: false },
+  ];
+
+  it.each(['HR', 'LOOT_COUNCIL'] as const)('shows both slots and spends the winner for method %s', async (method) => {
+    await render(table(), [], holders, [], people);
+    await choose(select('Item'), '1');
+    expect(host.textContent).toContain('Reserved: these members roll.');
+    expect(host.textContent).toContain('ana · Ana Vale (reserved)');
+    expect(host.textContent).toContain('bo · Bo Marsh (reserved)');
+    expect(select('Method').value).toBe('HR');
+    await choose(select('Winner'), 'c_bo');
+    await choose(select('Method'), method);
+    if (method === 'HR') await act(async () => {
+      const roll = host.querySelector<HTMLInputElement>('input[type="number"]')!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(roll, '77');
+      roll.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    else expect(host.querySelector('input[type="number"]')).toBeNull();
+    fetcher.mockResolvedValueOnce(answer(201, { id: 'award-bo' }));
+    await submit();
+    expect(body(0)).toMatchObject({ itemId: 1, characterId: 'c_bo', method, roll: method === 'LOOT_COUNCIL' ? null : '77' });
+    await choose(select('Item'), '1');
+    expect(select('Winner').value).toBe('c_ana');
+    expect(host.textContent).not.toContain('bo · Bo Marsh (reserved)');
+    expect(host.textContent).toContain('Reserved: this member takes it without a roll.');
+    expect(host.querySelector('legend')?.textContent).toBe('Reserve holder');
+    expect(host.querySelector('input[type="number"]')).toBeNull();
+    fetcher.mockResolvedValueOnce(answer(201, { id: 'award-ana' }));
+    await submit();
+    expect(body(1)).toMatchObject({ characterId: 'c_ana', method: 'HR', roll: null });
+    await choose(select('Item'), '1');
+    expect(host.textContent).toContain('Nobody reserved it: open roll.');
+    expect(select('Method').value).toBe('OPEN_ROLL');
+  });
+});
 
 describe('LootLog anchor', () => {
   it('keeps the loot-log-heading id the helper links to (ADDON-SPEC 7.7)', async () => {

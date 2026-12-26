@@ -198,6 +198,12 @@ export async function removeCharacter(userId: string, characterId: string, optio
     // Its sign-ups go on stand-by with the character they now bring; their slots fill (SYNC-SPEC §7).
     // Its chosen roles go with it: the main they fall back to comes in its own role (SYNC-SPEC §7, Chosen role).
     const character = await settleSignups(tx, [userId], async () => {
+      // A pair's picks are stored under one character but cover both nights: when that character goes, they stay under the main the member
+      // now brings. A single raid's reserves still go with the character (the cascade).
+      if (!existing.isMain) {
+        const main = await tx.character.findFirst({ where: { userId, isMain: true }, select: { id: true } });
+        if (main) await tx.reserve.updateMany({ where: { characterId, userId, raid: { followUp: { is: { sharedReserves: true } } } }, data: { characterId: main.id } });
+      }
       await tx.signup.updateMany({ where: { ...bringing(existing), chosenRole: { not: null } }, data: { chosenRole: null } });
       return tx.character.delete({ where: { id: characterId } });
     }, { refreshed });

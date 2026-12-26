@@ -3,6 +3,7 @@ import { coreCandidates, coreListError, overlapWarnings, overWarnings } from '@/
 import { db } from '@/lib/db';
 import { loadRaidCards } from '@/lib/raid-cards';
 import { raidLinkError } from '@/lib/raid-link';
+import { DEFAULT_RESERVE_COUNT } from '@/lib/loot-rules';
 import { DEFAULT_LOCK_IN_HOURS, isUpcoming, lockInError, lockMinutesFor, locksAtFor, neededError, parseRaidInput, PICK_TEMPLATE } from '@/lib/raids';
 import { instanceName, raidNameError } from '@/lib/series';
 import { canScheduleRaids } from '@/lib/raid-lead';
@@ -80,14 +81,16 @@ export async function POST(request: Request) {
     requirements: value.requirements,
     notes: value.notes || null,
     reservesAllowed: value.reservesAllowed ?? true,
+    reserveCount: value.reserveCount ?? DEFAULT_RESERVE_COUNT,
     standbyAllowed: value.standbyAllowed ?? true,
     signups: { create: signups },
     core: { create: core.map((c) => ({ characterId: c.id, userId: c.userId })) },
   });
   const select = { id: true, name: true, startsAt: true, durationMin: true, notes: true, cancelledAt: true, discordEventId: true } as const;
   const [raid, followUp] = followUpStart ? await db.$transaction(async (tx) => {
-    const first = await tx.raid.create({ data: dataFor(parsed.startsAt), select });
-    const second = await tx.raid.create({ data: { ...dataFor(followUpStart), firstNightId: first.id }, select });
+    // A pair made now shares its picks: they live on the first night (lib/reserve-pair.ts).
+    const first = await tx.raid.create({ data: { ...dataFor(parsed.startsAt), sharedReserves: true }, select });
+    const second = await tx.raid.create({ data: { ...dataFor(followUpStart), firstNightId: first.id, sharedReserves: true }, select });
     return [first, second] as const;
   }) : [await db.raid.create({ data: dataFor(parsed.startsAt), select }), null];
   const replyFor = async (night: typeof raid) => ({ id: night.id, name: night.name, startsAt: night.startsAt.toISOString(), warnings: [...await overlapWarnings(db, night, core), ...overWarnings(value.requirements, core)] });

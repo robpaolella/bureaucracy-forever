@@ -2,7 +2,8 @@ import 'server-only';
 
 import { db } from '@/lib/db';
 import type { Prisma } from '@/lib/generated/prisma/client';
-import { reserveLockMinutes, type WinLimits } from '@/lib/loot-rules';
+import { loadPair, membersOverCount, overCountMessage, pairRaidIds, type ReservePair } from '@/lib/reserve-pair';
+import { reserveLockMinutes, type ReserveKind, type WinLimits } from '@/lib/loot-rules';
 
 /**
  * Shared tier lock for loot-table edits, loads, reserve saves and setting changes.
@@ -56,30 +57,70 @@ export async function setItemWinLimit(templateId: string, itemId: number, winLim
  * Removes no reserves: switching back on shows the stored ones again. False when no such raid.
  */
 export async function setReservesAllowed(raidId: string, allowed: boolean): Promise<boolean> {
-  return db.$transaction(async (tx) => {
-    const raid = await tx.raid.findUnique({ where: { id: raidId }, select: { templateId: true } });
-    if (!raid) return false;
-    if (raid.templateId) await lockReserveTier(tx, raid.templateId);
-    await tx.raid.update({ where: { id: raidId }, data: { reservesAllowed: allowed } });
-    return true;
-  }, { isolationLevel: 'ReadCommitted' });
+  return (await setReserveSettings(raidId, { allowed })).ok;
+}
+
+export type ReserveSettingsResult = { ok: true } | { ok: false; status: 404 | 409; error: string };
+
+/**
+ * Server-only; callers must authorize officers. Sets the reserves switch and the reserves per
+ * member under the tier's lock, on both nights of a shared pair (lib/reserve-pair.ts) and on
+ * this raid alone otherwise. Lowering the count is refused, naming the members, while anyone
+ * holds more picks than the new number; nothing is removed.
+ */
+export async function setReserveSettings(raidId: string, settings: { allowed?: boolean; count?: number }): Promise<ReserveSettingsResult> {
+  return db.$transaction((tx) => applyReserveSettings(tx, raidId, settings), { isolationLevel: 'ReadCommitted' });
 }
 
 /**
- * Reserves on this tier's raids whose reserve lock hasn't passed, cancelled raids included
+ * The refusal half of applyReserveSettings, for a caller that must take raid-slot locks before writing Raid rows (the
+ * posting tick takes a slot lock, then the row). The tier lock comes before the pair and its count are read: a waiting
+ * edit judges the count and picks the owner before it left. Nothing is written.
+ */
+export async function checkReserveSettings(tx: Prisma.TransactionClient, raidId: string, settings: { allowed?: boolean; count?: number }): Promise<{ ok: true; pair: ReservePair } | Extract<ReserveSettingsResult, { ok: false }>> {
+  const head = await tx.raid.findUnique({ where: { id: raidId }, select: { templateId: true } });
+  if (!head) return { ok: false, status: 404, error: 'No such raid.' };
+  if (head.templateId) await lockReserveTier(tx, head.templateId);
+  const pair = await loadPair(raidId, tx);
+  if (!pair) return { ok: false, status: 404, error: 'No such raid.' };
+  if (settings.count !== undefined && settings.count < pair.reserveCount) {
+    const over = await membersOverCount(tx, [pair.homeId], settings.count);
+    if (over.length > 0) return { ok: false, status: 409, error: overCountMessage(over, settings.count) };
+  }
+  return { ok: true, pair };
+}
+
+/** Writes what checkReserveSettings cleared, on every night of the pair. */
+export async function writeReserveSettings(tx: Prisma.TransactionClient, pair: ReservePair, settings: { allowed?: boolean; count?: number }) {
+  const data = { ...(settings.allowed === undefined ? {} : { reservesAllowed: settings.allowed }), ...(settings.count === undefined ? {} : { reserveCount: settings.count }) };
+  await tx.raid.updateMany({ where: { id: { in: pairRaidIds(pair) } }, data });
+}
+
+/** setReserveSettings inside the caller's transaction, so a refusal can roll back the caller's other writes. */
+export async function applyReserveSettings(tx: Prisma.TransactionClient, raidId: string, settings: { allowed?: boolean; count?: number }): Promise<ReserveSettingsResult> {
+  const checked = await checkReserveSettings(tx, raidId, settings);
+  if (!checked.ok) return checked;
+  await writeReserveSettings(tx, checked.pair, settings);
+  return { ok: true };
+}
+
+/**
+ * Reserves on this tier's raids (a shared pair counts as its first night) whose reserve lock hasn't passed, cancelled raids included
  * (they could be un-cancelled). Locked and past raids keep their reserves, and so do raids with
  * reserves off, whose reserves are hidden until they're switched back on.
  */
 function unlockedWhere(templateId: string, itemId: number, now: Date) {
   const lockedBefore = new Date(now.getTime() + reserveLockMinutes() * 60_000);
-  return { itemId, raid: { templateId, reservesAllowed: true, startsAt: { gt: lockedBefore } } };
+  // A shared pair's picks sit on its first night, but its lock counts from the first night that isn't cancelled.
+  const later = { sharedReserves: true, cancelledAt: { not: null }, followUp: { is: { cancelledAt: null, startsAt: { gt: lockedBefore } } } };
+  return { itemId, raid: { templateId, reservesAllowed: true, OR: [{ startsAt: { gt: lockedBefore } }, later] } };
 }
 
 /**
  * One reserve a block would remove. `key` names the raid, character and slot rather than the
- * row, because saving reserves rewrites unchanged rows; the officer confirms what they saw.
+ * row, because a save can delete and re-create a pick under a new row; unchanged picks keep their row, but the officer confirms the slot they saw.
  */
-export type Holder = { key: string; character: string; kind: 'HR' | 'SR'; raid: { id: string; name: string; startsAt: string; cancelled: boolean } };
+export type Holder = { key: string; character: string; kind: ReserveKind; raid: { id: string; name: string; startsAt: string; cancelled: boolean } };
 
 export async function unlockedHolders(client: Pick<Prisma.TransactionClient, 'reserve'>, templateId: string, itemId: number, now: Date): Promise<Holder[]> {
   const rows = await client.reserve.findMany({

@@ -87,3 +87,7 @@ Outside this design, in backlog.md: on phones the raid page roster already squee
 Merged folder/revision is the feature authority; DESIGN.md/live site govern site-wide
 look. Reconcile issues and paused branches in prep before marking ready. Without a
 conductor, the design session owns that follow-up. Later revisions use new issues/PRs.
+
+## Equal loot reserves (2026-12-22)
+
+Robert approved the equal-reserves plan for issue #888. Historical HR wins display as “Loot reserve”; historical SR wins remain “Soft reserve”. Stored methods do not change.

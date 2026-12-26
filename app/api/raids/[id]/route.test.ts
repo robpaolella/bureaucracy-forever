@@ -7,13 +7,15 @@ const mocks = vi.hoisted(() => ({
   findUnique: vi.fn(),
   lootCount: vi.fn(),
   deleteRaid: vi.fn(),
+  followUp: vi.fn(),
+  moveReserves: vi.fn(),
   enqueue: vi.fn(),
 }));
 
 vi.mock('@/lib/session', () => ({ getSession: async () => mocks.session }));
 vi.mock('@/lib/outbox', () => ({ enqueue: mocks.enqueue }));
 vi.mock('@/lib/db', () => {
-  const tx = { raidSeries: { findUnique: vi.fn(), update: vi.fn() }, outboxJob: { updateMany: vi.fn() }, raid: { delete: mocks.deleteRaid, findUnique: mocks.findUnique } };
+  const tx = { raidSeries: { findUnique: vi.fn(), update: vi.fn() }, outboxJob: { updateMany: vi.fn() }, reserve: { updateMany: mocks.moveReserves }, raid: { delete: mocks.deleteRaid, findUnique: mocks.findUnique, findFirst: mocks.followUp } };
   return {
     db: {
       user: { findUnique: mocks.rank },
@@ -35,6 +37,8 @@ describe('DELETE /api/raids/[id]', () => {
     mocks.findUnique.mockReset().mockResolvedValue(RAID);
     mocks.lootCount.mockReset().mockResolvedValue(0);
     mocks.deleteRaid.mockReset().mockResolvedValue(RAID);
+    mocks.followUp.mockReset().mockResolvedValue(null);
+    mocks.moveReserves.mockReset();
     mocks.enqueue.mockReset();
   });
 
@@ -43,6 +47,20 @@ describe('DELETE /api/raids/[id]', () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ id: 'r1', name: 'Molten Core', deleted: true });
     expect(mocks.deleteRaid).toHaveBeenCalledWith({ where: { id: 'r1' }, select: { discordThreadId: true, discordMessageId: true, officerThreadId: true } });
+  });
+
+  // A shared pair keeps its picks on the first night; deleting that night must hand them over, not drop them.
+  it('hands a deleted first night\'s picks to its follow-up before deleting it', async () => {
+    mocks.followUp.mockResolvedValue({ id: 'r2' });
+    expect((await call()).status).toBe(200);
+    expect(mocks.followUp).toHaveBeenCalledWith({ where: { firstNightId: 'r1', sharedReserves: true }, select: { id: true } });
+    expect(mocks.moveReserves).toHaveBeenCalledWith({ where: { raidId: 'r1' }, data: { raidId: 'r2' } });
+    expect(mocks.moveReserves.mock.invocationCallOrder[0]).toBeLessThan(mocks.deleteRaid.mock.invocationCallOrder[0]);
+  });
+
+  it('moves no picks when the raid has no shared follow-up', async () => {
+    expect((await call()).status).toBe(200);
+    expect(mocks.moveReserves).not.toHaveBeenCalled();
   });
 
   it('refuses a raid that has loot recorded', async () => {

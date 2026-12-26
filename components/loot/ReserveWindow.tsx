@@ -24,7 +24,7 @@ type Props = {
   open: boolean;
   onClose: () => void;
   raid: WindowRaid;
-  data: Pick<ReserveWindowData, 'table' | 'reserves' | 'targets' | 'lockAt'>;
+  data: Pick<ReserveWindowData, 'table' | 'reserves' | 'targets' | 'lockAt' | 'pair'>;
   /** Whose reserves it opens on; the viewer's own by default. */
   targetId?: string;
   confirm?: Confirm;
@@ -34,13 +34,15 @@ type Props = {
 /** A character change the server won't make without the member's go-ahead: the warning, and what Keep and Confirm do. */
 type GiveUpAsk = { text: string; onKeep: () => void; onConfirm: () => void };
 
-type Draft = { userId: string; characterId: string; hr: number | null; sr: number | null };
+type Draft = { userId: string; characterId: string; /** One entry per slot. */ picks: (number | null)[]; /** Slots the member emptied on purpose; a character preview never refills them. */ emptied: number[] };
 
-function draftFor(targets: ReserveTargetRow[], userId?: string): Draft | null {
+function draftFor(targets: ReserveTargetRow[], count: number, userId?: string): Draft | null {
   const t = targets.find((x) => x.userId === userId) ?? targets.find((x) => x.self) ?? targets[0];
   if (!t) return null;
   const main = t.characters.find((c) => c.isMain) ?? t.characters[0];
-  return { userId: t.userId, characterId: t.current.characterId ?? main.id, hr: t.current.hr, sr: t.current.sr };
+  const characterId = t.current.characterId ?? main.id;
+  // Saved picks stay in the draft whichever character is brought tonight; only an actual switch drops a blocked one (chooseCharacter).
+  return { userId: t.userId, characterId, picks: Array.from({ length: count }, (_, i) => t.current.slots[i] ?? null), emptied: [] };
 }
 
 const LABEL = 'text-xs font-semibold uppercase tracking-[0.08em] text-fg-2';
@@ -54,9 +56,10 @@ const SELECT = cn(CONTROL, 'h-[46px] w-auto min-w-0 max-w-full px-3');
  */
 export function ReserveWindow({ open, onClose, raid, data, targetId, confirm, notify }: Props) {
   const router = useRouter();
-  const { table, reserves, targets, lockAt } = data;
+  const { table, reserves, targets, lockAt, pair } = data;
+  const count = pair.count;
   const holders = useMemo(() => reserveHolders(reserves), [reserves]);
-  const [draft, setDraft] = useState(() => draftFor(targets, targetId));
+  const [draft, setDraft] = useState(() => draftFor(targets, count, targetId));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [lockedUser, setLockedUser] = useState<string | null>(null);
@@ -70,7 +73,7 @@ export function ReserveWindow({ open, onClose, raid, data, targetId, confirm, no
   if (open !== wasOpen) {
     setWasOpen(open);
     if (open) {
-      setDraft(draftFor(targets, targetId));
+      setDraft(draftFor(targets, count, targetId));
       setError(null);
       setLockedUser(null);
       setGiveUp(null);
@@ -89,41 +92,70 @@ export function ReserveWindow({ open, onClose, raid, data, targetId, confirm, no
   async function save(e?: FormEvent, confirmed = false, picksSaved = false) {
     e?.preventDefault();
     if (busy || !draft || !target) return;
-    if (draft.hr !== null && draft.hr === draft.sr) {
+    const picks = draft.picks.filter((p): p is number => p !== null);
+    const slots = draft.picks.flatMap((p, i) => (p === null ? [] : [i]));
+    if (new Set(picks).size !== picks.length) {
       setError(RESERVES.sameItem);
       return;
     }
     setBusy(true);
     setError(null);
-    const cleared = draft.hr === null && draft.sr === null;
-    const originalCharacter = draftFor(targets, target.userId)!.characterId;
+    const cleared = picks.length === 0;
+    const originalCharacter = draftFor(targets, count, target.userId)!.characterId;
     const switchAfterClear = cleared && draft.characterId !== originalCharacter;
+    // Saved picks that only the character preview hid (the member did not empty them) go with a committed switch and stay if it is refused or kept.
+    // With nothing else removed, the switch answer is the whole save; with explicit removals only those picks are removed (the item at its shown number, matched against what is stored then), and the switch follows.
+    const hidden = target.current.slots.flatMap((item, i) => (item !== null && !draft.emptied.includes(i) ? [{ item, slot: i }] : []));
+    const removedByMember = draft.emptied.some((i) => target.current.slots[i] != null);
+    const switchOnly = switchAfterClear && !picksSaved && hidden.length > 0 && !removedByMember;
+    const keepHidden = switchAfterClear && hidden.length > 0 && removedByMember;
     let picksCleared = picksSaved;
     const fail = (reason: string, status?: number) => {
       if (status === 409 && /^(Sign-ups are (closed|locked)|Reserves are locked)\./.test(reason)) {
         setLockedUser(target.userId);
-        if (!picksCleared) setDraft(draftFor(targets, target.userId));
+        if (!picksCleared) setDraft(draftFor(targets, count, target.userId));
       }
       if (picksCleared) {
         setDraft({ ...draft, characterId: originalCharacter });
         router.refresh();
       }
-      setError(picksCleared ? RESERVES.switchFailed(reason) : reason);
+      setError(picksCleared ? (keepHidden ? RESERVES.removalSwitchFailed(reason) : RESERVES.switchFailed(reason)) : reason);
     };
     const done = (removed: RemovedReserve[]) => {
-      notify({ tone: 'ok', title: cleared ? RESERVES.cleared : target.self ? RESERVES.saved : RESERVES.savedFor(target.name),
+      notify({ tone: 'ok', title: cleared && !keepHidden ? RESERVES.cleared : target.self ? RESERVES.saved : RESERVES.savedFor(target.name),
         detail: removed.length ? removed.map((r) => RESERVES.removed(r.kind, r.itemName, r.reason)).join(' ') : undefined });
       onClose();
       router.refresh();
     };
     try {
       let removed: RemovedReserve[] = [];
+      const requestSwitch = async () => {
+        const res = await fetch(`/api/raids/${target.signupRaidId ?? raid.id}/signup/character`, {
+          method: 'PUT', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
+          body: JSON.stringify({ characterId: draft.characterId, forUserId: target.self ? undefined : target.userId, ...(confirmed && { confirm: true }) }),
+        });
+        return { res, answer: (await res.json().catch(() => null)) as { error?: string; needsConfirm?: boolean; removed?: RemovedReserve[] } | null };
+      };
+      if (switchOnly) {
+        const { res, answer } = await requestSwitch();
+        if (!res.ok) {
+          // Nothing was changed: Keep leaves the window as it was, Confirm sends the same save again.
+          if (res.status === 409 && answer?.needsConfirm === true && answer.error) {
+            setGiveUp({ text: answer.error, onKeep: () => setGiveUp(null), onConfirm: () => { setGiveUp(null); void save(undefined, true); } });
+            return;
+          }
+          fail(answer?.error ?? SAVE_FAILED, res.status);
+          return;
+        }
+        done(answer?.removed ?? []);
+        return;
+      }
       if (!picksSaved) {
         const res = await fetch(`/api/raids/${raid.id}/reserves`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'same-origin',
-          body: JSON.stringify({ characterId: draft.characterId, hr: draft.hr, sr: draft.sr, forUserId: target.self ? undefined : target.userId, ...(confirmed && { confirm: true }) }),
+          body: JSON.stringify({ ...(keepHidden ? { characterId: originalCharacter, remove: draft.emptied.filter((i) => target.current.slots[i] != null).map((i) => ({ slot: i, itemId: target.current.slots[i] as number })) } : { characterId: draft.characterId, picks, slots }), forUserId: target.self ? undefined : target.userId, ...(confirmed && { confirm: true }) }),
         });
         const result = (await res.json().catch(() => null)) as { error?: string; needsConfirm?: boolean; removed?: RemovedReserve[] } | null;
         if (!res.ok) {
@@ -137,14 +169,10 @@ export function ReserveWindow({ open, onClose, raid, data, targetId, confirm, no
         }
         removed = result?.removed ?? [];
       }
-      if (switchAfterClear) {
+      if (switchAfterClear && !switchOnly) {
         // Clearing never switches characters. Keep that successful save even if the switch fails.
         picksCleared = true;
-        const switched = await fetch(`/api/raids/${raid.id}/signup/character`, {
-          method: 'PUT', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
-          body: JSON.stringify({ characterId: draft.characterId, forUserId: target.self ? undefined : target.userId, ...(confirmed && { confirm: true }) }),
-        });
-        const answer = (await switched.json().catch(() => null)) as { error?: string; needsConfirm?: boolean; removed?: RemovedReserve[] } | null;
+        const { res: switched, answer } = await requestSwitch();
         if (!switched.ok) {
           if (switched.status === 409 && answer?.needsConfirm === true && answer.error) {
             // The cleared picks stay saved. Keep leaves the character as it was; Confirm sends only the switch again.
@@ -165,7 +193,7 @@ export function ReserveWindow({ open, onClose, raid, data, targetId, confirm, no
     } catch {
       if (picksCleared) {
         router.refresh();
-        setError(RESERVES.switchUnconfirmed);
+        setError(keepHidden ? RESERVES.removalSwitchUnconfirmed : RESERVES.switchUnconfirmed);
       } else setError(SAVE_FAILED);
     } finally {
       setBusy(false);
@@ -174,10 +202,12 @@ export function ReserveWindow({ open, onClose, raid, data, targetId, confirm, no
 
   function chooseCharacter(characterId: string) {
     if (!draft || !target) return;
-    // Neither reserve may select an item this character already won through HR or SR,
-    // and a pick on a blocked item is kept only for the character it was saved with.
-    const rules = { won: target.blockedHr[characterId] ?? [], blocked: table.blocked, saved: target.current };
-    setDraft({ ...draft, characterId, hr: draftPickFor('HR', draft.hr, characterId, rules), sr: draftPickFor('SR', draft.sr, characterId, rules) });
+    // Neither reserve may select an item this character already won through HR or SR. A blocked pick stays for the character
+    // brought tonight only: previewing is not switching, but a real switch drops it, even to the character it was saved with.
+    const brought = draftFor(targets, count, target.userId)!.characterId;
+    const saved = { characterId: brought, picks: target.current.slots };
+    const rules = { won: target.blockedHr[characterId] ?? [], blocked: table.blocked, saved };
+    setDraft({ ...draft, characterId, picks: draft.picks.map((pick, slot) => (pick === null && draft.emptied.includes(slot) ? null : draftPickFor(slot, pick, characterId, rules))) });
   }
 
   return (
@@ -199,7 +229,8 @@ export function ReserveWindow({ open, onClose, raid, data, targetId, confirm, no
       intro={
         <div className="flex flex-col gap-1.5 text-[13px] leading-normal text-fg-2">
           <p>{raid.name} · {raidDate(raid.startsAt)}</p>
-          <p>{RESERVES.windowLede} <LocalTime startsAt={lockAt} durationMin={0} className="whitespace-nowrap text-[13px]" />.</p>
+          <p>{RESERVES.windowLede(count, pair.firstCancelled ? null : pair.nights)} <LocalTime startsAt={lockAt} durationMin={0} className="whitespace-nowrap text-[13px]" />{RESERVES.ledeTail(pair.followUp && pair.nights !== null && !pair.firstCancelled, pair.lockGap)}</p>
+          {pair.firstNight && !pair.firstCancelled && <p className="rounded-md border border-teal-dim bg-teal-wash px-3 py-2 text-fg-1">{RESERVES.followUpNote(pair.firstNight)}</p>}
         </div>
       }
       actions={<>
@@ -219,7 +250,7 @@ export function ReserveWindow({ open, onClose, raid, data, targetId, confirm, no
           <div className="flex flex-wrap gap-x-6 gap-y-3">
             {targets.length > 1 && (
               <Labelled label={RESERVES.forWhom}>
-                <select className={SELECT} value={target.userId} onChange={(e) => { setDraft(draftFor(targets, e.target.value)); setError(null); }}>
+                <select className={SELECT} value={target.userId} onChange={(e) => { setDraft(draftFor(targets, count, e.target.value)); setError(null); }}>
                   {targets.map((t) => <option key={t.userId} value={t.userId}>{t.self ? RESERVES.you(t.name) : t.name}</option>)}
                 </select>
               </Labelled>
@@ -232,9 +263,9 @@ export function ReserveWindow({ open, onClose, raid, data, targetId, confirm, no
           </div>
           <ReservePicker key={`${openings}-${target.userId}`} table={table} holders={holders}
             mark={{ userId: target.userId, label: target.self ? RESERVES.yours : RESERVES.editing }}
-            won={new Set(target.blockedHr[draft.characterId] ?? [])} hr={draft.hr} sr={draft.sr}
+            won={new Set(target.blockedHr[draft.characterId] ?? [])} picks={draft.picks}
             forName={target.self ? null : target.name}
-            onChange={(kind, itemId) => setDraft({ ...draft, [kind === 'HR' ? 'hr' : 'sr']: itemId })} />
+            onChange={(slot, itemId) => setDraft({ ...draft, picks: draft.picks.map((p, i) => (i === slot ? itemId : p)), emptied: itemId === null ? [...draft.emptied, slot] : draft.emptied.filter((n) => n !== slot) })} />
           </fieldset>
         </form>
       )}

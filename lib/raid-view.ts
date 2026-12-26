@@ -6,6 +6,8 @@ import { characterBrought, MAIN_CHARACTER } from '@/lib/signup-character';
 import { characterRoles } from '@/lib/class-roles';
 import { COMPOSITION_ROLES, type CompositionRole, type Role } from '@/lib/design/class-colors';
 import { lootEnabled } from '@/lib/flags';
+import { loadPair } from '@/lib/reserve-pair';
+import { DEFAULT_RESERVE_COUNT } from '@/lib/loot-rules';
 import { toComposition, viewerReserves, type Composition, type RaidResponse } from '@/lib/raids';
 import { countsForBars } from '@/lib/signup-rules';
 import { placement, type Place } from '@/lib/signup-placement';
@@ -54,7 +56,7 @@ export type RaidView = {
   lockedInAt: string | null;
   url: string;
   /** The other linked night and whether the member can still answer both (SYNC-SPEC §4). */
-  linked: { id: string; name: string; startsAt: string; night: 'first' | 'follow_up'; bothOpen: boolean } | null;
+  linked: { id: string; name: string; startsAt: string; night: 'first' | 'follow_up'; bothOpen: boolean; /** The two nights share one set of loot reserves (a pair scheduled after shared reserves shipped). */ sharedReserves: boolean } | null;
   /** Null when the viewer has no sign-up, which also means they cannot reserve. */
   /** `core`: the viewer's character on this raid's core list, `held` while the hold is active (SYNC-SPEC §4). */
   viewer: ({ standing: 'ROSTER' | 'BENCH'; response: RaidResponse | null; place: Place | null; placement: string | null; core: { characterId: string; characterName: string; held: boolean } | null; character: BroughtCharacter | null; role: CompositionRole | null; roleChosen: boolean; characters?: (BroughtCharacter & { isMain: boolean; roles: CompositionRole[] })[] } & ReturnType<typeof viewerReserves>) | null;
@@ -62,6 +64,7 @@ export type RaidView = {
 
 /** GET /api/bot/raids/:id (SYNC-SPEC §4): everything the embed needs, and the viewer's own standing and reserves when asked. */
 export async function loadRaidView(id: string, viewerDiscordId: string | null): Promise<RaidView | null> {
+  const pair = await loadPair(id);
   const r = await db.raid.findUnique({
     where: { id },
     select: {
@@ -71,10 +74,12 @@ export async function loadRaidView(id: string, viewerDiscordId: string | null): 
       template: { select: { name: true, short: true, size: true } },
       series: { select: { postAheadDays: true } },
       core: { select: { userId: true, characterId: true, releasedAt: true, character: { select: { name: true, raidRole: true } } } },
-      signups: { select: { userId: true, standing: true, response: true, attended: true, movedOffAt: true, chosenRole: true, character: BROUGHT, user: { select: { discordId: true, rank: true, reserves: { where: { raidId: id }, select: { kind: true } }, characters: { ...MAIN_CHARACTER, ...BROUGHT } } } } },
+      signups: { select: { userId: true, standing: true, response: true, attended: true, movedOffAt: true, chosenRole: true, character: BROUGHT, user: { select: { discordId: true, rank: true, characters: { ...MAIN_CHARACTER, ...BROUGHT } } } } },
     },
   });
   if (!r) return null;
+  // Only the viewer's own picks are reported (viewerReserves), so only theirs are counted.
+  const held = new Map(viewerDiscordId ? (await db.reserve.groupBy({ by: ['userId'], where: { raidId: pair?.homeId ?? id, user: { discordId: viewerDiscordId } }, _count: { _all: true } })).map((g) => [g.userId, g._count._all] as const) : []);
   const otherNight = linkedNight(r);
   // LINKED_NIGHTS is deliberately narrow for calendar reads; this endpoint alone needs
   // both stored sign-up closes and states to calculate `bothOpen`.
@@ -85,10 +90,10 @@ export async function loadRaidView(id: string, viewerDiscordId: string | null): 
     const requested = nights.find((night) => night.id === r.id);
     const other = nights.find((night) => night.id === otherNight.id);
     return requested && other
-      ? { id: otherNight.id, name: otherNight.name, startsAt: otherNight.startsAt, night: otherNight.night, bothOpen: bothNightsOpen(requested, other) }
+      ? { id: otherNight.id, name: otherNight.name, startsAt: otherNight.startsAt, night: otherNight.night, bothOpen: bothNightsOpen(requested, other), sharedReserves: pair?.shared ?? false }
       : null;
   }) : null;
-  const rows = r.signups.map((s) => ({ userId: s.userId, characterId: characterBrought(s)?.id ?? null, standing: s.standing, response: (s.response?.toLowerCase() as RaidResponse | undefined) ?? null, role: signupRole(s.chosenRole, characterBrought(s)), chosenRole: s.chosenRole, attended: s.attended, character: characterBrought(s), discordId: s.user.discordId, rank: s.user.rank, movedOffAt: s.movedOffAt, trial: s.user.rank === 'TRIAL', kinds: s.user.reserves.map((x) => x.kind) }));
+  const rows = r.signups.map((s) => ({ userId: s.userId, characterId: characterBrought(s)?.id ?? null, standing: s.standing, response: (s.response?.toLowerCase() as RaidResponse | undefined) ?? null, role: signupRole(s.chosenRole, characterBrought(s)), chosenRole: s.chosenRole, attended: s.attended, character: characterBrought(s), discordId: s.user.discordId, rank: s.user.rank, movedOffAt: s.movedOffAt, trial: s.user.rank === 'TRIAL', held: held.get(s.userId) ?? 0 }));
   const roster = rows.filter((s) => s.standing === 'ROSTER');
   const mine = viewerDiscordId ? rows.find((s) => s.discordId === viewerDiscordId) : undefined;
   const characters = mine ? await db.character.findMany({ where: { user: { discordId: viewerDiscordId! } },
@@ -141,6 +146,6 @@ export async function loadRaidView(id: string, viewerDiscordId: string | null): 
     viewer: mine ? { standing: mine.standing, response: mine.response, ...placement({ ...mine, standbyAllowed: r.standbyAllowed }, corePlace), core, character: mine.character ? { ...viewerCharacter(mine.character), ...levelForBot(mine.character) } : null,
       // A stored choice the character can't play counts as the default (signupRole).
       role: mine.role, roleChosen: mine.role !== null && mine.chosenRole?.toLowerCase() === mine.role,
-      ...(choices.reduce((n, c) => n + c.roles.length, 0) > 1 ? { characters: choices } : {}), ...viewerReserves({ id: r.id, startsAt: r.startsAt, hasLootTable }, mine.kinds, new Date(), lootEnabled()) } : null,
+      ...(choices.reduce((n, c) => n + c.roles.length, 0) > 1 ? { characters: choices } : {}), ...viewerReserves({ id: r.id, lockStartsAt: pair?.lockNight.startsAt ?? r.startsAt, hasLootTable }, mine.held, pair?.reserveCount ?? DEFAULT_RESERVE_COUNT, new Date(), lootEnabled()) } : null,
   };
 }

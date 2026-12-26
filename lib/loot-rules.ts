@@ -1,28 +1,63 @@
 /**
- * Hard and soft reserves, and who rolls when an item drops. Pure, so every branch is
- * unit-tested; the routes load rows and apply these.
- *
- * Each eligible member makes one hard reserve (HR) and one soft reserve (SR) per raid, on
- * different items, for one of their own characters. When an item drops, HR holders roll
- * first, then SR holders, then everyone. A character who has won an item through HR or SR
- * as many times as its win limit (1 unless an officer raised it) cannot reserve it again;
- * `exceptions` is where officer-granted exceptions will come in.
+ * Pure, unit-tested reserve and drop rules, applied by routes to loaded rows. Each eligible member picks
+ * up to the raid's reserve count (1 to 5) of different items for one of their own characters; the slot kinds identify equal slots.
+ * All eligible holders contend together. A character cannot reserve an item after reaching
+ * its win limit (one unless an officer raises it). `exceptions` reserves the place for
+ * officer-granted exceptions when those are implemented.
  */
 import { openUntilStart } from '@/lib/flags';
 import type { RaidResponse } from '@/lib/raids';
 
-export type ReserveKind = 'HR' | 'SR';
+/** Slot identifiers, not priority: HR and SR are slots 1 and 2, kept so rows saved before the count existed read unchanged. */
+export const RESERVE_KINDS = ['HR', 'SR', 'SLOT_3', 'SLOT_4', 'SLOT_5'] as const;
+export type ReserveKind = (typeof RESERVE_KINDS)[number];
+export const RESERVE_COUNT_MIN = 1;
+export const RESERVE_COUNT_MAX = 5;
+export const DEFAULT_RESERVE_COUNT = 2;
+
+/** A reserve count from a request body: a whole number from 1 to 5, or the reason it isn't. */
+export function parseReserveCount(value: unknown): { ok: true; value: number } | { ok: false; error: string } {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < RESERVE_COUNT_MIN || value > RESERVE_COUNT_MAX) return { ok: false, error: `Reserves per member must be a whole number from ${RESERVE_COUNT_MIN} to ${RESERVE_COUNT_MAX}.` };
+  return { ok: true, value };
+}
+
+/** The slot kinds a member's picks take, lowest free first; `taken` are kinds already held. */
+export function freeKinds(taken: readonly ReserveKind[], needed: number): ReserveKind[] {
+  return RESERVE_KINDS.filter((k) => !taken.includes(k)).slice(0, needed);
+}
+/**
+ * A member's picks by slot number: each sits under the kind it was saved with, so a lone second
+ * reserve stays Reserve 2. A pick whose kind lies past `count` (the count was lowered) takes the first free slot.
+ */
+export function reserveSlots(rows: readonly { kind: ReserveKind; itemId: number }[], count: number): (number | null)[] {
+  const slots: (number | null)[] = Array.from({ length: count }, () => null);
+  const spare: { slot: number; itemId: number }[] = [];
+  for (const r of rows) {
+    const slot = RESERVE_KINDS.indexOf(r.kind);
+    if (slot < count && slots[slot] === null) slots[slot] = r.itemId;
+    else spare.push({ slot, itemId: r.itemId });
+  }
+  // By stored number, so every reader of the same rows, whatever order it loaded them in, shows the same numbers.
+  spare.sort((x, y) => x.slot - y.slot);
+  for (const { itemId } of spare) {
+    const free = slots.indexOf(null);
+    if (free >= 0) slots[free] = itemId;
+  }
+  return slots;
+}
 export type LootMethod = 'HR' | 'SR' | 'MAIN_SPEC' | 'OFF_SPEC' | 'OPEN_ROLL' | 'DISENCHANT_BANK' | 'LOOT_COUNCIL';
 export const LOOT_METHODS: readonly LootMethod[] = ['HR', 'SR', 'MAIN_SPEC', 'OFF_SPEC', 'OPEN_ROLL', 'DISENCHANT_BANK', 'LOOT_COUNCIL'];
 /** Methods officers can select for new loot-log records. Legacy records still use LOOT_METHODS. */
-export const LOOT_LOG_METHODS: readonly LootMethod[] = ['HR', 'SR', 'OPEN_ROLL', 'LOOT_COUNCIL', 'DISENCHANT_BANK'];
+export const LOOT_LOG_METHODS: readonly LootMethod[] = ['HR', 'OPEN_ROLL', 'LOOT_COUNCIL', 'DISENCHANT_BANK'];
 /** Loot council decides without a roll, so a roll sent with it is refused. */
 export const NO_ROLL = 'Loot council has no roll.';
 export type ItemSource = 'CLASSIC' | 'FOREVER';
 
 export type Refusal = { ok: false; status: 403 | 404 | 409; reason: string };
 
-/** Reserves lock this long before the raid starts, whatever the sign-up lock is. */
+export const tooMany = (count: number) => `This raid allows ${count} reserve${count === 1 ? '' : 's'}.`;
+
+/** Reserves lock this long before the raid starts (before a pair's first night), whatever the sign-up lock is. */
 export const RESERVE_LOCK_MINUTES = 120;
 
 export const REASONS = {
@@ -35,7 +70,7 @@ export const REASONS = {
   locked: 'Reserves are locked. Ask an officer to change them.',
   notYourCharacter: 'That character is not yours.',
   notInTable: "That item isn't in this raid's loot table.",
-  sameItem: 'Your hard and soft reserve must be different items.',
+  sameItem: 'Each reserve must be a different item.',
   itemBlocked: 'Not open to reserves',
   hrReceived: 'This character already won that item.',
   alreadyVoided: 'That record is already void.',
@@ -91,29 +126,31 @@ export type PickUnavailable = 'won' | 'otherSlot' | 'blocked';
  * other slot's pick, then an officer's block. A saved pick in this slot still shows its
  * reason but keeps Remove; the picker checks `picked` first.
  */
-export function pickUnavailable(itemId: number, ctx: { won: ReadonlySet<number>; otherSlotPick: number | null; blocked: ReadonlySet<number> }): PickUnavailable | null {
+export function pickUnavailable(itemId: number, ctx: { won: ReadonlySet<number>; otherSlotPicks: ReadonlySet<number>; blocked: ReadonlySet<number> }): PickUnavailable | null {
   if (ctx.won.has(itemId)) return 'won';
-  if (ctx.otherSlotPick === itemId) return 'otherSlot';
+  if (ctx.otherSlotPicks.has(itemId)) return 'otherSlot';
   if (ctx.blocked.has(itemId)) return 'blocked';
   return null;
 }
 
 /**
- * A draft pick after the member switches to `characterId`. It is dropped if that character
- * already won it; a blocked item stays only as the pick it was saved as, for the character
- * it was saved with (what decideReserve keeps). Switching back to that character restores
- * such a pick to an empty slot, since it can't be chosen again.
+ * A draft pick after the member picks `characterId` in the window. A pick on a blocked item stays only for the character
+ * brought tonight (`saved.characterId`), since saving as that character commits no switch and decideReserve keeps the
+ * unchanged row even if that character also won the item; any other character is a real switch, which drops it. Other picks
+ * are dropped when the character already won the item. Returning to the brought character restores a dropped blocked
+ * pick to its slot, since it can't be chosen again.
  */
-export function draftPickFor(kind: ReserveKind, draft: number | null, characterId: string, ctx: { won: readonly number[]; blocked: readonly number[]; saved: { characterId: string | null; hr: number | null; sr: number | null } }): number | null {
-  const saved = ctx.saved.characterId === characterId ? ctx.saved[kind === 'HR' ? 'hr' : 'sr'] : null;
-  const kept = saved !== null && ctx.blocked.includes(saved) && !ctx.won.includes(saved) ? saved : null;
+export function draftPickFor(slot: number, draft: number | null, characterId: string, ctx: { won: readonly number[]; blocked: readonly number[]; saved: { characterId: string | null; /** Each pick under its slot number; empty slots are null. */ picks: readonly (number | null)[] } }): number | null {
+  const saved = ctx.saved.characterId === characterId ? (ctx.saved.picks[slot] ?? null) : null;
+  const kept = saved !== null && ctx.blocked.includes(saved) ? saved : null;
   if (draft === null) return kept;
+  if (draft === kept) return draft;
   if (ctx.won.includes(draft)) return null;
-  return !ctx.blocked.includes(draft) || draft === kept ? draft : null;
+  return ctx.blocked.includes(draft) ? null : draft;
 }
 
-export type ReserveRaid = { cancelled: boolean; startsAt: Date; hasLootTable: boolean };
-export type ReserveInput = { characterId: string; hr: number | null; sr: number | null };
+export type ReserveRaid = { cancelled: boolean; startsAt: Date; hasLootTable: boolean; /** Reserves per member, 1 to 5. */ reserveCount: number };
+export type ReserveInput = { characterId: string; /** Different item ids; empty clears. */ picks: readonly number[] };
 export type ReserveContext = {
   /** The sign-up answer of the member the reserves are for. */
   response: RaidResponse | null;
@@ -126,13 +163,14 @@ export type ReserveContext = {
   blockedItemIds?: ReadonlySet<number>;
   /** Read under the tier lock, like the blocks. */
   winLimits?: WinLimits;
-  /** Current rows for this member and raid, read under the tier lock. */
+  /** Current rows for this member and raid (a pair's first night), read under the tier lock. */
   existingReserves?: readonly { characterId: string; itemId: number; kind: ReserveKind }[];
 };
 
 /**
- * Setting (or clearing, with nulls) a member's reserves for a raid. `officerOverride` is an
- * officer acting on the web, which the lock does not stop.
+ * Setting (or clearing, with no picks) a member's reserves for a raid. `officerOverride` is an
+ * officer acting on the web, which the lock does not stop. `raid.startsAt` is the night the lock
+ * counts from: a linked pair's first night that isn't cancelled (lib/reserve-pair.ts).
  */
 export function decideReserve(actor: { role: 'social' | 'member' | 'officer' }, raid: ReserveRaid, input: ReserveInput, ctx: ReserveContext, now: Date, officerOverride = false): { ok: true } | Refusal {
   if (actor.role === 'social') return { ok: false, status: 403, reason: REASONS.social };
@@ -140,16 +178,16 @@ export function decideReserve(actor: { role: 'social' | 'member' | 'officer' }, 
   if (!raid.hasLootTable) return { ok: false, status: 409, reason: REASONS.noTable };
   if (reservesLocked(raid.startsAt, now) && !(officerOverride && actor.role === 'officer')) return { ok: false, status: 409, reason: REASONS.locked };
   // Clearing is always allowed before the lock, so a member who turned Absent can take theirs back.
-  if (input.hr === null && input.sr === null) return { ok: true };
+  if (input.picks.length === 0) return { ok: true };
   // Before the lock override matters: it lifts the lock, not this.
   if (ctx.onTrial) return { ok: false, status: 409, reason: REASONS.trial };
   if (!isEligible(ctx.response)) return { ok: false, status: 409, reason: REASONS.notEligible };
   if (!ctx.ownCharacterIds.includes(input.characterId)) return { ok: false, status: 403, reason: REASONS.notYourCharacter };
-  if (input.hr !== null && input.hr === input.sr) return { ok: false, status: 409, reason: REASONS.sameItem };
-  for (const [kind, id] of [['HR', input.hr], ['SR', input.sr]] as const) {
-    if (id === null) continue;
+  if (new Set(input.picks).size !== input.picks.length) return { ok: false, status: 409, reason: REASONS.sameItem };
+  if (input.picks.length > raid.reserveCount) return { ok: false, status: 409, reason: tooMany(raid.reserveCount) };
+  for (const id of input.picks) {
     if (ctx.blockedItemIds?.has(id)) {
-      const kept = ctx.existingReserves?.some((r) => r.kind === kind && r.itemId === id && r.characterId === input.characterId);
+      const kept = ctx.existingReserves?.some((r) => r.itemId === id && r.characterId === input.characterId);
       if (!kept) return { ok: false, status: 409, reason: REASONS.itemBlocked };
       // A kept blocked reserve survives later table changes and awards too.
       continue;
@@ -165,37 +203,29 @@ export type ActiveReserve = { userId: string; characterId: string; itemId: numbe
 /** A non-voided award on this raid. */
 export type RaidAward = { itemId: number; userId: string | null };
 
-export type DropMode = 'HR' | 'SR' | 'OPEN';
+export type DropMode = 'RESERVE' | 'OPEN';
 export type Resolution = { mode: DropMode; contenders: ActiveReserve[] };
 
-/**
- * Who rolls for a drop. A reserve is spent once its holder has received that item on this
- * raid, so a second copy goes to the remaining HR holders, then SR holders, then an open roll.
- * Reserves held by a trial don't count. HR and SR holders whose characters already won it through either reserve method as many
- * times as its win limit are skipped too, so a lowered limit holds a saved reserve back.
- */
+/** A reserve is spent when its holder receives the item on this raid (both nights of a linked pair); trial and win-limit restrictions still apply. */
 export function resolveDrop(itemId: number, reserves: readonly ActiveReserve[], raidAwards: readonly RaidAward[], hrAwards: readonly HrAward[], exceptions: readonly HrException[] = [], winLimits: WinLimits = {}): Resolution {
   const received = new Set(raidAwards.filter((a) => a.itemId === itemId && a.userId).map((a) => a.userId));
   const limit = winLimitOf(itemId, winLimits);
   const live = reserves.filter((r) => r.itemId === itemId && !r.onTrial && !received.has(r.userId) && !hrBlocked(r.characterId, itemId, hrAwards, exceptions, limit));
-  const hr = live.filter((r) => r.kind === 'HR');
-  if (hr.length > 0) return { mode: 'HR', contenders: hr };
-  const sr = live.filter((r) => r.kind === 'SR');
-  if (sr.length > 0) return { mode: 'SR', contenders: sr };
-  return { mode: 'OPEN', contenders: [] };
+  const contenders = [...live].sort((a, b) => a.userId.localeCompare(b.userId) || a.characterId.localeCompare(b.characterId));
+  return contenders.length ? { mode: 'RESERVE', contenders } : { mode: 'OPEN', contenders: [] };
 }
 
 /** The method the loot log preselects for a resolution. */
 export function defaultMethodFor(mode: DropMode): LootMethod {
-  return mode === 'OPEN' ? 'OPEN_ROLL' : mode;
+  return mode === 'OPEN' ? 'OPEN_ROLL' : 'HR';
 }
 
-/** Who reserved each item, by kind and in input order; the counts are the list lengths. */
-export function reserveHolders<T extends ActiveReserve>(reserves: readonly T[]): Map<number, Record<ReserveKind, T[]>> {
-  const out = new Map<number, Record<ReserveKind, T[]>>();
+/** Who reserved each item, in input order. */
+export function reserveHolders<T extends ActiveReserve>(reserves: readonly T[]): Map<number, T[]> {
+  const out = new Map<number, T[]>();
   for (const r of reserves) {
-    const holders = out.get(r.itemId) ?? { HR: [], SR: [] };
-    holders[r.kind].push(r);
+    const holders = out.get(r.itemId) ?? [];
+    holders.push(r);
     out.set(r.itemId, holders);
   }
   return out;

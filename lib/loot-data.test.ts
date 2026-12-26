@@ -9,12 +9,15 @@ import { decideReserve, resolveDrop, REASONS } from './loot-rules';
 
 const user = (id: string, discordId: string, chars = [{ id: `${id}-c`, name: id, class: 'MAGE', isMain: true }], reserves: { characterId: string; itemId: number; kind: 'HR' | 'SR' }[] = []) => ({ id, discordId, discordName: id, characters: chars, reserves });
 
+// What lib/reserve-pair.ts reads for a single raid.
+const raidRow = (patch: object = {}) => ({ id: 'r1', startsAt: new Date('2099-01-01T20:00:00Z'), cancelledAt: null, templateId: 't1', reservesAllowed: true, reserveCount: 2, sharedReserves: false, firstNight: null, followUp: null, ...patch });
+
 beforeEach(() => {
   mocks.signups.mockReset();
   mocks.awards.mockReset().mockResolvedValue([]);
   mocks.reserves.mockReset();
   mocks.limits.mockReset().mockResolvedValue({});
-  mocks.raid.mockReset().mockResolvedValue({ templateId: 't1' });
+  mocks.raid.mockReset().mockResolvedValue(raidRow());
 });
 
 describe('loadLootTable', () => {
@@ -74,11 +77,11 @@ describe('previous reserve wins', () => {
         ? [{ id: 'award', characterId, itemId: 100 }] : []);
     const awards = await hrAwardsFor(['c1']);
     for (const kind of ['HR', 'SR'] as const) {
-      const result = decideReserve({ role: 'member' }, { cancelled: false, startsAt: new Date('2030-01-02'), hasLootTable: true },
-        { characterId: 'c1', hr: kind === 'HR' ? 100 : null, sr: kind === 'SR' ? 100 : null },
+      const result = decideReserve({ role: 'member' }, { cancelled: false, startsAt: new Date('2030-01-02'), hasLootTable: true, reserveCount: 2 },
+        { characterId: 'c1', picks: [100] },
         { response: 'accept', ownCharacterIds: ['c1'], tableItemIds: new Set([100]), hrAwards: awards }, new Date('2030-01-01'));
       expect(result).toEqual(blocked ? { ok: false, status: 409, reason: REASONS.hrReceived } : { ok: true });
-      expect(resolveDrop(100, [{ userId: 'u1', characterId: 'c1', itemId: 100, kind }], [], awards).mode).toBe(blocked ? 'OPEN' : kind);
+      expect(resolveDrop(100, [{ userId: 'u1', characterId: 'c1', itemId: 100, kind }], [], awards).mode).toBe(blocked ? 'OPEN' : 'RESERVE');
     }
   });
 
@@ -92,9 +95,9 @@ describe('loadReserveTargets', () => {
   it('asks only for the viewer’s own sign-up unless they are an officer', async () => {
     mocks.signups.mockResolvedValue([]);
     await loadReserveTargets('r1', 'd1', false);
-    expect(mocks.signups.mock.calls[0][0].where).toEqual({ raidId: 'r1', user: { discordId: 'd1' } });
+    expect(mocks.signups.mock.calls[0][0].where).toEqual({ raidId: { in: ['r1'] }, user: { discordId: 'd1' } });
     await loadReserveTargets('r1', 'd1', true);
-    expect(mocks.signups.mock.calls[1][0].where).toEqual({ raidId: 'r1' });
+    expect(mocks.signups.mock.calls[1][0].where).toEqual({ raidId: { in: ['r1'] } });
   });
 
   it('keeps eligible members with characters, the viewer first, with saved picks and HR blocks', async () => {
@@ -108,7 +111,16 @@ describe('loadReserveTargets', () => {
     const { targets, reason } = await loadReserveTargets('r1', 'd1', true);
     expect(reason).toBeNull();
     expect(targets.map((t) => t.name)).toEqual(['me', 'zed']);
-    expect(targets[1]).toMatchObject({ current: { characterId: 'zed-c', hr: null, sr: 5 }, blockedHr: { 'zed-c': [9] }, characters: [{ wowClass: 'mage' }] });
+    expect(targets[1]).toMatchObject({ current: { characterId: 'zed-c', picks: [5], slots: [null, 5] }, blockedHr: { 'zed-c': [9] }, characters: [{ wowClass: 'mage' }] });
+  });
+
+  // Review finding: the picker defaulted to the character last saved on the shared rows, so keeping it silently changed the night's sign-up.
+  it('offers the character brought on the night, not the one last saved on the shared picks', async () => {
+    mocks.signups.mockResolvedValue([{ response: 'ACCEPT', character: { id: 'main' }, user: user('me', 'd1', [
+      { id: 'main', name: 'Main', class: 'MAGE', isMain: true },
+      { id: 'alt', name: 'Alt', class: 'MAGE', isMain: false },
+    ], [{ characterId: 'alt', itemId: 7, kind: 'HR' }]) }]);
+    expect((await loadReserveTargets('r1', 'd1', false)).targets[0].current).toMatchObject({ characterId: 'main', picks: [7] });
   });
 
   it.each(['alt', null])('defaults empty reserves to the brought character (%s), not always the main', async (characterId) => {
@@ -116,7 +128,7 @@ describe('loadReserveTargets', () => {
       { id: 'main', name: 'Main', class: 'MAGE', isMain: true },
       { id: 'alt', name: 'Alt', class: 'MAGE', isMain: false },
     ]) }]);
-    expect((await loadReserveTargets('r1', 'd1', false)).targets[0].current).toEqual({ characterId: characterId ?? 'main', hr: null, sr: null });
+    expect((await loadReserveTargets('r1', 'd1', false)).targets[0].current).toEqual({ characterId: characterId ?? 'main', savedCharacterId: null, picks: [], slots: [null, null] });
     expect(mocks.signups.mock.calls[0][0].select.character).toEqual({ select: { id: true } });
   });
 
@@ -126,14 +138,13 @@ describe('loadReserveTargets', () => {
     mocks.awards.mockResolvedValue([won('c1', 100), won('c1', 200), won('c1', 200), won('c2', 100), won('c1', 300)]);
     mocks.limits.mockResolvedValue({ 100: 2, 200: 2 });
     const { targets } = await loadReserveTargets('r1', 'd1', false);
-    expect(mocks.raid).toHaveBeenCalledWith({ where: { id: 'r1' }, select: { templateId: true } });
     expect(mocks.limits).toHaveBeenCalledWith('t1');
     // 100: one win of two; 200: two of two; 300: limit 1. c2's single win of 100 is below its limit.
     expect(targets[0].blockedHr).toEqual({ c1: [200, 300] });
   });
 
   it('uses limit 1 for a raid without a tier', async () => {
-    mocks.raid.mockResolvedValue({ templateId: null });
+    mocks.raid.mockResolvedValue(raidRow({ templateId: null }));
     mocks.signups.mockResolvedValue([{ response: 'ACCEPT', user: user('me', 'd1') }]);
     mocks.awards.mockResolvedValue([{ characterId: 'me-c', itemId: 100 }]);
     expect((await loadReserveTargets('r1', 'd1', false)).targets[0].blockedHr).toEqual({ 'me-c': [100] });
@@ -167,7 +178,7 @@ describe('loadReserveTargets', () => {
 
 describe('loadActiveReserves', () => {
   it('marks a trial holder so a drop skips them', async () => {
-    const row = (rank: string) => ({ userId: rank, characterId: 'c', itemId: 1, kind: 'HR', user: { discordName: rank, rank }, character: { name: 'C', class: 'MAGE' } });
+    const row = (rank: string) => ({ userId: rank, characterId: 'c', itemId: 1, kind: 'HR', user: { discordName: rank, rank, characters: [], signups: [] }, character: { name: 'C', class: 'MAGE' } });
     mocks.reserves.mockResolvedValue([row('TRIAL'), row('RAIDER')]);
     expect((await loadActiveReserves('r1')).map((r) => r.onTrial)).toEqual([true, false]);
   });
@@ -175,7 +186,7 @@ describe('loadActiveReserves', () => {
   it('asks only for holders whose sign-up is Accept or Tentative, on a raid with reserves on', async () => {
     mocks.reserves.mockResolvedValue([]);
     await loadActiveReserves('r1');
-    expect(mocks.reserves.mock.calls[0][0].where).toEqual({ raidId: 'r1', raid: { reservesAllowed: true }, user: { signups: { some: { raidId: 'r1', response: { in: ['ACCEPT', 'TENTATIVE'] } } } } });
+    expect(mocks.reserves.mock.calls[0][0].where).toEqual({ raidId: 'r1', user: { signups: { some: { raidId: 'r1', response: { in: ['ACCEPT', 'TENTATIVE'] } } } } });
   });
 });
 

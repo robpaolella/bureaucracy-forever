@@ -321,12 +321,22 @@ them until updated. **The helper release that accepts a field must be published 
 the site sends it** (see Contract follow-ups).
 
 **Holders.** `user` is the site user id, `char` the character name ("First Last", the
-same in game and on the site), `kind` is `HR` or `SR`, `trial` is true for a member on
-trial (shown, never rolls, as `resolveDrop` treats it). `blocked` is optional and is a
+same in game and on the site), `kind` is always `HR` in new snapshots. Older snapshots
+can contain `SR`; updated readers treat both kinds equally. A member can hold any number of
+items (the raid's reserves per member, one to five, set per raid on the site), and each user appears at
+most once per item. `trial` is true for a member on trial (shown, never rolls, as `resolveDrop` treats it). `blocked` is optional and is a
 **reason, not a removal**: history that keeps a holder from rolling (a win limit from
 earlier raids) leaves the holder in the list with a reason code. Version 1 defines one:
 `win-limit`. A reader that meets an unknown code treats the holder as blocked and shows
 the code.
+
+**Follow-up raids.** A raid scheduled as the second night of a linked pair shares its reserves with the
+first night: a member's picks are the same on both nights, and a holder is listed on a night's snapshot only when
+their sign-up for that night is Accept or Tentative, under the character they bring that night. `awards` then carries
+the linked night's awards as well as this raid's, each with its `user`, so a pick won on either night is spent on the
+other; the site never sends them through the catch-up (3.4). A void under the other night still reaches this snapshot
+only as that award's `voided` flag. A holder's `blocked` never counts the linked night. `reservesLockAt` is the lock of
+the pair, 120 minutes before its first night that is not cancelled. Raids scheduled before shared reserves keep one set of reserves per night.
 
 **Baseline awards.** `{ key, boss, item, char, user, method, roll, voided }`, the same
 names as operations (section 4). `key` is the award's key. An award's `item` may be on no
@@ -342,7 +352,7 @@ fetches again and the add-on reloads; the format does not change.
 **Spending is the add-on's job.** The snapshot holds reserves as they stood at
 `generated`. The add-on subtracts every non-voided award, baseline and its own, the way
 `resolveDrop` does: a holder who has received an item on this raid no longer counts for
-it, so the next copy goes to the remaining HR holders, then SR, then an open roll. An
+it, so the next copy goes to all remaining eligible holders together, then an open roll. An
 Undo (a void) gives the reserve back, with nothing to reload.
 
 ### 3.2 Pasted text
@@ -380,8 +390,8 @@ line breaks for reading; the real text has none that matter.
   reserves = {
     [16805] = {
       { user = "u_ana", char = "Ana Vale", kind = "HR", trial = false },
-      { user = "u_bo", char = "Bo Marsh", kind = "SR", trial = false },
-      { user = "u_cy", char = "Cy Orchard", kind = "SR", trial = true },
+      { user = "u_bo", char = "Bo Marsh", kind = "HR", trial = false },
+      { user = "u_cy", char = "Cy Orchard", kind = "HR", trial = true },
     },
     [16796] = {
       { user = "u_bo", char = "Bo Marsh", kind = "HR", trial = false, blocked = "win-limit" },
@@ -402,8 +412,8 @@ line breaks for reading; the real text has none that matter.
 }
 ```
 
-Reading it: for item 16805 the HR holder Ana rolls alone; if she wins it, the second copy
-goes to Bo (SR) — Cy is on trial and never rolls. Bo's HR on 16796 stays listed but is
+Reading it: for item 16805 Ana and Bo roll together; if Ana wins it, the second copy
+goes to Bo — Cy is on trial and never rolls. Bo's reserve on 16796 stays listed but is
 blocked by a win limit, so a 16796 drop is an open roll. Item 18861 (Trash) was already
 given out before the snapshot was loaded. `roster` and `standby` appear because the
 snapshot was pasted or fetched with `include=roster`; an empty list would read `roster = {}`.
@@ -527,7 +537,7 @@ applies, `practice`.
   An award recorded by hand on the site has the key the site made for it (`site-` and its
   id, section 3.1); a `void`, `replace`, `confirm` or `not-confirmed` naming that key
   applies to it, on its own raid only. A new award can't take such a key (`key-conflict`).
-- `method` is a `LootMethod`: `HR`, `SR`, `MAIN_SPEC`, `OFF_SPEC`, `OPEN_ROLL`,
+- `method` is a `LootMethod`: `HR` (loot-reserve win), `SR` (older records and add-ons), `MAIN_SPEC`, `OFF_SPEC`, `OPEN_ROLL`,
   `DISENCHANT_BANK` (which has no `char`), `LOOT_COUNCIL` (the officers chose the winner:
   it has a `char` and no `roll`; one sent with a roll is refused `Loot council has no
   roll.`). The same values hold wherever a method appears: the snapshot's baseline awards
@@ -617,7 +627,7 @@ All are JSON as sent to the helper API. The add-on stores the same fields as Lua
   "env": "staging", "key": "aw-7f3k2m9q", "at": 1792001204 }
 ```
 
-Ana's HR on 16805 is now spent; Bo (SR) is next if a second copy drops.
+Ana's reserve on 16805 is now spent; Bo is next if a second copy drops.
 
 **An Undo** (the officer clicked the wrong row): a `void` naming the award's key.
 
@@ -995,6 +1005,20 @@ this section changing in the same PR.
 
 ## Contract follow-ups
 
+Per-raid reserve count shared across a follow-up's two nights: the wire format and `formatVersion` remain unchanged.
+- Add-on (`bureaucracy-forever-addon`): accept any number of holders per member, one per item, `kind` `HR`; spend a pick on the
+  award list the snapshot carries, which now includes the linked night's awards; update wording that says two reserves.
+- Helper (`bureaucracy-forever-helper`): none; it passes the snapshot and awards unchanged.
+- Bot (`bureaucracy-forever-discord-bot`): none for this contract.
+
+Equal loot reserves: the wire format and `formatVersion` remain unchanged.
+- Add-on (`bureaucracy-forever-addon`): after the site is live, make `Rules.Resolve` combine
+  `HR` and `SR` holders, deduplicate users per item, send `HR` for reserve session messages,
+  and update reserve wording in chat, the reserves tab, tooltip, council and settings.
+  Continue reading older `SR` values without changing the wire format.
+- Helper (`bureaucracy-forever-helper`): none; it passes kinds and methods unchanged and checks key names only.
+- Bot (`bureaucracy-forever-discord-bot`): none for this contract.
+
 Automatic loot-table update (site#883), wording only in the award and unlisted-item rows: the award is still recorded
 without being added to the table, and the site's automatic update may add the item later. No wire change.
 - Add-on (`bureaucracy-forever-addon`): none; it reads the loot table it is sent, which only gains
@@ -1217,12 +1241,12 @@ unchanged. A line is limited to 255 characters. Two formats exist, by add-on ver
 - `BF1` stays the older line's format version. Section 6 does not change: no reader
   breaks, because a 2.0.0 line has nothing a reader parses.
 
-Examples (the text after `: ` in the log, the item as its plain name; counts are UTF-8
-bytes):
+Equal-reserves add-on examples (the text after `: ` in the log, the item as its plain name;
+counts are UTF-8 bytes). Add-ons through 2.0.0 say `hard reserve` instead:
 
 ```
-Felheart Gloves -> Zoé Brûlé (hard reserve)
-[Practice] Felheart Gloves -> Zoé Brûlé (hard reserve)
+Felheart Gloves -> Zoé Brûlé (loot reserve)
+[Practice] Felheart Gloves -> Zoé Brûlé (loot reserve)
 ```
 
 ### 9.1 Shape (older format, before add-on 2.0.0)
@@ -1284,9 +1308,12 @@ Every line is complete on its own. Fields are in this order; an empty field mean
 | Replacement | `<BF1;R;raid;id;key;newkey;item;boss;method;roll;winner>` | `Correction: {link} -> {winner} ({how}), not {oldwinner}`; with no new winner `Correction: {link} -> disenchant/bank, not {oldwinner}` (no `({how})`); an empty old winner reads `not disenchant/bank` |
 
 - `{link}` is the game item link where the add-on posts it, and the item's plain name in
-  the chat log (9.5). `{how}` is `{method}[, {roll}]` in words: `hard reserve` (`HR`),
-  `soft reserve` (`SR`), `loot council` (`LOOT_COUNCIL`) or `open roll, {roll}`
-  (`OPEN_ROLL`, the only method whose words carry the roll). For example `Briarwood Reed -> Mung Biss (soft reserve) <BF1;A;...>`. The item name for display (an officer's screen,
+  the chat log (9.5). `{how}` is `{method}[, {roll}]` in words: `loot reserve` (`HR`),
+  `soft reserve` (`SR`, older records), `loot council` (`LOOT_COUNCIL`) or `open roll, {roll}`
+  (`OPEN_ROLL`, the only method whose words carry the roll). Add-ons through 2.0.0 write
+  `hard reserve` for `HR`; the equal-reserves add-on release writes `loot reserve`. Older
+  format examples retain their original wording. For example `Briarwood Reed -> Mung Biss
+  (soft reserve) <BF1;A;...>`. The item name for display (an officer's screen,
   copy-out text) comes from the site's item data for `item`, never from the human part.
 - `raid` is the raid code (section 2). It also gives the environment (`P`/`S`).
 - `key` is the award's key (section 4). In an award line it is the new award's key; in
@@ -1715,14 +1742,14 @@ Fields:
   has no boss (11). For people only.
 - `item`: the game item id, decimal, at most 7 digits.
 - `answer` (`B`): what the reserves say, as the add-on resolves the drop (3.1, spending):
-  `HR` with `names` the hard-reserve holders who still count (one name: theirs without a
-  roll; several: they roll), `SR` with the soft-reserve holders who roll, or `OPEN` (an open
-  roll, `names` empty). Trial and blocked holders are left out. Loot council is not an
+  `HR` with `names` all reserve holders who still count (one name: theirs without a
+  roll; several: they roll), or `OPEN` (an open roll, `names` empty). Readers treat
+  `SR` from older peers like `HR`. Trial and blocked holders are left out. Loot council is not an
   answer from the reserves: it is the loot master's choice, shown by a call with mode `LC`.
 - `names`: "First Last" names separated by `,`. In `L`, empty means everyone in the group.
 - `members` (`U`): one `name=since` per council member, separated by `,`; `since` is the
   `rev` of the `U` that last added them (for a member on since the first, that `U`'s).
-- `mode` (`L`): `HR` or `SR` (a roll-off among `names`), `OPEN` (everyone rolls), `LC`
+- `mode` (`L`): `HR` (a roll-off among `names`; readers treat older `SR` the same), `OPEN` (everyone rolls), `LC`
   (everyone in the group may answer Want it or Pass). `round` is 1 for the first call and
   one more for each tie's re-roll, whose `names` are the tied players; at most 99.
 - `outcome` (`R`): `A`, awarded, with `method`, `roll` and `winner` as 9.2 has them (a
@@ -1749,8 +1776,7 @@ Fields:
   reader uses the id and hands the rest to the game.
 - `name` (`A`): the person. `answer` (`A`): `W` wants it, `H` added by hand by the loot
   master (someone without the add-on), `-` no longer (they passed after wanting it, or the
-  loot master took them off). `class` is a class of 3.1, or empty. `reserve` is their `HR`
-  or `SR` on this item, or empty. `won` is the item ids of their awards this raid that are
+  loot master took them off). `class` is a class of 3.1, or empty. `reserve` is `HR` for a holder, or empty; readers treat older `SR` the same. `won` is the item ids of their awards this raid that are
   not voided, separated by `,`, the latest 20 at most.
 - `council` (`T`): the `rev` of the council (`U`) the loot master held when it built the
   tally; only that council's members' votes are in it (10.10).
@@ -1997,8 +2023,8 @@ message is to the group unless it says whispered.
 | `R;s7k2m4;2;1792001190;A;SR;77;Bo Marsh;aw-6k1m4v8z` | 58 |
 | `R;s7k2m4;1;1792001200;A;HR;;Ana Vale;aw-7f3k2m9q` | 56 |
 
-Ana's hard reserve is hers without a roll; Bo and Zoé roll for the second copy, Zoé passes,
-and Bo wins with 77.
+This example uses legacy `SR` messages from an older peer. Ana is the sole eligible holder
+for the first item; Bo and Zoé roll for the other item, Zoé passes, and Bo wins with 77.
 
 **Out of order and repeated**, at Dee Holt's copy:
 

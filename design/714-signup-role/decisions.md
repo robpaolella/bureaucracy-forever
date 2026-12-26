@@ -125,3 +125,7 @@ keep their wording; nothing else in the design changes.
 Merged folder/revision is the feature authority; DESIGN.md/live site govern site-wide
 look. Reconcile issues and paused branches in prep before marking ready. Later revisions
 use new issues/PRs.
+
+## Equal loot reserves (2026-12-22)
+
+Robert approved the equal-reserves plan for issue #888. A character-switch notice says “Removed reserve on {item}: {reason}” without identifying the old slot as hard or soft.

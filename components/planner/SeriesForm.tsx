@@ -6,6 +6,9 @@ import { Button, Field, Input, Select, Textarea } from '@/components/ui';
 import { GUILD_TIMEZONE } from '@/lib/config';
 import { CorePicker } from '@/components/raid/CorePicker';
 import type { CoreOption, CoreOptions } from '@/lib/core-options';
+import { ReserveCountField } from '@/components/loot/ReserveCountField';
+import { RESERVE_COUNT } from '@/content/schedule';
+import { DEFAULT_RESERVE_COUNT } from '@/lib/loot-rules';
 import { DEFAULT_LOCK_IN_HOURS, durationLabel, lockInError, locksAtFor, MAX_LOCK_IN_HOURS, type Composition } from '@/lib/raids';
 import { parseSeriesInput, WEEKDAY_LABELS, type SeriesInput } from '@/lib/raid-series-rules';
 import { parseTitleAddition, raidNameError, TITLE_ADDITION_MAX, titleBase } from '@/lib/series';
@@ -106,6 +109,7 @@ export function SeriesForm({ seriesId, templates, initial, submitLabel, hint, on
           <Input type="number" inputMode="numeric" min={1} max={12} value={input.horizonWeeks} onChange={(e) => set('horizonWeeks', Number(e.target.value))} />
         </Field>
       </div>
+      <ReserveCountField value={input.reserveCount ?? DEFAULT_RESERVE_COUNT} onChange={(n) => set('reserveCount', n)} badge={RESERVE_COUNT.badgeSeries} help={RESERVE_COUNT.helpSeries} />
       <CorePicker options={coreOptions} failed={coreFailed} picked={core} onChange={(ids) => { setCore(ids); setError(null); }} requirements={template?.requirements ?? { tank: 0, healer: 0, dps: 0 }} />
       <Field label={SERIES.notes} hint={SERIES.notesHint}>
         <Textarea rows={2} maxLength={500} value={input.notes} onChange={(e) => set('notes', e.target.value)} />
