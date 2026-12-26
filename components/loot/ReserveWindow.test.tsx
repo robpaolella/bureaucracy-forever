@@ -89,11 +89,35 @@ describe('ReserveWindow character choice', () => {
       await render(data); await choose('third'); await choose('alt'); fetcher.mockResolvedValue(response()); await save();
       expect(body(0)).toMatchObject({ characterId: 'alt', picks: [7], slots: [1] });
     });
-    it('sends no pick for a character actually switched to, including the one the pick was saved with', async () => {
+    const urls = () => fetcher.mock.calls.map(([url]) => url);
+    it('a switch with the blocked pick as the only pick asks for the switch first and writes no clear', async () => {
       await render(blocked()); await choose('third'); fetcher.mockResolvedValue(response()); await save();
-      expect(body(0)).toMatchObject({ characterId: 'third', picks: [] });
+      expect(urls()).toEqual(['/api/raids/raid/signup/character', '/api/raids/raid/reserves']);
+      expect(body(0)).toEqual({ characterId: 'third' });
+      // Once the switch is committed, nothing is left to keep.
+      expect(body(1)).toMatchObject({ characterId: 'third', picks: [] });
       await render(blocked(), false); await render(blocked()); await choose('main'); await save();
-      expect(body(2)).toMatchObject({ characterId: 'main', picks: [] });
+      expect(urls().slice(2)).toEqual(['/api/raids/raid/signup/character', '/api/raids/raid/reserves']);
+      expect(body(2)).toEqual({ characterId: 'main' });
+    });
+    it('a refused switch writes no clear, so the saved pick stays', async () => {
+      await render(blocked()); await choose('third'); fetcher.mockResolvedValue(response(409, { error: 'Sign-ups are locked.' })); await save();
+      expect(urls()).toEqual(['/api/raids/raid/signup/character']);
+      expect(host.textContent).toContain('Sign-ups are locked.'); expect(onClose).not.toHaveBeenCalled();
+    });
+    it('Keep at the switch confirmation writes nothing; Confirm sends the switch again and then the clear', async () => {
+      await render(blocked()); await choose('third'); fetcher.mockResolvedValueOnce(response(409, { error: 'Switching gives up your core slot.', needsConfirm: true })); await save();
+      await click('Keep my slot');
+      expect(urls()).toEqual(['/api/raids/raid/signup/character']); expect(onClose).not.toHaveBeenCalled();
+      fetcher.mockResolvedValueOnce(response(409, { error: 'Switching gives up your core slot.', needsConfirm: true })); await save();
+      fetcher.mockResolvedValue(response()); await click('Confirm');
+      expect(urls()).toEqual(['/api/raids/raid/signup/character', '/api/raids/raid/signup/character', '/api/raids/raid/signup/character', '/api/raids/raid/reserves']);
+      expect(body(2)).toEqual({ characterId: 'third', confirm: true });
+    });
+    it('a pick the member emptied on purpose is cleared first, then the switch follows, as before', async () => {
+      await render(blocked()); await click('Clear second'); await choose('third'); fetcher.mockResolvedValue(response()); await save();
+      expect(urls()).toEqual(['/api/raids/raid/reserves', '/api/raids/raid/signup/character']);
+      expect(body(0)).toMatchObject({ characterId: 'third', picks: [] });
     });
     it('does not bring back a pick the member emptied on purpose', async () => {
       await render(blocked()); await click('Clear second'); await choose('third'); await choose('alt'); fetcher.mockResolvedValue(response()); await save();

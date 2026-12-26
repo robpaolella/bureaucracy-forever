@@ -103,6 +103,9 @@ export function ReserveWindow({ open, onClose, raid, data, targetId, confirm, no
     const cleared = picks.length === 0;
     const originalCharacter = draftFor(targets, count, target.userId)!.characterId;
     const switchAfterClear = cleared && draft.characterId !== originalCharacter;
+    // Saved picks that only the character preview hid (not emptied by the member) go with a committed switch and stay if it is refused or kept,
+    // so the switch is asked for before any clearing write.
+    const switchFirst = switchAfterClear && !picksSaved && target.current.slots.some((slot, i) => slot !== null && !draft.emptied.includes(i));
     let picksCleared = picksSaved;
     const fail = (reason: string, status?: number) => {
       if (status === 409 && /^(Sign-ups are (closed|locked)|Reserves are locked)\./.test(reason)) {
@@ -123,6 +126,26 @@ export function ReserveWindow({ open, onClose, raid, data, targetId, confirm, no
     };
     try {
       let removed: RemovedReserve[] = [];
+      const requestSwitch = async () => {
+        const res = await fetch(`/api/raids/${target.signupRaidId ?? raid.id}/signup/character`, {
+          method: 'PUT', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
+          body: JSON.stringify({ characterId: draft.characterId, forUserId: target.self ? undefined : target.userId, ...(confirmed && { confirm: true }) }),
+        });
+        return { res, answer: (await res.json().catch(() => null)) as { error?: string; needsConfirm?: boolean; removed?: RemovedReserve[] } | null };
+      };
+      if (switchFirst) {
+        const { res, answer } = await requestSwitch();
+        if (!res.ok) {
+          // Nothing was changed: Keep leaves the window as it was, Confirm sends the same save again.
+          if (res.status === 409 && answer?.needsConfirm === true && answer.error) {
+            setGiveUp({ text: answer.error, onKeep: () => setGiveUp(null), onConfirm: () => { setGiveUp(null); void save(undefined, true); } });
+            return;
+          }
+          fail(answer?.error ?? SAVE_FAILED, res.status);
+          return;
+        }
+        removed = answer?.removed ?? [];
+      }
       if (!picksSaved) {
         const res = await fetch(`/api/raids/${raid.id}/reserves`, {
           method: 'PUT',
@@ -140,16 +163,12 @@ export function ReserveWindow({ open, onClose, raid, data, targetId, confirm, no
           fail(result?.error ?? SAVE_FAILED, res.status);
           return;
         }
-        removed = result?.removed ?? [];
+        removed = [...removed, ...(result?.removed ?? [])];
       }
-      if (switchAfterClear) {
+      if (switchAfterClear && !switchFirst) {
         // Clearing never switches characters. Keep that successful save even if the switch fails.
         picksCleared = true;
-        const switched = await fetch(`/api/raids/${target.signupRaidId ?? raid.id}/signup/character`, {
-          method: 'PUT', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
-          body: JSON.stringify({ characterId: draft.characterId, forUserId: target.self ? undefined : target.userId, ...(confirmed && { confirm: true }) }),
-        });
-        const answer = (await switched.json().catch(() => null)) as { error?: string; needsConfirm?: boolean; removed?: RemovedReserve[] } | null;
+        const { res: switched, answer } = await requestSwitch();
         if (!switched.ok) {
           if (switched.status === 409 && answer?.needsConfirm === true && answer.error) {
             // The cleared picks stay saved. Keep leaves the character as it was; Confirm sends only the switch again.

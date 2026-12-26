@@ -13,6 +13,7 @@ vi.mock('@/lib/session', () => ({ getSession: async () => ({ ...state.session, n
 vi.mock('@/lib/flags', () => ({ lootEnabled: () => true, openUntilStart: () => false }));
 vi.mock('@/lib/addon-release', async (real) => ({ ...(await real<typeof import('@/lib/addon-release')>()), getAddonRelease: async () => ({ status: 'none' }) }));
 import { GET, PUT } from '@/app/api/raids/[id]/reserves/route';
+import { PUT as switchCharacter } from '@/app/api/raids/[id]/signup/character/route';
 import { DELETE } from '@/app/api/raids/[id]/route';
 import { writeOperationBatch } from './addon-batch';
 import { parseOperation, type Operation } from './addon-operations';
@@ -530,6 +531,26 @@ describe.skipIf(process.env.RESERVE_PAIR_INTEGRATION !== '1')('per-raid reserve 
     // A real switch back to the other character is the explicit way a blocked pick goes.
     expect((await put('night2', { characterId: 'ana-main', picks: [1], confirm: true })).status).toBe(200);
     expect(await db.reserve.count({ where: { raidId: 'night1', userId: 'ana', itemId: 3 } })).toBe(0);
+  });
+
+  it('switching away from a character while the blocked pick is the only pick: a refused switch leaves the row, a committed one removes it', async () => {
+    await seed({ count: 3 });
+    await db.signup.updateMany({ where: { userId: 'ana' }, data: { characterId: 'ana-alt' } });
+    await db.lootReserveSetting.create({ data: { templateId: 'tier', itemId: 3, blocked: true } });
+    await db.reserve.create({ data: { raidId: 'night1', userId: 'ana', characterId: 'ana-main', itemId: 3, kind: 'SR' } });
+    const stored = () => db.reserve.findMany({ where: { raidId: 'night1', userId: 'ana' }, select: { characterId: true, itemId: true, kind: true } });
+    const swap = (characterId: string, confirm?: boolean) => switchCharacter(new Request('http://localhost', { method: 'PUT', body: JSON.stringify({ characterId, confirm }) }), ctx('night2'));
+    // The picker asks for the switch first; a character the member does not own is refused and nothing is cleared.
+    expect((await swap('bo-main')).status).toBeGreaterThanOrEqual(400);
+    expect(await stored()).toEqual([{ characterId: 'ana-main', itemId: 3, kind: 'SR' }]);
+    // Keep at the confirmation changes nothing; a committed switch, even to the character named on the stored row, removes the blocked pick; the clear that follows finds nothing left.
+    const asked = await swap('ana-main');
+    expect(asked.status).toBe(409);
+    expect(await asked.json()).toMatchObject({ needsConfirm: true });
+    expect(await stored()).toEqual([{ characterId: 'ana-main', itemId: 3, kind: 'SR' }]);
+    expect((await swap('ana-main', true)).status).toBe(200);
+    expect(await stored()).toEqual([]);
+    expect((await put('night2', { characterId: 'ana-main', picks: [], slots: [] })).status).toBe(200);
   });
 
   it('one reminder covers a pair: a member on both nights and one on night two alone are each named once', async () => {
