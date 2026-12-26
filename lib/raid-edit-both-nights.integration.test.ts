@@ -33,7 +33,7 @@ describe.skipIf(process.env.RAID_EDIT_BOTH_NIGHTS_INTEGRATION !== '1')('linked r
   afterAll(async () => { await db?.$disconnect(); await pool?.end(); if (container) execFileSync('docker', ['stop', container], { timeout: 120_000 }); });
   beforeEach(async () => {
     state.role = 'officer';
-    await pool.query('TRUNCATE "User", "Raid", "RaidTemplate", "OutboxJob" CASCADE');
+    await pool.query('TRUNCATE "User", "Raid", "RaidTemplate", "LootItem", "OutboxJob" CASCADE');
     await db.raidTemplate.create({ data: { id: 'tier', name: 'Onyxia', short: 'ONY', size: 10, requirements: form.requirements } });
     for (const id of ['member', 'other']) {
       await db.user.create({ data: { id, discordId: id, discordName: id, role: 'MEMBER', rank: 'RAIDER', inGuild: true } });
@@ -187,5 +187,25 @@ describe.skipIf(process.env.RAID_EDIT_BOTH_NIGHTS_INTEGRATION !== '1')('linked r
   });
   it('respects officer authorization before any paired write', async () => {
     state.role = 'member'; const before = await snapshot(); expect((await patch({ notes: 'Changed', scope: 'both' })).status).toBe(403); expect(await snapshot()).toEqual(before);
+  });
+  describe('shared reserves', () => {
+    beforeEach(async () => { await db.raid.updateMany({ data: { sharedReserves: true } }); });
+    it('sets the reserve count on both nights even when the scope is this night only', async () => {
+      expect((await patch({ reserveCount: 4, scope: 'this' })).status).toBe(200);
+      expect((await db.raid.findMany({ orderBy: { id: 'asc' }, select: { id: true, reserveCount: true } }))).toEqual([{ id: 'a-follow', reserveCount: 4 }, { id: 'z-first', reserveCount: 4 }]);
+    });
+    it('turns reserves off for both nights from the follow-up night', async () => {
+      expect((await patch({ date: '2099-06-04', reservesAllowed: false, scope: 'this' }, 'a-follow')).status).toBe(200);
+      expect((await db.raid.findMany({ select: { reservesAllowed: true } })).map((r) => r.reservesAllowed)).toEqual([false, false]);
+    });
+    it('refuses lowering the count under saved picks, naming the holder, and changes nothing', async () => {
+      await db.lootItem.createMany({ data: [100, 101, 102].map((id) => ({ id, name: `Item ${id}`, quality: 4, icon: 'sample', tooltipHtml: '', source: 'FOREVER' as const, fetchedAt: new Date() })) });
+      await db.reserve.createMany({ data: ['HR', 'SR', 'SLOT_3'].map((kind, i) => ({ raidId: 'z-first', userId: 'member', characterId: 'member', itemId: 100 + i, kind: kind as 'HR' })) });
+      await patch({ reserveCount: 3, scope: 'both' });
+      const res = await patch({ reserveCount: 2, scope: 'both' });
+      expect(res.status).toBe(409);
+      expect((await res.json()).error).toContain('member (3)');
+      expect((await db.raid.findMany({ select: { reserveCount: true } })).map((r) => r.reserveCount)).toEqual([3, 3]);
+    });
   });
 });

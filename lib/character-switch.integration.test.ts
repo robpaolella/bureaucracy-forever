@@ -69,9 +69,10 @@ describe.skipIf(process.env.CHARACTER_SWITCH_INTEGRATION !== '1')('character swi
     await award();
     const response = await save({ characterId: 'alt', hr: null, sr: 2 });
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ characterId: 'alt', hr: null, sr: 2, removed: [{ kind: 'HR', itemId: 1, itemName: 'Item 1', reason: 'This character already won that item.' }] });
+    expect(await response.json()).toEqual({ characterId: 'alt', picks: [2], removed: [{ kind: 'HR', itemId: 1, itemName: 'Item 1', reason: 'This character already won that item.' }] });
     expect((await signup()).characterId).toBe('alt');
-    expect(await reserves()).toMatchObject([{ characterId: 'alt', kind: 'SR', itemId: 2 }]);
+    // Reserves are equal, so a lone pick is stored in the first slot whichever slot it came in.
+    expect(await reserves()).toMatchObject([{ characterId: 'alt', kind: 'HR', itemId: 2 }]);
   });
   it('a member\'s own slot-losing reserve save asks first, changing nothing until confirmed', async () => {
     // The raid has no healer slots, so bringing the healer alt gives up the tank's slot.
@@ -122,7 +123,7 @@ describe.skipIf(process.env.CHARACTER_SWITCH_INTEGRATION !== '1')('character swi
     await db.raid.update({ where: { id: 'raid' }, data: { locksAt: new Date(0) } });
     const before = await signup();
     const { targets } = await loadReserveTargets('raid', 'member', false);
-    expect(targets[0].current).toEqual({ characterId: 'alt', hr: null, sr: null });
+    expect(targets[0].current).toEqual({ characterId: 'alt', picks: [] });
     expect((await save({ characterId: targets[0].current.characterId, hr: 1, sr: 2 })).status).toBe(200);
     expect(await signup()).toEqual(before);
     expect((await reserves()).map((r) => r.characterId)).toEqual(['alt', 'alt']);
@@ -135,7 +136,7 @@ describe.skipIf(process.env.CHARACTER_SWITCH_INTEGRATION !== '1')('character swi
     const before = await signup();
     const response = await save({ characterId: 'alt', hr: null, sr: null });
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ characterId: 'alt', hr: null, sr: null, removed: [] });
+    expect(await response.json()).toEqual({ characterId: 'alt', picks: [], removed: [] });
     expect(await signup()).toEqual(before);
     expect(await reserves()).toEqual([]);
     expect(await db.outboxJob.count()).toBe(0);
@@ -159,7 +160,7 @@ describe.skipIf(process.env.CHARACTER_SWITCH_INTEGRATION !== '1')('character swi
     const before = await signup();
     const response = await save({ characterId: 'main', hr: 1, sr: 2 });
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ characterId: 'main', hr: 1, sr: 2, removed: [] });
+    expect(await response.json()).toEqual({ characterId: 'main', picks: [1, 2], removed: [] });
     expect(await signup()).toEqual(before);
     expect(await db.outboxJob.count()).toBe(0);
   });

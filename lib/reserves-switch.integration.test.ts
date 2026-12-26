@@ -97,7 +97,7 @@ describe.skipIf(process.env.RESERVES_SWITCH_INTEGRATION !== '1')('the per-raid r
     const window = (await (await get()).json()) as ReserveWindowData;
     expect(window.reservesAllowed).toBe(true);
     expect(window.reserves).toHaveLength(2);
-    expect(window.targets.find((t) => t.self)?.current).toEqual({ characterId: 'member-main', hr: 1, sr: 2 });
+    expect(window.targets.find((t) => t.self)?.current).toEqual({ characterId: 'member-main', picks: [1, 2] });
     expect((await put({ characterId: 'member-main', hr: 3, sr: 2 })).status).toBe(200);
     as('officer');
     expect((await put({ characterId: 'member-main', hr: 1, sr: 3, forUserId: 'member' })).status).toBe(200);
@@ -113,7 +113,7 @@ describe.skipIf(process.env.RESERVES_SWITCH_INTEGRATION !== '1')('the per-raid r
     expect(window.reservesAllowed).toBe(false);
     expect(window.reserves).toEqual([]);
     expect(window.targets.length).toBeGreaterThan(0);
-    for (const t of window.targets) expect(t.current).toMatchObject({ hr: null, sr: null });
+    for (const t of window.targets) expect(t.current).toMatchObject({ picks: [] });
   });
 
   it.each([
@@ -144,7 +144,7 @@ describe.skipIf(process.env.RESERVES_SWITCH_INTEGRATION !== '1')('the per-raid r
     await setReservesAllowed('raid', false);
     expect(await loadActiveReserves('raid')).toEqual([]);
     const { targets, trialClear } = await loadReserveTargets('raid', 'd-officer', true);
-    expect(targets.find((t) => t.userId === 'member')?.current).toEqual({ characterId: 'member-main', hr: null, sr: null });
+    expect(targets.find((t) => t.userId === 'member')?.current).toEqual({ characterId: 'member-main', picks: [] });
     expect(trialClear).toBeNull();
     expect(Object.keys((await loadLootTable('tier', { allowEmpty: true }))!.items).map(Number)).toEqual([1, 2, 3]);
     expect(await unlockedHolders(db, 'tier', 1, new Date('2099-05-01'))).toEqual([]);
