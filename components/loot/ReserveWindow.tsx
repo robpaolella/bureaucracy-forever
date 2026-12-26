@@ -104,7 +104,7 @@ export function ReserveWindow({ open, onClose, raid, data, targetId, confirm, no
     const originalCharacter = draftFor(targets, count, target.userId)!.characterId;
     const switchAfterClear = cleared && draft.characterId !== originalCharacter;
     // Saved picks that only the character preview hid (the member did not empty them) go with a committed switch and stay if it is refused or kept.
-    // With nothing else removed, the switch answer is the whole save; with explicit removals those are written first, keeping the hidden picks.
+    // With nothing else removed, the switch answer is the whole save; with explicit removals only those slots are removed (by number, from what is stored then), and the switch follows.
     const hidden = target.current.slots.flatMap((item, i) => (item !== null && !draft.emptied.includes(i) ? [{ item, slot: i }] : []));
     const removedByMember = draft.emptied.some((i) => target.current.slots[i] != null);
     const switchOnly = switchAfterClear && !picksSaved && hidden.length > 0 && !removedByMember;
@@ -119,10 +119,10 @@ export function ReserveWindow({ open, onClose, raid, data, targetId, confirm, no
         setDraft({ ...draft, characterId: originalCharacter });
         router.refresh();
       }
-      setError(picksCleared ? RESERVES.switchFailed(reason) : reason);
+      setError(picksCleared ? (keepHidden ? RESERVES.removalSwitchFailed(reason) : RESERVES.switchFailed(reason)) : reason);
     };
     const done = (removed: RemovedReserve[]) => {
-      notify({ tone: 'ok', title: cleared ? RESERVES.cleared : target.self ? RESERVES.saved : RESERVES.savedFor(target.name),
+      notify({ tone: 'ok', title: cleared && !keepHidden ? RESERVES.cleared : target.self ? RESERVES.saved : RESERVES.savedFor(target.name),
         detail: removed.length ? removed.map((r) => RESERVES.removed(r.kind, r.itemName, r.reason)).join(' ') : undefined });
       onClose();
       router.refresh();
@@ -155,7 +155,7 @@ export function ReserveWindow({ open, onClose, raid, data, targetId, confirm, no
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'same-origin',
-          body: JSON.stringify({ ...(keepHidden ? { characterId: originalCharacter, picks: hidden.map((h) => h.item), slots: hidden.map((h) => h.slot) } : { characterId: draft.characterId, picks, slots }), forUserId: target.self ? undefined : target.userId, ...(confirmed && { confirm: true }) }),
+          body: JSON.stringify({ ...(keepHidden ? { characterId: originalCharacter, removeSlots: draft.emptied.filter((i) => target.current.slots[i] != null) } : { characterId: draft.characterId, picks, slots }), forUserId: target.self ? undefined : target.userId, ...(confirmed && { confirm: true }) }),
         });
         const result = (await res.json().catch(() => null)) as { error?: string; needsConfirm?: boolean; removed?: RemovedReserve[] } | null;
         if (!res.ok) {
@@ -193,7 +193,7 @@ export function ReserveWindow({ open, onClose, raid, data, targetId, confirm, no
     } catch {
       if (picksCleared) {
         router.refresh();
-        setError(RESERVES.switchUnconfirmed);
+        setError(keepHidden ? RESERVES.removalSwitchUnconfirmed : RESERVES.switchUnconfirmed);
       } else setError(SAVE_FAILED);
     } finally {
       setBusy(false);

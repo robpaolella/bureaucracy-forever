@@ -552,6 +552,26 @@ describe.skipIf(process.env.RESERVE_PAIR_INTEGRATION !== '1')('per-raid reserve 
     expect(await stored()).toEqual([]);
   });
 
+  it('removing one slot by number leaves a pick saved in another slot since the window opened', async () => {
+    await seed({ count: 3 });
+    await db.signup.updateMany({ where: { userId: 'ana' }, data: { characterId: 'ana-alt' } });
+    await db.lootReserveSetting.create({ data: { templateId: 'tier', itemId: 3, blocked: true } });
+    await db.reserve.createMany({ data: [
+      { raidId: 'night1', userId: 'ana', characterId: 'ana-main', itemId: 1, kind: 'HR' },
+      { raidId: 'night1', userId: 'ana', characterId: 'ana-main', itemId: 3, kind: 'SR' },
+      // Saved by an officer after the member's window opened.
+      { raidId: 'night1', userId: 'ana', characterId: 'ana-main', itemId: 5, kind: 'SLOT_3' },
+    ] });
+    const stored = () => db.reserve.findMany({ where: { raidId: 'night1', userId: 'ana' }, select: { itemId: true, kind: true }, orderBy: { kind: 'asc' } });
+    expect((await put('night2', { characterId: 'ana-alt', removeSlots: [0] })).status).toBe(200);
+    expect(await stored()).toEqual([{ itemId: 3, kind: 'SR' }, { itemId: 5, kind: 'SLOT_3' }]);
+    // The request is a removal only: mixing it with picks is refused and changes nothing.
+    for (const bad of [{ removeSlots: [0], picks: [1] }, { removeSlots: [9] }, { removeSlots: [1, 1] }, { removeSlots: 'x' }]) {
+      expect((await put('night2', { characterId: 'ana-alt', ...bad })).status).toBe(400);
+    }
+    expect(await stored()).toEqual([{ itemId: 3, kind: 'SR' }, { itemId: 5, kind: 'SLOT_3' }]);
+  });
+
   it('one reminder covers a pair: a member on both nights and one on night two alone are each named once', async () => {
     await seed({ count: 2 });
     await db.signup.create({ data: { raidId: 'night2', userId: 'cy', characterId: 'cy-main', response: 'ACCEPT', source: 'WEB' } });

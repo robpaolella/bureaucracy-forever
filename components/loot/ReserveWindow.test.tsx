@@ -113,12 +113,19 @@ describe('ReserveWindow character choice', () => {
       expect(urls()).toEqual(['/api/raids/raid/signup/character', '/api/raids/raid/signup/character', '/api/raids/raid/signup/character']);
       expect(body(2)).toEqual({ characterId: 'third', confirm: true });
     });
-    it('with an explicit removal too, only that removal is written, keeping the hidden pick, and the switch follows', async () => {
+    it('with an explicit removal too, only that slot is removed, by number, and the switch follows', async () => {
       const data = blocked(); data.targets[0].current = { characterId: 'alt', savedCharacterId: 'main', picks: [1, 7], slots: [1, 7] };
       await render(data); await click('Clear first'); await choose('third'); fetcher.mockResolvedValue(response()); await save();
       expect(urls()).toEqual(['/api/raids/raid/reserves', '/api/raids/raid/signup/character']);
-      expect(body(0)).toEqual({ characterId: 'alt', picks: [7], slots: [1] });
+      expect(body(0)).toEqual({ characterId: 'alt', removeSlots: [0] });
       expect(body(1)).toEqual({ characterId: 'third' });
+    });
+    it('a refused switch after the removal says the removal is saved, not that everything was cleared', async () => {
+      const data = blocked(); data.targets[0].current = { characterId: 'alt', savedCharacterId: 'main', picks: [1, 7], slots: [1, 7] };
+      await render(data); await click('Clear first'); await choose('third');
+      fetcher.mockResolvedValueOnce(response()).mockResolvedValueOnce(response(409, { error: 'Sign-ups are locked.' })); await save();
+      expect(host.querySelector('[role="alert"]')?.textContent).toContain('Your removal is saved. Character not changed. Sign-ups are locked.');
+      expect(host.textContent).not.toContain('Reserves cleared');
     });
     it('a pick the member emptied on purpose is cleared first, then the switch follows, as before', async () => {
       await render(blocked()); await click('Clear second'); await choose('third'); fetcher.mockResolvedValue(response()); await save();

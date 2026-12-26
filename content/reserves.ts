@@ -97,6 +97,9 @@ export const RESERVES = {
   savedFor: (name: string) => `Saved ${name}'s reserves`,
   cleared: 'Reserves cleared',
   switchFailed: (reason: string) => `Reserves cleared. Character not changed. ${reason}`,
+  /** The member removed some picks and switched character: the removal is saved, the other picks were left alone. */
+  removalSwitchFailed: (reason: string) => `Your removal is saved. Character not changed. ${reason}`,
+  removalSwitchUnconfirmed: "Your removal is saved. Couldn't confirm the character change. Reload the page to check before trying again.",
   switchUnconfirmed: "Reserves cleared. Couldn't confirm the character change. Reload the page to check before trying again.",
   removed: (_kind: string, item: string, reason: string) => `Removed reserve on ${item}: ${reason}`,
   sameItem: REASONS.sameItem,
