@@ -104,7 +104,7 @@ export function ReserveWindow({ open, onClose, raid, data, targetId, confirm, no
     const originalCharacter = draftFor(targets, count, target.userId)!.characterId;
     const switchAfterClear = cleared && draft.characterId !== originalCharacter;
     // Saved picks that only the character preview hid (the member did not empty them) go with a committed switch and stay if it is refused or kept.
-    // With nothing else removed, the switch answer is the whole save; with explicit removals only those slots are removed (by number, from what is stored then), and the switch follows.
+    // With nothing else removed, the switch answer is the whole save; with explicit removals only those picks are removed (the item at its shown number, matched against what is stored then), and the switch follows.
     const hidden = target.current.slots.flatMap((item, i) => (item !== null && !draft.emptied.includes(i) ? [{ item, slot: i }] : []));
     const removedByMember = draft.emptied.some((i) => target.current.slots[i] != null);
     const switchOnly = switchAfterClear && !picksSaved && hidden.length > 0 && !removedByMember;

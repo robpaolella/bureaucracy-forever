@@ -50,7 +50,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
  * raid, up to its count. On a shared pair the picks are the pair's, stored on its first night
  * (lib/reserve-pair.ts), so a save from either night's page writes the same rows. Body
  * `{ characterId, picks: number[], slots?: number[], forUserId?, confirm? }` (`slots` is the optional zero-based Reserve number of each pick, same length, distinct and under the raid's count, so a pick chosen as Reserve 2 stays Reserve 2; without it picks fill the lowest free numbers; `hr` and `sr`, two item ids or null,
- * still work as a two-item list). `{ characterId, remove: [{ slot, itemId }], forUserId? }` instead of picks deletes only the row holding that item in that zero-based slot, as stored now, and leaves every other row (and a newer item in that slot) alone; a member's own switch that gives up their slot is refused with 409 `{ error: <warning>, needsConfirm: true }` until `confirm: true` (SYNC-SPEC §7, Go-ahead); `forUserId` is an
+ * still work as a two-item list). `{ characterId, remove: [{ slot, itemId }], forUserId? }` instead of picks deletes only the row holding that item under that zero-based Reserve number as shown now (a pick saved past a lowered count is shown in a free number), and never deletes another row or a newer item in that number; a click that matches nothing writes nothing, and a successful one may only pin a surviving displaced pick to its shown number by updating its stored kind; a member's own switch that gives up their slot is refused with 409 `{ error: <warning>, needsConfirm: true }` until `confirm: true` (SYNC-SPEC §7, Go-ahead); `forUserId` is an
  * officer setting someone else's, which also works after the reserve lock
  * (lib/loot-rules.ts decideReserve). The unique indexes on Reserve back the rules up. A raid with
  * reserves switched off refuses every save, read under the tier lock its setter also takes.
@@ -64,7 +64,7 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
   const body = ((await jsonBody(request)) ?? {}) as Record<string, unknown>;
   const characterId = typeof body.characterId === 'string' ? body.characterId : '';
   let picks: number[] | undefined;
-  // `remove` names the exact rows to delete, each as the zero-based slot and the item the member clicked, matched against the rows stored now
+  // `remove` names the exact rows to delete, each as the zero-based slot and the item the member clicked, matched against the numbers the rows are shown under now
   // (under the lock): a row that changed since is left alone and every other row keeps its identity.
   const removeOk = Array.isArray(body.remove) && body.remove.length <= RESERVE_COUNT_MAX && body.remove.every((v) => !!v && typeof v === 'object'
     && Number.isInteger((v as { slot?: unknown }).slot) && (v as { slot: number }).slot >= 0 && (v as { slot: number }).slot < RESERVE_COUNT_MAX && Number.isSafeInteger((v as { itemId?: unknown }).itemId))
@@ -148,14 +148,14 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
       const shown = reserveSlots(existing, pair.reserveCount);
       const shownKind = (r: { itemId: number }) => RESERVE_KINDS[shown.indexOf(r.itemId)];
       if (remove) {
-        // Only the clicked item in the number it is shown under goes; a newer item in that number, and every other row, stays untouched.
+        // Only the clicked item in the number it is shown under goes; a newer item in that number is never deleted, and no other row is deleted.
         const gone = existing.filter((r) => remove.some((x) => x.itemId === r.itemId && shown[x.slot] === r.itemId));
         if (gone.length) await tx.reserve.deleteMany({ where: { id: { in: gone.map((r) => r.id) } } });
         // A pick saved past a lowered count stays under the number it was shown, as the same row, so a removal above it does not renumber it; a click that removed nothing writes nothing.
         if (gone.length) for (const r of existing) if (!gone.includes(r) && r.kind !== shownKind(r)) await tx.reserve.update({ where: { id: r.id }, data: { kind: shownKind(r), updatedAt: r.updatedAt } });
         return { removed, left: existing.filter((r) => !gone.includes(r)).map((r) => r.itemId) };
       }
-      // Rows that stay as they are keep their identity, setter, timestamp and slot number, so a save that changes one pick leaves the others
+      // Rows that stay as they are keep their identity, setter and timestamp (a pick saved past a lowered count only has its stored number pinned to the one it is shown under), so a save that changes one pick leaves the others
       // under the numbers they had; a blocked item's row stays even past the count, as no new reserve may take it.
       if (wantSlots && wantSlots.some((n) => n >= pair.reserveCount)) throw new ReserveRefusal(400, 'Pick a character and items.');
       // A blocked item is allowed only as the row it was saved as, so an explicit move to another number is refused before any write.
