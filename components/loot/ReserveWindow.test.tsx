@@ -16,7 +16,7 @@ vi.mock('./ReservePicker', () => ({ ReservePicker: ({ onChange }: { onChange: (s
 </> }));
 const raid = { id: 'raid', name: 'Molten Core', startsAt: '2030-01-01T20:00:00Z' };
 const fixture = (): ReserveWindowData => ({
-  table: { bosses: [], blocked: [], items: {} }, reserves: [], lockAt: raid.startsAt, locked: false, cancelled: false, reservesAllowed: true, pair: { count: 2, nights: null, followUp: false, firstCancelled: false, activeNight: null, lockGap: 120, older: null },
+  table: { bosses: [], blocked: [], items: {} }, reserves: [], lockAt: raid.startsAt, locked: false, cancelled: false, reservesAllowed: true, pair: { count: 2, nights: null, followUp: false, firstNight: null, firstCancelled: false, activeNight: null, lockGap: 120, older: null },
   targets: [{ userId: 'member', name: 'Redtape', self: true, blockedHr: {},
     characters: [{ id: 'main', name: 'Redtape', wowClass: 'warrior', isMain: true }, { id: 'alt', name: 'Triplicate', wowClass: 'mage', isMain: false }],
     current: { characterId: 'main', savedCharacterId: 'main', picks: [1, 2], slots: [1, 2] } }],
@@ -40,6 +40,14 @@ const save = async () => act(async () => { host.querySelector('form')!.dispatchE
 const body = (index: number) => JSON.parse(fetcher.mock.calls[index][1].body);
 
 describe('ReserveWindow character choice', () => {
+  // Design 891, picker-followup: the follow-up night's picker says the reserves are the first night's.
+  it('says on the follow-up night that the reserves are the first night\'s, and not on the first night or once it is cancelled', async () => {
+    const note = 'You are on the follow-up night. These are the same reserves you see on Tuesday, Dec 15.';
+    const data = fixture(); data.pair = { ...data.pair, nights: 'Tuesday, Dec 15 and Thursday, Dec 17', followUp: true, firstNight: 'Tuesday, Dec 15' };
+    await render(data); expect(host.textContent).toContain(note);
+    data.pair = { ...data.pair, followUp: false, firstNight: null }; await render(data); expect(host.textContent).not.toContain('You are on the follow-up night');
+    data.pair = { ...data.pair, followUp: true, firstNight: 'Tuesday, Dec 15', firstCancelled: true }; await render(data); expect(host.textContent).not.toContain('You are on the follow-up night');
+  });
   it('labels alts Which character?, defaults to the brought character, and preserves main-only markup', async () => {
     const data = fixture(); data.targets[0].current.characterId = 'alt'; await render(data);
     expect(host.textContent).toContain('Which character?'); expect(select().value).toBe('alt');

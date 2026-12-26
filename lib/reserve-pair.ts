@@ -86,6 +86,8 @@ export type ReservePairInfo = {
   nights: string | null;
   /** This is the follow-up night of a shared pair. */
   followUp: boolean;
+  /** The first night's date on its follow-up night, whose picker says the reserves are the first night's; null elsewhere. */
+  firstNight: string | null;
   /** The first night is cancelled: the lock moved to the follow-up and picks count for it alone. */
   firstCancelled: boolean;
   /** The night the lock counts from, once the first night is cancelled; null otherwise. */
@@ -102,6 +104,7 @@ export function pairInfo(pair: ReservePair): ReservePairInfo {
     count: pair.reserveCount,
     nights: pair.shared ? `${raidDate(first.startsAt.toISOString())} and ${raidDate(second.startsAt.toISOString())}` : null,
     followUp: pair.shared && pair.raidId !== first.id,
+    firstNight: pair.shared && pair.raidId !== first.id ? raidDate(first.startsAt.toISOString()) : null,
     firstCancelled: pair.shared && first.cancelledAt !== null && second.cancelledAt === null,
     activeNight: pair.shared && first.cancelledAt !== null && second.cancelledAt === null ? raidDate(second.startsAt.toISOString()) : null,
     lockGap: reserveLockMinutes(),

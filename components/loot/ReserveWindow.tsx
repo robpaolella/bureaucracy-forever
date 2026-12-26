@@ -230,6 +230,7 @@ export function ReserveWindow({ open, onClose, raid, data, targetId, confirm, no
         <div className="flex flex-col gap-1.5 text-[13px] leading-normal text-fg-2">
           <p>{raid.name} · {raidDate(raid.startsAt)}</p>
           <p>{RESERVES.windowLede(count, pair.firstCancelled ? null : pair.nights)} <LocalTime startsAt={lockAt} durationMin={0} className="whitespace-nowrap text-[13px]" />{RESERVES.ledeTail(pair.followUp && pair.nights !== null && !pair.firstCancelled, pair.lockGap)}</p>
+          {pair.firstNight && !pair.firstCancelled && <p className="rounded-md border border-teal-dim bg-teal-wash px-3 py-2 text-fg-1">{RESERVES.followUpNote(pair.firstNight)}</p>}
         </div>
       }
       actions={<>

@@ -7,12 +7,12 @@ import { ToastHost } from '@/components/ui/ToastHost';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 
-const oneReserve = { count: 1, nights: null, followUp: false, firstCancelled: false, activeNight: null, lockGap: 120, older: null };
+const oneReserve = { count: 1, nights: null, followUp: false, firstNight: null, firstCancelled: false, activeNight: null, lockGap: 120, older: null };
 const props: ComponentProps<typeof Reserves> = {
   raid: { id: 'r1', name: "Onyxia's Lair", startsAt: '2030-01-01T02:00:00Z' },
   table: { bosses: [{ id: 'boss', name: 'Onyxia', isTrash: false, itemIds: [100] }], items: { 100: { id: 100, name: 'Deathbringer', quality: 4, icon: '', tooltipHtml: '' } }, blocked: [] },
   reserves: [], lockAt: '2030-01-01T00:00:00Z', locked: false, cancelled: false, officer: false,
-  pair: { count: 2, nights: null, followUp: false, firstCancelled: false, activeNight: null, lockGap: 120, older: null },
+  pair: { count: 2, nights: null, followUp: false, firstNight: null, firstCancelled: false, activeNight: null, lockGap: 120, older: null },
   targets: [{ userId: 'u1', name: 'redtape', self: true, characters: [{ id: 'c1', name: 'Redtape', wowClass: 'warrior', isMain: true }], current: { characterId: 'c1', savedCharacterId: 'c1', picks: [], slots: [null, null] }, blockedHr: { c1: [100] } }],
   reason: null,
 };
