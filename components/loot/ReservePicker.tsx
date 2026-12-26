@@ -118,7 +118,7 @@ export function ReservePicker({ table, holders, mark, won, picks, forName, onCha
         {picks.map((itemId, index) => {
           const item = itemId === null ? null : table.items[itemId];
           return (
-            <div key={index} className="flex min-w-0 items-stretch gap-2">
+            <div key={index} className="flex min-w-0 flex-col gap-1 sm:flex-row sm:items-stretch sm:gap-2">
             <button type="button" role="radio" aria-checked={slot === index} tabIndex={slot === index ? 0 : -1}
               ref={(button) => { slotButtons.current[index] = button; }}
               onClick={() => setSlot(index)}
@@ -138,7 +138,7 @@ export function ReservePicker({ table, holders, mark, won, picks, forName, onCha
                 : <span className="flex min-h-7 flex-1 items-center text-sm text-fg-muted">{RESERVES.notPicked}</span>}
               {slot === index && <span className="text-label font-semibold uppercase tracking-[0.12em] text-teal">{RESERVES.choosing}</span>}
             </button>
-            {item && <Button variant="ghost" className="shrink-0" aria-label={`${RESERVES.remove} ${RESERVES.slot(index)}`} onClick={() => { onChange(index, null); setSlot(index); }}>{RESERVES.remove}</Button>}
+            {item && <Button variant="ghost" className="shrink-0 self-end sm:self-auto" aria-label={`${RESERVES.remove} ${RESERVES.slot(index)}`} onClick={() => { onChange(index, null); setSlot(index); }}>{RESERVES.remove}</Button>}
             </div>
           );
         })}
