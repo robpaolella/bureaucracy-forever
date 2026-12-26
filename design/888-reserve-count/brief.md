@@ -37,7 +37,7 @@ One theme (`default`, dark), 390 and 1440 wide, sample data only (Onyxia-style t
 | edit-lower-refused | Count lowered below what members hold | Refusal naming the members; nothing saved |
 | edit-older | Officer edits a pair scheduled before this change | Notice that each night keeps its own reserves; count is per night |
 | series-form | Officer schedules a series | Count copied to each raid; raids already scheduled keep theirs |
-| picker-1, picker-2, picker-3, picker-5 | Member's picker at each count | That many equal slots; the fourth pick on a 3-count raid is refused with "This raid allows 3 reserves." |
+| picker-1, picker-2, picker-3, picker-5 | Member's picker at each count | That many equal rows (a full-width list, so no count leaves a lone card on a second row); the fourth pick on a 3-count raid is refused with "This raid allows 3 reserves." |
 | picker-followup | Member opens the picker from the follow-up night | Says the picks count on both nights and names the first night's lock |
 | section-night1, section-followup | Raid page for each night | The same three picks, tagged "both nights" |
 | locked-followup | After the first night's lock, viewing the follow-up | Message names the first night's lock |

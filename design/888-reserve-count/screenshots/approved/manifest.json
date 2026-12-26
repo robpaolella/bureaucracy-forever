@@ -58,7 +58,7 @@
       "width": 390,
       "height": 844,
       "pixelWidth": 390,
-      "pixelHeight": 1230
+      "pixelHeight": 1204
     },
     {
       "image": "approved-picker-2-default-390.png",
@@ -68,7 +68,7 @@
       "width": 390,
       "height": 844,
       "pixelWidth": 390,
-      "pixelHeight": 1267
+      "pixelHeight": 1286
     },
     {
       "image": "approved-picker-3-default-390.png",
@@ -78,7 +78,7 @@
       "width": 390,
       "height": 844,
       "pixelWidth": 390,
-      "pixelHeight": 1355
+      "pixelHeight": 1348
     },
     {
       "image": "approved-picker-5-default-390.png",
@@ -88,7 +88,7 @@
       "width": 390,
       "height": 844,
       "pixelWidth": 390,
-      "pixelHeight": 1461
+      "pixelHeight": 1470
     },
     {
       "image": "approved-picker-followup-default-390.png",
@@ -98,7 +98,7 @@
       "width": 390,
       "height": 844,
       "pixelWidth": 390,
-      "pixelHeight": 1486
+      "pixelHeight": 1463
     },
     {
       "image": "approved-section-night1-default-390.png",
@@ -248,7 +248,7 @@
       "width": 1440,
       "height": 900,
       "pixelWidth": 1440,
-      "pixelHeight": 1207
+      "pixelHeight": 1181
     },
     {
       "image": "approved-picker-2-default-1440.png",
@@ -258,7 +258,7 @@
       "width": 1440,
       "height": 900,
       "pixelWidth": 1440,
-      "pixelHeight": 1244
+      "pixelHeight": 1262
     },
     {
       "image": "approved-picker-3-default-1440.png",
@@ -268,7 +268,7 @@
       "width": 1440,
       "height": 900,
       "pixelWidth": 1440,
-      "pixelHeight": 1244
+      "pixelHeight": 1324
     },
     {
       "image": "approved-picker-5-default-1440.png",
@@ -278,7 +278,7 @@
       "width": 1440,
       "height": 900,
       "pixelWidth": 1440,
-      "pixelHeight": 1332
+      "pixelHeight": 1446
     },
     {
       "image": "approved-picker-followup-default-1440.png",
@@ -288,7 +288,7 @@
       "width": 1440,
       "height": 900,
       "pixelWidth": 1440,
-      "pixelHeight": 1297
+      "pixelHeight": 1379
     },
     {
       "image": "approved-section-night1-default-1440.png",

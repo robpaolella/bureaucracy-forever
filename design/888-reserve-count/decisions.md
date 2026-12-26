@@ -24,6 +24,7 @@
 | G | Lowering refusal lists up to four names then "and N more". | Keeps the message short; officers see the full list by member. |
 | H | If night 1 is cancelled, the lock moves to night 2 and picks count for night 2 only. | Plan spec: lock follows the first night that isn't cancelled. |
 | I | Older pairs show a notice on both nights and the officer's Edit raid; the count there is per night. | The older-pairs answer needs a visible signal so members aren't surprised. |
+| J | Reserve slots are a vertical list of full-width rows (Reserve 1 to N, item, Remove), not a grid of cards. | A grid left a lone card on its own row at 5 (and at 3 on phones). Rows look the same at every count and keep 44px touch targets. Robert's feedback on revision 1. |
 
 ## Bot words
 Reminder: "You haven't picked all your loot reserves for **{title}**." For a pair whose other night is on, the title is followed by "on **Tuesday, Dec 15** and **Thursday, Dec 17**" and "Your picks count on both nights." One reminder per member per pair. Removed reserve: "Removed your reserve on **{item}**: {reason}." Words never give a count and never say hard or soft.
