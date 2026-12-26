@@ -153,14 +153,16 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
       // Rows that stay as they are keep their identity, setter, timestamp and slot number, so a save that changes one pick leaves the others
       // under the numbers they had; a blocked item's row stays even past the count, as no new reserve may take it.
       if (wantSlots && wantSlots.some((n) => n >= pair.reserveCount)) throw new ReserveRefusal(400, 'Pick a character and items.');
+      // A row saved past a lowered count is shown in the first free number (reserveSlots), so the number the picker sends for it is not a move.
+      const pastCount = (kind: (typeof RESERVE_KINDS)[number]) => RESERVE_KINDS.indexOf(kind) >= pair.reserveCount;
       // A blocked item is allowed only as the row it was saved as, so an explicit move to another number is refused before any write.
       const grandfathered = switchedNow ? existing.filter((r) => r.characterId === characterId) : existing;
-      if (wantSlots && wantPicks.some((id, i) => blocked.has(id) && grandfathered.some((r) => r.itemId === id && r.kind !== RESERVE_KINDS[wantSlots[i]]))) {
+      if (wantSlots && wantPicks.some((id, i) => blocked.has(id) && grandfathered.some((r) => r.itemId === id && r.kind !== RESERVE_KINDS[wantSlots[i]] && !pastCount(r.kind)))) {
         throw new ReserveRefusal(409, 'A blocked item can stay only in the reserve it was saved in.');
       }
       const slotOf = new Map(wantPicks.map((id, i) => [id, wantSlots ? RESERVE_KINDS[wantSlots[i]] : undefined] as const));
       const kept = existing.filter((r) => (r.characterId === characterId || (!switchedNow && blocked.has(r.itemId))) && wantPicks.includes(r.itemId) && (blocked.has(r.itemId) || RESERVE_KINDS.indexOf(r.kind) < pair.reserveCount)
-        && (slotOf.get(r.itemId) === undefined || slotOf.get(r.itemId) === r.kind));
+        && (slotOf.get(r.itemId) === undefined || slotOf.get(r.itemId) === r.kind || pastCount(r.kind)));
       await tx.reserve.deleteMany({ where: { raidId: pair.homeId, userId: target.id, ...(kept.length ? { id: { notIn: kept.map((r) => r.id) } } : {}) } });
       const fresh = wantPicks.filter((id) => !kept.some((k) => k.itemId === id));
       // A pick moved to another character keeps its old number when that is still free, the rest take the lowest free ones.

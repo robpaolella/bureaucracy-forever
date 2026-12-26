@@ -533,6 +533,19 @@ describe.skipIf(process.env.RESERVE_PAIR_INTEGRATION !== '1')('per-raid reserve 
     expect(await db.reserve.count({ where: { raidId: 'night1', userId: 'ana', itemId: 3 } })).toBe(0);
   });
 
+  it('a blocked pick saved past a lowered count is shown in Reserve 1 and saves unchanged, and another pick can join it', async () => {
+    await seed({ count: 3 });
+    await db.lootReserveSetting.create({ data: { templateId: 'tier', itemId: 3, blocked: true } });
+    await db.reserve.create({ data: { raidId: 'night1', userId: 'ana', characterId: 'ana-main', itemId: 3, kind: 'SLOT_3' } });
+    await db.raid.updateMany({ where: { id: { in: ['night1', 'night2'] } }, data: { reserveCount: 2 } });
+    const window = (await (await get('night1')).json()) as ReserveWindowData;
+    expect(window.targets.find((t) => t.self)?.current.slots).toEqual([3, null]);
+    expect((await put('night1', { characterId: 'ana-main', picks: [3], slots: [0] })).status).toBe(200);
+    expect((await put('night1', { characterId: 'ana-main', picks: [3, 1], slots: [0, 1] })).status).toBe(200);
+    expect(await db.reserve.findMany({ where: { raidId: 'night1', userId: 'ana' }, select: { itemId: true, kind: true }, orderBy: { itemId: 'asc' } }))
+      .toEqual([{ itemId: 1, kind: 'SR' }, { itemId: 3, kind: 'SLOT_3' }]);
+  });
+
   it('switching away from a character while the blocked pick is the only pick: a refused switch leaves the row, a committed one removes it', async () => {
     await seed({ count: 3 });
     await db.signup.updateMany({ where: { userId: 'ana' }, data: { characterId: 'ana-alt' } });
