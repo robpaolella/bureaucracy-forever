@@ -1,0 +1,36 @@
+{
+  "design_issue": 891,
+  "covers": [],
+  "revises": [
+    118,
+    809
+  ],
+  "revision": 1,
+  "versions": {
+    "approved": "index.html"
+  },
+  "states": [
+    "schedule-form",
+    "edit-pair",
+    "edit-lower-refused",
+    "edit-older",
+    "series-form",
+    "picker-1",
+    "picker-2",
+    "picker-3",
+    "picker-5",
+    "picker-followup",
+    "section-night1",
+    "section-followup",
+    "locked-followup",
+    "locked-officer",
+    "first-cancelled",
+    "late-joiner",
+    "officer-list",
+    "older-pair",
+    "bot-reminder"
+  ],
+  "themes": [
+    "default"
+  ]
+}
