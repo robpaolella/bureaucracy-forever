@@ -151,8 +151,8 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
         // Only the clicked item in the number it is shown under goes; a newer item in that number, and every other row, stays untouched.
         const gone = existing.filter((r) => remove.some((x) => x.itemId === r.itemId && shown[x.slot] === r.itemId));
         if (gone.length) await tx.reserve.deleteMany({ where: { id: { in: gone.map((r) => r.id) } } });
-        // A pick saved past a lowered count stays under the number it was shown, as the same row, so a removal above it does not renumber it.
-        for (const r of existing) if (!gone.includes(r) && r.kind !== shownKind(r)) await tx.reserve.update({ where: { id: r.id }, data: { kind: shownKind(r) } });
+        // A pick saved past a lowered count stays under the number it was shown, as the same row, so a removal above it does not renumber it; a click that removed nothing writes nothing.
+        if (gone.length) for (const r of existing) if (!gone.includes(r) && r.kind !== shownKind(r)) await tx.reserve.update({ where: { id: r.id }, data: { kind: shownKind(r), updatedAt: r.updatedAt } });
         return { removed, left: existing.filter((r) => !gone.includes(r)).map((r) => r.itemId) };
       }
       // Rows that stay as they are keep their identity, setter, timestamp and slot number, so a save that changes one pick leaves the others
@@ -168,7 +168,7 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
         && (slotOf.get(r.itemId) === undefined || slotOf.get(r.itemId) === shownKind(r)));
       await tx.reserve.deleteMany({ where: { raidId: pair.homeId, userId: target.id, ...(kept.length ? { id: { notIn: kept.map((r) => r.id) } } : {}) } });
       // A kept pick saved past a lowered count moves, as the same row, to the number it was shown under, so reopening shows it where it was saved.
-      for (const k of kept) if (slotOf.get(k.itemId) !== undefined && k.kind !== shownKind(k)) await tx.reserve.update({ where: { id: k.id }, data: { kind: shownKind(k) } });
+      for (const k of kept) if (slotOf.get(k.itemId) !== undefined && k.kind !== shownKind(k)) await tx.reserve.update({ where: { id: k.id }, data: { kind: shownKind(k), updatedAt: k.updatedAt } });
       const fresh = wantPicks.filter((id) => !kept.some((k) => k.itemId === id));
       // A pick moved to another character keeps its old number when that is still free, the rest take the lowest free ones.
       const taken = kept.map((k) => (slotOf.get(k.itemId) !== undefined ? shownKind(k) : k.kind));

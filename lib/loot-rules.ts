@@ -31,13 +31,15 @@ export function freeKinds(taken: readonly ReserveKind[], needed: number): Reserv
  */
 export function reserveSlots(rows: readonly { kind: ReserveKind; itemId: number }[], count: number): (number | null)[] {
   const slots: (number | null)[] = Array.from({ length: count }, () => null);
-  const spare: number[] = [];
+  const spare: { slot: number; itemId: number }[] = [];
   for (const r of rows) {
     const slot = RESERVE_KINDS.indexOf(r.kind);
     if (slot < count && slots[slot] === null) slots[slot] = r.itemId;
-    else spare.push(r.itemId);
+    else spare.push({ slot, itemId: r.itemId });
   }
-  for (const itemId of spare) {
+  // By stored number, so every reader of the same rows, whatever order it loaded them in, shows the same numbers.
+  spare.sort((x, y) => x.slot - y.slot);
+  for (const { itemId } of spare) {
     const free = slots.indexOf(null);
     if (free >= 0) slots[free] = itemId;
   }

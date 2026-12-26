@@ -565,6 +565,29 @@ describe.skipIf(process.env.RESERVE_PAIR_INTEGRATION !== '1')('per-raid reserve 
     expect((await stored()).map((r) => r.itemId)).toEqual([1, 3]);
   });
 
+  it('two picks saved past a lowered count show in their stored order on both nights, save unchanged, and a stale removal writes nothing', async () => {
+    await seed({ count: 5 });
+    await db.lootReserveSetting.createMany({ data: [{ templateId: 'tier', itemId: 3, blocked: true }, { templateId: 'tier', itemId: 1, blocked: true }] });
+    await db.reserve.create({ data: { raidId: 'night1', userId: 'ana', characterId: 'ana-main', itemId: 3, kind: 'SLOT_4' } });
+    await db.reserve.create({ data: { raidId: 'night1', userId: 'ana', characterId: 'ana-main', itemId: 1, kind: 'SLOT_5' } });
+    expect(await setReserveSettings('night1', { count: 2 })).toEqual({ ok: true });
+    const stored = () => db.reserve.findMany({ where: { raidId: 'night1', userId: 'ana' }, orderBy: { itemId: 'desc' } });
+    const before = await stored();
+    const shownSlots = async (night: string) => ((await (await get(night)).json()) as ReserveWindowData).targets.find((t) => t.self)?.current.slots;
+    // Item 3 was saved under the lower number though item 1 has the lower id.
+    expect(await shownSlots('night1')).toEqual([3, 1]);
+    expect(await shownSlots('night2')).toEqual([3, 1]);
+    const swapped = await put('night1', { characterId: 'ana-main', picks: [1, 3], slots: [0, 1] });
+    expect(swapped.status).toBe(409);
+    expect(await stored()).toEqual(before);
+    // A click naming an item that is not under the number it names removes nothing, and rewrites no survivor.
+    expect((await put('night2', { characterId: 'ana-main', remove: [{ slot: 0, itemId: 1 }] })).status).toBe(200);
+    expect(await stored()).toEqual(before);
+    // An unchanged save from the shown numbers keeps both rows, pins them to those numbers and leaves their timestamps.
+    expect((await put('night2', { characterId: 'ana-main', picks: [3, 1], slots: [0, 1] })).status).toBe(200);
+    expect(await stored()).toEqual([{ ...before[0], kind: 'HR' }, { ...before[1], kind: 'SR' }]);
+  });
+
   it('switching away from a character while the blocked pick is the only pick: a refused switch leaves the row, a committed one removes it', async () => {
     await seed({ count: 3 });
     await db.signup.updateMany({ where: { userId: 'ana' }, data: { characterId: 'ana-alt' } });

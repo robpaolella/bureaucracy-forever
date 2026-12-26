@@ -492,4 +492,9 @@ describe('reserveSlots', () => {
   it('moves a pick whose number is past a lowered count into the first free slot', () => {
     expect(reserveSlots([{ kind: 'SLOT_4', itemId: 4 }], 2)).toEqual([4, null]);
   });
+  it('orders picks past a lowered count by their stored number, whatever order the rows come in', () => {
+    const rows = [{ kind: 'SLOT_4' as const, itemId: 9 }, { kind: 'SLOT_5' as const, itemId: 2 }];
+    expect(reserveSlots(rows, 2)).toEqual([9, 2]);
+    expect(reserveSlots([...rows].reverse(), 2)).toEqual([9, 2]);
+  });
 });
