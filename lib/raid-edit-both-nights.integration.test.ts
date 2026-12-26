@@ -285,7 +285,8 @@ describe.skipIf(process.env.RAID_EDIT_BOTH_NIGHTS_INTEGRATION !== '1')('linked r
         expect(blocked).toBeGreaterThanOrEqual(1);
         await tx.raid.update({ where: { id: 'solo' }, data: { postedAt: new Date() } });
       }, { timeout: 20_000 });
-      await tick;
+      // Whatever the tick does, the edit is drained after the lock is released so it cannot run on into the next test.
+      try { await tick; } finally { await editing?.catch(() => undefined); }
       expect((await editing).status).toBe(200);
       expect((await raid('solo')).reserveCount).toBe(3);
     });

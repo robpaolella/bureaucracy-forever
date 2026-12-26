@@ -210,8 +210,9 @@ describe('draftPickFor', () => {
   it('keeps open items and drops ones this character already won', () => {
     expect(draftPickFor(1, 200, 'c2', rules)).toBe(200);
     expect(draftPickFor(1, 200, 'c2', { ...rules, won: [200] })).toBeNull();
-    expect(draftPickFor(0, 100, 'c1', { ...rules, won: [100] })).toBeNull();
-    expect(draftPickFor(0, null, 'c1', { ...rules, won: [100] })).toBeNull();
+    // The brought character's saved blocked row stays even when it also won the item: decideReserve allows the unchanged row.
+    expect(draftPickFor(0, 100, 'c1', { ...rules, won: [100] })).toBe(100);
+    expect(draftPickFor(0, null, 'c1', { ...rules, won: [100] })).toBe(100);
   });
 });
 

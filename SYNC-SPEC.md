@@ -957,7 +957,7 @@ Runs every 60 s, called by the bot. Each step is idempotent and bounded.
    conditionally set it and enqueue one `raid.reserves.remind` in the same transaction.
    Recipients are ACCEPT or TENTATIVE signups with a character on the roster (`ROSTER`;
    **changed (609)**, decision 23: before 609 regardless of standing, so stand-by gets none),
-   with fewer loot reserves than the raid allows (officer-placed picks count for their holder). A linked pair that shares reserves gets one reminder, queued from the first night that is not cancelled, and `remindReservesAt` is set on both nights. Compute ids at enqueue
+   with fewer loot reserves than the raid allows (officer-placed picks count for their holder). A linked pair that shares reserves gets one reminder, queued from the first night that is not cancelled, to the sign-ups of nights that are not cancelled (a member rostered only for a cancelled night is not named), and `remindReservesAt` is set on both nights. Compute ids at enqueue
    time. If nobody is owed, mark done without a job. Overlapping ticks cannot enqueue twice.
    Returned `reservesReminded` counts jobs enqueued, not empty evaluations.
 7. **Nudge (retired).** The old once-only nudge (PENDING > 24h → `application.nudge` without

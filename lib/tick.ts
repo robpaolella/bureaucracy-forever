@@ -287,7 +287,8 @@ export async function runTick(now = new Date()): Promise<TickCounts> {
         if (marked.count === 0) return false;
         const ids = pairRaidIds(pair);
         if (ids.length > 1) await tx.raid.updateMany({ where: { id: { in: ids }, remindReservesAt: null }, data: { remindReservesAt: now } });
-        const signups = await tx.signup.findMany({ where: { raidId: { in: ids } }, select: { userId: true, response: true, standing: true, user: { select: { discordId: true, rank: true, characters: { select: { id: true } } } } } });
+        // A cancelled night keeps its sign-ups, but its roster is not the one the reminder names.
+        const signups = await tx.signup.findMany({ where: { raidId: { in: pair.nights.filter((n) => n.cancelledAt === null).map((n) => n.id) } }, select: { userId: true, response: true, standing: true, user: { select: { discordId: true, rank: true, characters: { select: { id: true } } } } } });
         const reserves = await tx.reserve.findMany({ where: { raidId: pair.homeId }, select: { userId: true, kind: true } });
         const discordIds = reserveReminderRecipients(signups, reserves, pair.reserveCount);
         if (discordIds.length === 0) return false;

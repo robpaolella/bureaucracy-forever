@@ -132,17 +132,19 @@ export function pickUnavailable(itemId: number, ctx: { won: ReadonlySet<number>;
 }
 
 /**
- * A draft pick after the member switches to `characterId`. It is dropped if that character
- * already won it; a blocked item stays only as the pick it was saved as, for the character
- * it was saved with (what decideReserve keeps). Switching back to that character restores
- * such a pick to an empty slot, since it can't be chosen again.
+ * A draft pick after the member picks `characterId` in the window. A pick on a blocked item stays only for the character
+ * brought tonight (`saved.characterId`), since saving as that character commits no switch and decideReserve keeps the
+ * unchanged row even if that character also won the item; any other character is a real switch, which drops it. Other picks
+ * are dropped when the character already won the item. Returning to the brought character restores a dropped blocked
+ * pick to its slot, since it can't be chosen again.
  */
 export function draftPickFor(slot: number, draft: number | null, characterId: string, ctx: { won: readonly number[]; blocked: readonly number[]; saved: { characterId: string | null; /** Each pick under its slot number; empty slots are null. */ picks: readonly (number | null)[] } }): number | null {
   const saved = ctx.saved.characterId === characterId ? (ctx.saved.picks[slot] ?? null) : null;
-  const kept = saved !== null && ctx.blocked.includes(saved) && !ctx.won.includes(saved) ? saved : null;
+  const kept = saved !== null && ctx.blocked.includes(saved) ? saved : null;
   if (draft === null) return kept;
+  if (draft === kept) return draft;
   if (ctx.won.includes(draft)) return null;
-  return !ctx.blocked.includes(draft) || draft === kept ? draft : null;
+  return ctx.blocked.includes(draft) ? null : draft;
 }
 
 export type ReserveRaid = { cancelled: boolean; startsAt: Date; hasLootTable: boolean; /** Reserves per member, 1 to 5. */ reserveCount: number };

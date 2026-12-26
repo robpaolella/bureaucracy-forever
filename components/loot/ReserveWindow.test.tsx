@@ -84,11 +84,16 @@ describe('ReserveWindow character choice', () => {
       await render(blocked()); await choose('third'); await choose('alt'); fetcher.mockResolvedValue(response()); await save();
       expect(body(0)).toMatchObject({ characterId: 'alt', picks: [7], slots: [1] });
     });
-    it('sends no pick for a character actually switched to, and the saved character gets it back', async () => {
+    it('keeps the pick for the brought character even when it also won the item', async () => {
+      const data = blocked(); data.targets[0].blockedHr = { alt: [7] };
+      await render(data); await choose('third'); await choose('alt'); fetcher.mockResolvedValue(response()); await save();
+      expect(body(0)).toMatchObject({ characterId: 'alt', picks: [7], slots: [1] });
+    });
+    it('sends no pick for a character actually switched to, including the one the pick was saved with', async () => {
       await render(blocked()); await choose('third'); fetcher.mockResolvedValue(response()); await save();
       expect(body(0)).toMatchObject({ characterId: 'third', picks: [] });
-      await render(blocked(), false); await render(blocked()); expect(select().value).toBe('alt'); await choose('main'); expect(select().value).toBe('main'); await save();
-      expect(body(2)).toMatchObject({ characterId: 'main', picks: [7], slots: [1] });
+      await render(blocked(), false); await render(blocked()); await choose('main'); await save();
+      expect(body(2)).toMatchObject({ characterId: 'main', picks: [] });
     });
     it('does not bring back a pick the member emptied on purpose', async () => {
       await render(blocked()); await click('Clear second'); await choose('third'); await choose('alt'); fetcher.mockResolvedValue(response()); await save();

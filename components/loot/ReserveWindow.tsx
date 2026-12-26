@@ -179,11 +179,10 @@ export function ReserveWindow({ open, onClose, raid, data, targetId, confirm, no
 
   function chooseCharacter(characterId: string) {
     if (!draft || !target) return;
-    // Neither reserve may select an item this character already won through HR or SR,
-    // and a pick on a blocked item is kept only for the character it was saved with. Previewing is not switching:
-    // the character brought tonight keeps it too, since saving as that character commits no switch.
+    // Neither reserve may select an item this character already won through HR or SR. A blocked pick stays for the character
+    // brought tonight only: previewing is not switching, but a real switch drops it, even to the character it was saved with.
     const brought = draftFor(targets, count, target.userId)!.characterId;
-    const saved = { characterId: characterId === brought ? characterId : target.current.savedCharacterId, picks: target.current.slots };
+    const saved = { characterId: brought, picks: target.current.slots };
     const rules = { won: target.blockedHr[characterId] ?? [], blocked: table.blocked, saved };
     setDraft({ ...draft, characterId, picks: draft.picks.map((pick, slot) => (pick === null && draft.emptied.includes(slot) ? null : draftPickFor(slot, pick, characterId, rules))) });
   }

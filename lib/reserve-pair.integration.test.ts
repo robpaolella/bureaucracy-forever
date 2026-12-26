@@ -172,6 +172,27 @@ describe.skipIf(process.env.RESERVE_PAIR_INTEGRATION !== '1')('per-raid reserve 
     expect((await put('night2', { characterId: 'ana-main', picks: [1, 2] })).status).toBe(409);
   });
 
+  it('a loot council award on night one spends only the winner\'s pick on night two and does not count toward the character\'s win limit', async () => {
+    await seed();
+    await put('night1', { characterId: 'ana-main', picks: [1, 2, 3] });
+    as('bo');
+    await put('night1', { characterId: 'bo-main', picks: [1] });
+    as('officer');
+    const award = { type: 'award', id: 'aw-council-1', raid: 'night1', boss: 'boss', item: 1, char: 'ana Main', user: 'ana', method: 'LOOT_COUNCIL', roll: null, note: null, sender: 'officer Main' };
+    expect((await writeOperationBatch({ raidId: 'night1', operations: [op(award)], env: 'staging', officerId: 'officer', receivedAt: new Date(), via: 'helper' }))[0]).toMatchObject({ status: 'recorded' });
+    const { raidAwards, hrAwards } = await loadLootLogContext('night2');
+    // The council award is a received item on the raid, but not an HR/SR award, so the win limit is untouched.
+    expect((await db.lootAward.findMany({ select: { itemId: true, characterId: true, method: true } }))).toEqual([{ itemId: 1, characterId: 'ana-main', method: 'LOOT_COUNCIL' }]);
+    expect(raidAwards.map((a) => [a.itemId, a.userId])).toEqual([[1, 'ana']]);
+    expect(hrAwards).toEqual([]);
+    const holders = (await loadActiveReserves('night2')).map((r) => ({ userId: r.userId, characterId: r.characterId, itemId: r.itemId, kind: r.kind }));
+    expect(resolveDrop(1, holders, raidAwards, hrAwards)).toMatchObject({ mode: 'RESERVE', contenders: [{ userId: 'bo', itemId: 1 }] });
+    expect(resolveDrop(2, holders, raidAwards, hrAwards)).toMatchObject({ mode: 'RESERVE', contenders: [{ userId: 'ana', itemId: 2 }] });
+    expect(resolveDrop(3, holders, raidAwards, hrAwards)).toMatchObject({ mode: 'RESERVE', contenders: [{ userId: 'ana', itemId: 3 }] });
+    as('ana');
+    expect((await put('night2', { characterId: 'ana-main', picks: [1, 2, 3] })).status).toBe(200);
+  });
+
   it('locks both nights at once before night one, for members but not officers; cancelling night one moves the lock to night two', async () => {
     await seed();
     await db.raid.updateMany({ where: { id: 'night1' }, data: { startsAt: new Date(Date.now() + 60 * 60_000) } });
@@ -234,6 +255,43 @@ describe.skipIf(process.env.RESERVE_PAIR_INTEGRATION !== '1')('per-raid reserve 
     expect(jobs).toHaveLength(1);
     expect(jobs[0].payload).toMatchObject({ raidId: 'night1', discordIds: ['d-bo'] });
     expect((await db.raid.findMany({ select: { remindReservesAt: true } })).every((r) => r.remindReservesAt !== null)).toBe(true);
+  });
+
+  describe('reminder jobs', () => {
+    const jobs = async () => (await db.outboxJob.findMany({ where: { type: 'raid.reserves.remind' } })).map((j) => j.payload as { raidId: string; discordIds: string[]; reservesLockAt: string });
+    const lockCutoff = (startsAt: Date) => new Date(startsAt.getTime() - 120 * 60_000).toISOString();
+
+    it('a shared pair gets one job: two of three picks, night two alone and no picks are each named once; the second night\'s window adds none', async () => {
+      await seed({ count: 3 });
+      await db.signup.create({ data: { raidId: 'night2', userId: 'cy', characterId: 'cy-main', response: 'ACCEPT', source: 'WEB' } });
+      await put('night1', { characterId: 'ana-main', picks: [1, 2] });
+      expect((await runTick(new Date(FIRST.getTime() - 3 * 60 * 60_000))).reservesReminded).toBe(1);
+      expect((await runTick(new Date(SECOND.getTime() - 3 * 60 * 60_000))).reservesReminded).toBe(0);
+      const [job, ...rest] = await jobs();
+      expect(rest).toEqual([]);
+      expect({ ...job, discordIds: [...job.discordIds].sort() }).toEqual({ raidId: 'night1', discordIds: ['d-ana', 'd-bo', 'd-cy'], reservesLockAt: lockCutoff(FIRST) });
+    });
+
+    it('an older pair gets one job per night, each from its own picks', async () => {
+      await seed({ shared: false, count: 2 });
+      await put('night1', { characterId: 'ana-main', picks: [1, 2] });
+      as('bo');
+      await put('night2', { characterId: 'bo-main', picks: [3, 4] });
+      expect((await runTick(new Date(FIRST.getTime() - 3 * 60 * 60_000))).reservesReminded).toBe(1);
+      expect((await runTick(new Date(SECOND.getTime() - 3 * 60 * 60_000))).reservesReminded).toBe(1);
+      expect((await jobs()).map((j) => ({ raidId: j.raidId, discordIds: [...j.discordIds].sort() })).sort((x, y) => x.raidId.localeCompare(y.raidId)))
+        .toEqual([{ raidId: 'night1', discordIds: ['d-bo'] }, { raidId: 'night2', discordIds: ['d-ana'] }]);
+    });
+
+    it('with night one cancelled the job comes from night two, with its cutoff, and leaves out a member rostered only for night one', async () => {
+      await seed({ count: 3 });
+      await db.signup.create({ data: { raidId: 'night1', userId: 'cy', characterId: 'cy-main', response: 'ACCEPT', source: 'WEB' } });
+      await db.raid.update({ where: { id: 'night1' }, data: { cancelledAt: new Date(), status: 'CANCELLED' } });
+      expect((await runTick(new Date(SECOND.getTime() - 3 * 60 * 60_000))).reservesReminded).toBe(1);
+      const [job, ...rest] = await jobs();
+      expect(rest).toEqual([]);
+      expect({ ...job, discordIds: [...job.discordIds].sort() }).toEqual({ raidId: 'night2', discordIds: ['d-ana', 'd-bo'], reservesLockAt: lockCutoff(SECOND) });
+    });
   });
 
   it('snapshot: one HR entry per member per item on the viewed night; the other night\'s awards ride in awards, a void stays void and the pick stays', async () => {
