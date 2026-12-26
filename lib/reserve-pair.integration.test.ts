@@ -565,6 +565,16 @@ describe.skipIf(process.env.RESERVE_PAIR_INTEGRATION !== '1')('per-raid reserve 
     expect((await stored()).map((r) => r.itemId)).toEqual([1, 3]);
   });
 
+  it('an unblocked pick saved past a lowered count keeps its row, setter and timestamp through an unchanged save', async () => {
+    await seed({ count: 3 });
+    await db.reserve.create({ data: { raidId: 'night1', userId: 'ana', characterId: 'ana-main', itemId: 2, kind: 'SLOT_3', setById: 'officer-1' } });
+    expect(await setReserveSettings('night1', { count: 2 })).toEqual({ ok: true });
+    const before = await db.reserve.findMany({ where: { raidId: 'night1', userId: 'ana' } });
+    expect(before).toHaveLength(1);
+    expect((await put('night1', { characterId: 'ana-main', picks: [2], slots: [0] })).status).toBe(200);
+    expect(await db.reserve.findMany({ where: { raidId: 'night1', userId: 'ana' } })).toEqual([{ ...before[0], kind: 'HR' }]);
+  });
+
   it('two picks saved past a lowered count show in their stored order on both nights, save unchanged, and a stale removal writes nothing', async () => {
     await seed({ count: 5 });
     await db.lootReserveSetting.createMany({ data: [{ templateId: 'tier', itemId: 3, blocked: true }, { templateId: 'tier', itemId: 1, blocked: true }] });

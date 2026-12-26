@@ -164,7 +164,7 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
         throw new ReserveRefusal(409, 'A blocked item can stay only in the reserve it was saved in.');
       }
       const slotOf = new Map(wantPicks.map((id, i) => [id, wantSlots ? RESERVE_KINDS[wantSlots[i]] : undefined] as const));
-      const kept = existing.filter((r) => (r.characterId === characterId || (!switchedNow && blocked.has(r.itemId))) && wantPicks.includes(r.itemId) && (blocked.has(r.itemId) || RESERVE_KINDS.indexOf(r.kind) < pair.reserveCount)
+      const kept = existing.filter((r) => (r.characterId === characterId || (!switchedNow && blocked.has(r.itemId))) && wantPicks.includes(r.itemId) && (blocked.has(r.itemId) || RESERVE_KINDS.indexOf(r.kind) < pair.reserveCount || slotOf.get(r.itemId) !== undefined)
         && (slotOf.get(r.itemId) === undefined || slotOf.get(r.itemId) === shownKind(r)));
       await tx.reserve.deleteMany({ where: { raidId: pair.homeId, userId: target.id, ...(kept.length ? { id: { notIn: kept.map((r) => r.id) } } : {}) } });
       // A kept pick saved past a lowered count moves, as the same row, to the number it was shown under, so reopening shows it where it was saved.
