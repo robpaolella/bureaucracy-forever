@@ -552,7 +552,7 @@ describe.skipIf(process.env.RESERVE_PAIR_INTEGRATION !== '1')('per-raid reserve 
     expect(await stored()).toEqual([]);
   });
 
-  it('removing one slot by number leaves a pick saved in another slot since the window opened', async () => {
+  it('removing one item leaves every other row, and a newer item in the clicked slot, untouched', async () => {
     await seed({ count: 3 });
     await db.signup.updateMany({ where: { userId: 'ana' }, data: { characterId: 'ana-alt' } });
     await db.lootReserveSetting.create({ data: { templateId: 'tier', itemId: 3, blocked: true } });
@@ -560,16 +560,24 @@ describe.skipIf(process.env.RESERVE_PAIR_INTEGRATION !== '1')('per-raid reserve 
       { raidId: 'night1', userId: 'ana', characterId: 'ana-main', itemId: 1, kind: 'HR' },
       { raidId: 'night1', userId: 'ana', characterId: 'ana-main', itemId: 3, kind: 'SR' },
       // Saved by an officer after the member's window opened.
-      { raidId: 'night1', userId: 'ana', characterId: 'ana-main', itemId: 5, kind: 'SLOT_3' },
+      { raidId: 'night1', userId: 'ana', characterId: 'ana-main', itemId: 5, kind: 'SLOT_3', setById: 'officer' },
     ] });
-    const stored = () => db.reserve.findMany({ where: { raidId: 'night1', userId: 'ana' }, select: { itemId: true, kind: true }, orderBy: { kind: 'asc' } });
-    expect((await put('night2', { characterId: 'ana-alt', removeSlots: [0] })).status).toBe(200);
-    expect(await stored()).toEqual([{ itemId: 3, kind: 'SR' }, { itemId: 5, kind: 'SLOT_3' }]);
+    const rows = () => db.reserve.findMany({ where: { raidId: 'night1', userId: 'ana' }, orderBy: { kind: 'asc' } });
+    const before = await rows();
+    // A newer item took the clicked slot: the request names item 1 in slot 0, so it deletes nothing.
+    await db.reserve.updateMany({ where: { itemId: 1 }, data: { itemId: 2 } });
+    const swapped = await rows();
+    expect((await put('night2', { characterId: 'ana-alt', remove: [{ slot: 0, itemId: 1 }] })).status).toBe(200);
+    expect(await rows()).toEqual(swapped);
+    await db.reserve.updateMany({ where: { itemId: 2 }, data: { itemId: 1 } });
+    expect((await put('night2', { characterId: 'ana-alt', remove: [{ slot: 0, itemId: 1 }] })).status).toBe(200);
+    // The other rows keep their id, character, setter and timestamp, not just item and slot.
+    expect(await rows()).toEqual(before.filter((r) => r.kind !== 'HR'));
     // The request is a removal only: mixing it with picks is refused and changes nothing.
-    for (const bad of [{ removeSlots: [0], picks: [1] }, { removeSlots: [9] }, { removeSlots: [1, 1] }, { removeSlots: 'x' }]) {
+    for (const bad of [{ remove: [{ slot: 0, itemId: 1 }], picks: [1] }, { remove: [{ slot: 9, itemId: 1 }] }, { remove: [{ slot: 1, itemId: 3 }, { slot: 1, itemId: 4 }] }, { remove: 'x' }, { remove: [{ slot: 0 }] }]) {
       expect((await put('night2', { characterId: 'ana-alt', ...bad })).status).toBe(400);
     }
-    expect(await stored()).toEqual([{ itemId: 3, kind: 'SR' }, { itemId: 5, kind: 'SLOT_3' }]);
+    expect(await rows()).toEqual(before.filter((r) => r.kind !== 'HR'));
   });
 
   it('one reminder covers a pair: a member on both nights and one on night two alone are each named once', async () => {

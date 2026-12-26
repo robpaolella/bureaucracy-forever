@@ -50,7 +50,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
  * raid, up to its count. On a shared pair the picks are the pair's, stored on its first night
  * (lib/reserve-pair.ts), so a save from either night's page writes the same rows. Body
  * `{ characterId, picks: number[], slots?: number[], forUserId?, confirm? }` (`slots` is the optional zero-based Reserve number of each pick, same length, distinct and under the raid's count, so a pick chosen as Reserve 2 stays Reserve 2; without it picks fill the lowest free numbers; `hr` and `sr`, two item ids or null,
- * still work as a two-item list). `{ characterId, removeSlots: number[], forUserId? }` instead of picks removes only the named zero-based numbers from the rows stored now and leaves every other slot alone; a member's own switch that gives up their slot is refused with 409 `{ error: <warning>, needsConfirm: true }` until `confirm: true` (SYNC-SPEC §7, Go-ahead); `forUserId` is an
+ * still work as a two-item list). `{ characterId, remove: [{ slot, itemId }], forUserId? }` instead of picks deletes only the row holding that item in that zero-based slot, as stored now, and leaves every other row (and a newer item in that slot) alone; a member's own switch that gives up their slot is refused with 409 `{ error: <warning>, needsConfirm: true }` until `confirm: true` (SYNC-SPEC §7, Go-ahead); `forUserId` is an
  * officer setting someone else's, which also works after the reserve lock
  * (lib/loot-rules.ts decideReserve). The unique indexes on Reserve back the rules up. A raid with
  * reserves switched off refuses every save, read under the tier lock its setter also takes.
@@ -64,11 +64,14 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
   const body = ((await jsonBody(request)) ?? {}) as Record<string, unknown>;
   const characterId = typeof body.characterId === 'string' ? body.characterId : '';
   let picks: number[] | undefined;
-  // `removeSlots` takes only the named numbers out of the rows stored now (under the lock), leaving every other slot as it is.
-  const removeSlots = Array.isArray(body.removeSlots) && body.removeSlots.length <= RESERVE_COUNT_MAX && body.removeSlots.every((v) => Number.isInteger(v) && v >= 0 && v < RESERVE_COUNT_MAX) && new Set(body.removeSlots).size === body.removeSlots.length
-    ? (body.removeSlots as number[]) : null;
-  if (body.removeSlots !== undefined && (!removeSlots || body.picks !== undefined || body.hr !== undefined || body.sr !== undefined || body.slots !== undefined)) return NextResponse.json({ error: 'Pick a character and items.' }, { status: 400, headers: NO_STORE });
-  if (removeSlots) picks = [];
+  // `remove` names the exact rows to delete, each as the zero-based slot and the item the member clicked, matched against the rows stored now
+  // (under the lock): a row that changed since is left alone and every other row keeps its identity.
+  const removeOk = Array.isArray(body.remove) && body.remove.length <= RESERVE_COUNT_MAX && body.remove.every((v) => !!v && typeof v === 'object'
+    && Number.isInteger((v as { slot?: unknown }).slot) && (v as { slot: number }).slot >= 0 && (v as { slot: number }).slot < RESERVE_COUNT_MAX && Number.isSafeInteger((v as { itemId?: unknown }).itemId))
+    && new Set((body.remove as { slot: number }[]).map((v) => v.slot)).size === body.remove.length;
+  const remove = removeOk ? (body.remove as { slot: number; itemId: number }[]) : null;
+  if (body.remove !== undefined && (!remove || body.picks !== undefined || body.hr !== undefined || body.sr !== undefined || body.slots !== undefined)) return NextResponse.json({ error: 'Pick a character and items.' }, { status: 400, headers: NO_STORE });
+  if (remove) picks = [];
   else if (Array.isArray(body.picks)) {
     picks = body.picks.length <= RESERVE_COUNT_MAX && body.picks.every((v) => typeof v === 'number' && Number.isSafeInteger(v)) ? (body.picks as number[]) : undefined;
   } else if (body.picks === undefined) {
@@ -100,7 +103,7 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
   const elevated = manager;
   const setById = forUserId ? (await ensureUser(session)).id : null;
   try {
-    const removed = await db.$transaction(async (tx) => {
+    const { removed, left } = await db.$transaction(async (tx) => {
       if (raid.templateId) await lockReserveTier(tx, raid.templateId);
       // After the lock, so the switch and the count can't change between this read and the write.
       const pair = await loadPair(raidId, tx);
@@ -126,10 +129,8 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
       const blocked = pair.templateId ? await blockedItemIds(pair.templateId, tx) : new Set<number>();
       const limits = pair.templateId ? await winLimits(pair.templateId, tx) : {};
       const existing = await tx.reserve.findMany({ where: { raidId: pair.homeId, userId: target.id } });
-      // A partial removal keeps what is stored now in every other slot, so a pick saved since the window opened is not lost.
-      const stored = removeSlots ? existing.filter((r) => !removeSlots.includes(RESERVE_KINDS.indexOf(r.kind))) : null;
-      const wantPicks = stored ? stored.map((r) => r.itemId) : picks;
-      const wantSlots = stored ? stored.map((r) => RESERVE_KINDS.indexOf(r.kind)) : slots;
+      const wantPicks = picks;
+      const wantSlots = slots;
       // Lock the holder's row so a rank change can't land between this check and the write.
       const [rank] = await tx.$queryRaw<{ rank: string }[]>`SELECT "rank"::text AS "rank" FROM "User" WHERE "id" = ${target.id} FOR UPDATE`;
       const result = decideReserve(
@@ -143,9 +144,15 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
         elevated,
       );
       if (!result.ok) throw new ReserveRefusal(result.status, result.reason);
+      if (remove) {
+        // Only the clicked item in its slot goes; a newer item in that slot, and every other row, stays untouched.
+        const gone = existing.filter((r) => remove.some((x) => x.itemId === r.itemId && RESERVE_KINDS[x.slot] === r.kind));
+        if (gone.length) await tx.reserve.deleteMany({ where: { id: { in: gone.map((r) => r.id) } } });
+        return { removed, left: existing.filter((r) => !gone.includes(r)).map((r) => r.itemId) };
+      }
       // Rows that stay as they are keep their identity, setter, timestamp and slot number, so a save that changes one pick leaves the others
       // under the numbers they had; a blocked item's row stays even past the count, as no new reserve may take it.
-      if (wantSlots && wantSlots.some((n) => n >= pair.reserveCount && !stored)) throw new ReserveRefusal(400, 'Pick a character and items.');
+      if (wantSlots && wantSlots.some((n) => n >= pair.reserveCount)) throw new ReserveRefusal(400, 'Pick a character and items.');
       // A blocked item is allowed only as the row it was saved as, so an explicit move to another number is refused before any write.
       const grandfathered = switchedNow ? existing.filter((r) => r.characterId === characterId) : existing;
       if (wantSlots && wantPicks.some((id, i) => blocked.has(id) && grandfathered.some((r) => r.itemId === id && r.kind !== RESERVE_KINDS[wantSlots[i]]))) {
@@ -163,9 +170,9 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
       const spare = freeKinds(claimed, fresh.length);
       const kinds = wanted.map((k) => k ?? spare.shift()!);
       await tx.reserve.createMany({ data: fresh.map((itemId, i) => ({ raidId: pair.homeId, userId: target.id, characterId, itemId, kind: kinds[i], setById })) });
-      return removed;
+      return { removed, left: null };
     }, { isolationLevel: 'ReadCommitted' });
-    return NextResponse.json({ picks, characterId, removed }, { headers: NO_STORE });
+    return NextResponse.json({ picks: left ?? picks, characterId, removed }, { headers: NO_STORE });
   } catch (e) {
     if (e instanceof ReserveRefusal) return NextResponse.json({ error: e.message, ...(e.needsConfirm && { needsConfirm: true }) }, { status: e.status, headers: NO_STORE });
     // decideReserve already refused the same item twice, so this is two saves racing.

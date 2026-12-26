@@ -155,7 +155,7 @@ export function ReserveWindow({ open, onClose, raid, data, targetId, confirm, no
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'same-origin',
-          body: JSON.stringify({ ...(keepHidden ? { characterId: originalCharacter, removeSlots: draft.emptied.filter((i) => target.current.slots[i] != null) } : { characterId: draft.characterId, picks, slots }), forUserId: target.self ? undefined : target.userId, ...(confirmed && { confirm: true }) }),
+          body: JSON.stringify({ ...(keepHidden ? { characterId: originalCharacter, remove: draft.emptied.filter((i) => target.current.slots[i] != null).map((i) => ({ slot: i, itemId: target.current.slots[i] as number })) } : { characterId: draft.characterId, picks, slots }), forUserId: target.self ? undefined : target.userId, ...(confirmed && { confirm: true }) }),
         });
         const result = (await res.json().catch(() => null)) as { error?: string; needsConfirm?: boolean; removed?: RemovedReserve[] } | null;
         if (!res.ok) {

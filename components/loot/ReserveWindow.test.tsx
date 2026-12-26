@@ -117,7 +117,7 @@ describe('ReserveWindow character choice', () => {
       const data = blocked(); data.targets[0].current = { characterId: 'alt', savedCharacterId: 'main', picks: [1, 7], slots: [1, 7] };
       await render(data); await click('Clear first'); await choose('third'); fetcher.mockResolvedValue(response()); await save();
       expect(urls()).toEqual(['/api/raids/raid/reserves', '/api/raids/raid/signup/character']);
-      expect(body(0)).toEqual({ characterId: 'alt', removeSlots: [0] });
+      expect(body(0)).toEqual({ characterId: 'alt', remove: [{ slot: 0, itemId: 1 }] });
       expect(body(1)).toEqual({ characterId: 'third' });
     });
     it('a refused switch after the removal says the removal is saved, not that everything was cleared', async () => {
