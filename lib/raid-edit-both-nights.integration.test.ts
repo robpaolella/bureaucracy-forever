@@ -204,7 +204,7 @@ describe.skipIf(process.env.RAID_EDIT_BOTH_NIGHTS_INTEGRATION !== '1')('linked r
       await patch({ reserveCount: 3, scope: 'both' });
       const res = await patch({ reserveCount: 2, scope: 'both' });
       expect(res.status).toBe(409);
-      expect((await res.json()).error).toContain('member (3)');
+      expect((await res.json()).error).toBe('Can’t lower to 2 yet. These members hold 3 reserves: member. Ask them to remove one, or keep 3.');
       expect((await db.raid.findMany({ select: { reserveCount: true } })).map((r) => r.reserveCount)).toEqual([3, 3]);
     });
   });

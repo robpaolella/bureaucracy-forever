@@ -331,7 +331,7 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
         <ManageSignupsProvider>
         <div className="grid gap-6 md:grid-cols-[minmax(0,1fr)_380px] md:items-start">
           <div className="order-2 flex flex-col gap-6 md:order-1">
-            {plannerAccess && <OfficerActions raid={card} past={past} manageable={remove !== null} threadUrl={discordThreadUrl(raid.discordThreadId)} fromSeries={raid.seriesId !== null} template={raid.template ? { id: raid.template.id, name: raid.template.name } : null} templates={templates} lootOn={lootEnabled()} openUntilStart={openUntilStart()} />}
+            {plannerAccess && <OfficerActions raid={card} past={past} manageable={remove !== null} reserveHolds={remove ? Object.values(remove.reserves) : undefined} threadUrl={discordThreadUrl(raid.discordThreadId)} fromSeries={raid.seriesId !== null} template={raid.template ? { id: raid.template.id, name: raid.template.name } : null} templates={templates} lootOn={lootEnabled()} openUntilStart={openUntilStart()} />}
             {plannerAccess && past && !card.cancelled && <AttendanceForm raidId={raid.id} rows={rows} />}
             <RosterByRole raidId={raid.id} rows={roster} now={now.toISOString()} canAnswerFor={plannerAccess && !past && !card.cancelled} showAttendance={past} officer={plannerAccess} posted={raid.discordThreadId !== null} open={open} requirements={requirements} coreUnanswered={coreUnanswered} lockedIn={lockedIn} live={!past && !card.cancelled} me={mine?.userId ?? myHold?.userId} standby={standby} canMove={plannerAccess && !past && !card.cancelled} addable={addable} over={over} remove={remove} linked={card.linked} startsAt={card.startsAt} />
           </div>

@@ -48,6 +48,8 @@ type Props = {
   openUntilStart?: boolean;
   /** Manage sign-ups is offered: until the raid is marked done, past its end, when only "Remove" is left. Defaults to the raid not having ended. */
   manageable?: boolean;
+  /** Reserves each picking member holds, for the count field's "N hold 3" line. */
+  reserveHolds?: readonly number[];
 };
 
 async function patchRaid(id: string, body: unknown): Promise<Response> {
@@ -74,7 +76,7 @@ export function seriesNameFor(startsAt: string, template: { name: string } | nul
   return `${WEEKDAY_NAMES[zonedParts(new Date(startsAt), GUILD_TIMEZONE).weekday]} ${template ? titleBase(template.name, raid.titleAddition ?? null) : raid.name}`;
 }
 
-export function OfficerActions({ raid, past, threadUrl, fromSeries, template, templates, lootOn, openUntilStart, manageable }: Props) {
+export function OfficerActions({ raid, past, threadUrl, fromSeries, template, templates, lootOn, openUntilStart, manageable, reserveHolds }: Props) {
   const router = useRouter();
   const setToast = useToast();
   const [open, setOpen] = useState(false);
@@ -230,7 +232,7 @@ export function OfficerActions({ raid, past, threadUrl, fromSeries, template, te
       </div>
 
       <Modal open={editing} onClose={() => setEditing(false)} title={OFFICER_ACTIONS.editTitle}>
-        {editing && <RaidForm raidId={raid.id} seriesName={fromSeries ? seriesNameFor(raid.startsAt, template, raid) : undefined} linked={raid.linked} reservesPair={raid.linked ? (raid.sharedReserves ? 'shared' : 'older') : null} initial={raidToInput({ ...raid, templateId: template?.id })} templates={template ? [{ ...template, durationMin: raid.durationMin, requirements: raid.requirements }] : templates} templateLocked={template !== null} lootOn={lootOn} openUntilStart={openUntilStart} lockMinutes={raid.locksAt ? lockOffsetMinutes(new Date(raid.startsAt), new Date(raid.locksAt)) : undefined} submitLabel={OFFICER_ACTIONS.save} onSubmit={saveEdit} onCancel={() => setEditing(false)} />}
+        {editing && <RaidForm raidId={raid.id} seriesName={fromSeries ? seriesNameFor(raid.startsAt, template, raid) : undefined} linked={raid.linked} reserveHolds={reserveHolds} reservesPair={raid.linked ? (raid.sharedReserves ? 'shared' : 'older') : null} initial={raidToInput({ ...raid, templateId: template?.id })} templates={template ? [{ ...template, durationMin: raid.durationMin, requirements: raid.requirements }] : templates} templateLocked={template !== null} lootOn={lootOn} openUntilStart={openUntilStart} lockMinutes={raid.locksAt ? lockOffsetMinutes(new Date(raid.startsAt), new Date(raid.locksAt)) : undefined} submitLabel={OFFICER_ACTIONS.save} onSubmit={saveEdit} onCancel={() => setEditing(false)} />}
       </Modal>
 
       <Modal

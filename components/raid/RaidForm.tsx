@@ -50,6 +50,8 @@ type Props = {
   linked?: LinkedNight | null;
   /** A linked pair's reserves: one set for both nights, or one per night (a pair scheduled before they were shared). */
   reservesPair?: 'shared' | 'older' | null;
+  /** How many reserves each member who has picked holds on this raid (its home night), so the count field can say who is affected. */
+  reserveHolds?: readonly number[];
   /** Resolve with an error message to show, or null when saved. `coreScope` is sent only when the choice was shown. */
   onSubmit: (input: RaidInput & { followUp?: { date: string; time: string } }, coreScope?: 'this' | 'future', linkedScope?: 'both' | 'this') => Promise<string | null>;
   onCancel: () => void;
@@ -61,7 +63,7 @@ type Props = {
  * the officer's own zone beneath, so nothing is ever a bare time. Validation is the same
  * `parseRaidInput` the route runs, so the form never shows an error the server would not.
  */
-export function RaidForm({ initial, templates, templateLocked = false, lootOn = false, openUntilStart = false, lockMinutes, raidId, seriesName, linked = null, reservesPair = null, submitLabel, onSubmit, onCancel }: Props) {
+export function RaidForm({ initial, templates, templateLocked = false, lootOn = false, openUntilStart = false, lockMinutes, raidId, seriesName, linked = null, reservesPair = null, reserveHolds, submitLabel, onSubmit, onCancel }: Props) {
   const [input, setInput] = useState(initial);
   const [followUp, setFollowUp] = useState<{ date: string; time: string } | null>(null);
   const [followUpError, setFollowUpError] = useState<string | null>(null);
@@ -400,7 +402,8 @@ export function RaidForm({ initial, templates, templateLocked = false, lootOn = 
       {lootOn && (input.reservesAllowed ?? true) && (
         <ReserveCountField value={input.reserveCount ?? DEFAULT_RESERVE_COUNT} onChange={(n) => set('reserveCount', n)} raisedFrom={raidId ? initial.reserveCount : undefined}
           badge={reservesPair === 'shared' ? RESERVE_COUNT.badgeShared : reservesPair === 'older' ? RESERVE_COUNT.badgeOlder : undefined}
-          help={reservesPair === 'shared' ? RESERVE_COUNT.helpShared : reservesPair === 'older' ? RESERVE_COUNT.helpOlder : followUp ? RESERVE_COUNT.helpFollowUp : RESERVE_COUNT.help} />
+          help={[reservesPair === 'shared' ? RESERVE_COUNT.helpShared : reservesPair === 'older' ? RESERVE_COUNT.helpOlder : followUp ? RESERVE_COUNT.helpFollowUp : RESERVE_COUNT.help,
+            raidId && reserveHolds && reserveHolds.length > 0 && initial.reserveCount !== undefined ? RESERVE_COUNT.holds(reserveHolds.length, reserveHolds.filter((n) => n >= initial.reserveCount!).length, initial.reserveCount) : null].filter(Boolean).join(' ')} />
       )}
       {lootOn && reservesPair === 'older' && <p className="text-small text-warn">{RESERVE_COUNT.olderNotice}</p>}
 

@@ -81,6 +81,7 @@ export const RESERVE_COUNT = {
   helpShared: 'Each member picks this many different items for the whole raid. Applies to both nights.',
   helpOlder: 'Applies to the nights you choose above. Members’ picks stay separate on each night.',
   helpSeries: 'Every raid made from this series allows this many reserves per member. Raids already scheduled keep their own number; change one from its Edit raid.',
+  holds: (picked: number, atCount: number, count: number) => `${picked} member${picked === 1 ? ' has' : 's have'} picked, ${atCount} hold${atCount === 1 ? 's' : ''} ${count}.`,
   badgeShared: 'Both nights',
   badgeOlder: 'This pair: per night',
   badgeSeries: 'Copied to each raid',

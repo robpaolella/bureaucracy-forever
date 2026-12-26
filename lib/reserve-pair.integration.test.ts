@@ -215,7 +215,7 @@ describe.skipIf(process.env.RESERVE_PAIR_INTEGRATION !== '1')('per-raid reserve 
     await put('night1', { characterId: 'ana-main', picks: [1, 2, 3] });
     const refused = await setReserveSettings('night2', { count: 2 });
     expect(refused).toMatchObject({ ok: false, status: 409 });
-    expect(refused.ok === false && refused.error).toContain('ana (3)');
+    expect(refused.ok === false && refused.error).toBe('Can’t lower to 2 yet. These members hold 3 reserves: ana. Ask them to remove one, or keep 3.');
     expect((await db.raid.findMany({ select: { reserveCount: true } })).map((r) => r.reserveCount)).toEqual([3, 3]);
     await put('night1', { characterId: 'ana-main', picks: [1, 2] });
     expect(await setReserveSettings('night2', { count: 2 })).toEqual({ ok: true });
