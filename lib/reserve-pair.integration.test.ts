@@ -533,17 +533,36 @@ describe.skipIf(process.env.RESERVE_PAIR_INTEGRATION !== '1')('per-raid reserve 
     expect(await db.reserve.count({ where: { raidId: 'night1', userId: 'ana', itemId: 3 } })).toBe(0);
   });
 
-  it('a blocked pick saved past a lowered count is shown in Reserve 1 and saves unchanged, and another pick can join it', async () => {
+  it('a blocked pick saved past a lowered count keeps the number it is shown under through reopening, a wrong-number save, a removal above it and its own removal', async () => {
     await seed({ count: 3 });
     await db.lootReserveSetting.create({ data: { templateId: 'tier', itemId: 3, blocked: true } });
+    await db.reserve.create({ data: { raidId: 'night1', userId: 'ana', characterId: 'ana-main', itemId: 1, kind: 'HR' } });
+    const blockedRow = await db.reserve.create({ data: { raidId: 'night1', userId: 'ana', characterId: 'ana-main', itemId: 3, kind: 'SLOT_3' } });
+    expect(await setReserveSettings('night2', { count: 2 })).toEqual({ ok: true });
+    const stored = () => db.reserve.findMany({ where: { raidId: 'night1', userId: 'ana' }, select: { id: true, itemId: true, kind: true }, orderBy: { itemId: 'asc' } });
+    const shownSlots = async (night: string) => ((await (await get(night)).json()) as ReserveWindowData).targets.find((t) => t.self)?.current.slots;
+    expect(await shownSlots('night1')).toEqual([1, 3]);
+    expect(await shownSlots('night2')).toEqual([1, 3]);
+    // The picker sends the number it showed; another number for the blocked pick is a move and changes nothing.
+    const moved = await put('night1', { characterId: 'ana-main', picks: [3, 1], slots: [0, 1] });
+    expect(moved.status).toBe(409);
+    expect(((await moved.json()) as { error: string }).error).toBe('A blocked item can stay only in the reserve it was saved in.');
+    expect(await stored()).toEqual([{ id: expect.any(String), itemId: 1, kind: 'HR' }, { id: blockedRow.id, itemId: 3, kind: 'SLOT_3' }]);
+    // Removing Reserve 1 leaves the blocked pick in Reserve 2, the same row.
+    expect((await put('night2', { characterId: 'ana-main', remove: [{ slot: 0, itemId: 1 }] })).status).toBe(200);
+    expect(await stored()).toEqual([{ id: blockedRow.id, itemId: 3, kind: 'SR' }]);
+    expect(await shownSlots('night1')).toEqual([null, 3]);
+    // An unchanged save from the number it is shown under keeps it there, and a pick can join in Reserve 1.
+    expect((await put('night1', { characterId: 'ana-main', picks: [3, 1], slots: [1, 0] })).status).toBe(200);
+    expect(await stored()).toEqual([{ id: expect.any(String), itemId: 1, kind: 'HR' }, { id: blockedRow.id, itemId: 3, kind: 'SR' }]);
+    // A pick saved past the count is removed by the number it is shown under.
+    await db.reserve.update({ where: { id: blockedRow.id }, data: { kind: 'SLOT_3' } });
+    expect((await put('night2', { characterId: 'ana-main', remove: [{ slot: 1, itemId: 3 }] })).status).toBe(200);
+    expect(await stored()).toEqual([{ id: expect.any(String), itemId: 1, kind: 'HR' }]);
+    // A stale click naming another item in that number removes nothing.
     await db.reserve.create({ data: { raidId: 'night1', userId: 'ana', characterId: 'ana-main', itemId: 3, kind: 'SLOT_3' } });
-    await db.raid.updateMany({ where: { id: { in: ['night1', 'night2'] } }, data: { reserveCount: 2 } });
-    const window = (await (await get('night1')).json()) as ReserveWindowData;
-    expect(window.targets.find((t) => t.self)?.current.slots).toEqual([3, null]);
-    expect((await put('night1', { characterId: 'ana-main', picks: [3], slots: [0] })).status).toBe(200);
-    expect((await put('night1', { characterId: 'ana-main', picks: [3, 1], slots: [0, 1] })).status).toBe(200);
-    expect(await db.reserve.findMany({ where: { raidId: 'night1', userId: 'ana' }, select: { itemId: true, kind: true }, orderBy: { itemId: 'asc' } }))
-      .toEqual([{ itemId: 1, kind: 'SR' }, { itemId: 3, kind: 'SLOT_3' }]);
+    expect((await put('night2', { characterId: 'ana-main', remove: [{ slot: 1, itemId: 1 }] })).status).toBe(200);
+    expect((await stored()).map((r) => r.itemId)).toEqual([1, 3]);
   });
 
   it('switching away from a character while the blocked pick is the only pick: a refused switch leaves the row, a committed one removes it', async () => {

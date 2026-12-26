@@ -4,7 +4,7 @@ import { switchCharacterInTransaction, type RemovedReserve } from '@/lib/charact
 import { characterBrought, MAIN_CHARACTER } from '@/lib/signup-character';
 import { lootEnabled } from '@/lib/flags';
 import { hrAwardsFor, loadActiveReserves, loadLootTable, loadReserveTargets, signupAnswer, tableItemIds, type ReserveWindowData } from '@/lib/loot-data';
-import { decideReserve, freeKinds, REASONS, RESERVE_COUNT_MAX, RESERVE_KINDS } from '@/lib/loot-rules';
+import { decideReserve, freeKinds, REASONS, RESERVE_COUNT_MAX, RESERVE_KINDS, reserveSlots } from '@/lib/loot-rules';
 import { loadPair, pairRaidIds, pairWindow } from '@/lib/reserve-pair';
 import { blockedItemIds, lockReserveTier, winLimits } from '@/lib/loot-blocks';
 import { canAccessOfficerArea } from '@/lib/raid-lead';
@@ -144,29 +144,34 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
         elevated,
       );
       if (!result.ok) throw new ReserveRefusal(result.status, result.reason);
+      // The number each stored pick is shown under (reserveSlots, as the picker and the officers' table read it); a pick saved past a lowered count sits in a free number.
+      const shown = reserveSlots(existing, pair.reserveCount);
+      const shownKind = (r: { itemId: number }) => RESERVE_KINDS[shown.indexOf(r.itemId)];
       if (remove) {
-        // Only the clicked item in its slot goes; a newer item in that slot, and every other row, stays untouched.
-        const gone = existing.filter((r) => remove.some((x) => x.itemId === r.itemId && RESERVE_KINDS[x.slot] === r.kind));
+        // Only the clicked item in the number it is shown under goes; a newer item in that number, and every other row, stays untouched.
+        const gone = existing.filter((r) => remove.some((x) => x.itemId === r.itemId && shown[x.slot] === r.itemId));
         if (gone.length) await tx.reserve.deleteMany({ where: { id: { in: gone.map((r) => r.id) } } });
+        // A pick saved past a lowered count stays under the number it was shown, as the same row, so a removal above it does not renumber it.
+        for (const r of existing) if (!gone.includes(r) && r.kind !== shownKind(r)) await tx.reserve.update({ where: { id: r.id }, data: { kind: shownKind(r) } });
         return { removed, left: existing.filter((r) => !gone.includes(r)).map((r) => r.itemId) };
       }
       // Rows that stay as they are keep their identity, setter, timestamp and slot number, so a save that changes one pick leaves the others
       // under the numbers they had; a blocked item's row stays even past the count, as no new reserve may take it.
       if (wantSlots && wantSlots.some((n) => n >= pair.reserveCount)) throw new ReserveRefusal(400, 'Pick a character and items.');
-      // A row saved past a lowered count is shown in the first free number (reserveSlots), so the number the picker sends for it is not a move.
-      const pastCount = (kind: (typeof RESERVE_KINDS)[number]) => RESERVE_KINDS.indexOf(kind) >= pair.reserveCount;
       // A blocked item is allowed only as the row it was saved as, so an explicit move to another number is refused before any write.
       const grandfathered = switchedNow ? existing.filter((r) => r.characterId === characterId) : existing;
-      if (wantSlots && wantPicks.some((id, i) => blocked.has(id) && grandfathered.some((r) => r.itemId === id && r.kind !== RESERVE_KINDS[wantSlots[i]] && !pastCount(r.kind)))) {
+      if (wantSlots && wantPicks.some((id, i) => blocked.has(id) && grandfathered.some((r) => r.itemId === id && shownKind(r) !== RESERVE_KINDS[wantSlots[i]]))) {
         throw new ReserveRefusal(409, 'A blocked item can stay only in the reserve it was saved in.');
       }
       const slotOf = new Map(wantPicks.map((id, i) => [id, wantSlots ? RESERVE_KINDS[wantSlots[i]] : undefined] as const));
       const kept = existing.filter((r) => (r.characterId === characterId || (!switchedNow && blocked.has(r.itemId))) && wantPicks.includes(r.itemId) && (blocked.has(r.itemId) || RESERVE_KINDS.indexOf(r.kind) < pair.reserveCount)
-        && (slotOf.get(r.itemId) === undefined || slotOf.get(r.itemId) === r.kind || pastCount(r.kind)));
+        && (slotOf.get(r.itemId) === undefined || slotOf.get(r.itemId) === shownKind(r)));
       await tx.reserve.deleteMany({ where: { raidId: pair.homeId, userId: target.id, ...(kept.length ? { id: { notIn: kept.map((r) => r.id) } } : {}) } });
+      // A kept pick saved past a lowered count moves, as the same row, to the number it was shown under, so reopening shows it where it was saved.
+      for (const k of kept) if (slotOf.get(k.itemId) !== undefined && k.kind !== shownKind(k)) await tx.reserve.update({ where: { id: k.id }, data: { kind: shownKind(k) } });
       const fresh = wantPicks.filter((id) => !kept.some((k) => k.itemId === id));
       // A pick moved to another character keeps its old number when that is still free, the rest take the lowest free ones.
-      const taken = kept.map((k) => k.kind);
+      const taken = kept.map((k) => (slotOf.get(k.itemId) !== undefined ? shownKind(k) : k.kind));
       const wanted = fresh.map((id) => { const was = slotOf.get(id) ?? existing.find((r) => r.itemId === id)?.kind; return was && RESERVE_KINDS.indexOf(was) < pair.reserveCount && !taken.includes(was) ? was : null; });
       const claimed = [...taken, ...wanted.filter((k): k is NonNullable<typeof k> => k !== null)];
       const spare = freeKinds(claimed, fresh.length);
