@@ -123,7 +123,7 @@ describe.skipIf(process.env.CHARACTER_SWITCH_INTEGRATION !== '1')('character swi
     await db.raid.update({ where: { id: 'raid' }, data: { locksAt: new Date(0) } });
     const before = await signup();
     const { targets } = await loadReserveTargets('raid', 'member', false);
-    expect(targets[0].current).toEqual({ characterId: 'alt', picks: [], slots: [null, null] });
+    expect(targets[0].current).toEqual({ characterId: 'alt', savedCharacterId: null, picks: [], slots: [null, null] });
     expect((await save({ characterId: targets[0].current.characterId, hr: 1, sr: 2 })).status).toBe(200);
     expect(await signup()).toEqual(before);
     expect((await reserves()).map((r) => r.characterId)).toEqual(['alt', 'alt']);
