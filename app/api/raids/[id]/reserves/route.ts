@@ -82,7 +82,7 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
   }
   if (picks === undefined || !characterId) return NextResponse.json({ error: 'Pick a character and items.' }, { status: 400, headers: NO_STORE });
   if (body.confirm !== undefined && typeof body.confirm !== 'boolean') return NextResponse.json({ error: 'confirm must be true or false.' }, { status: 400, headers: NO_STORE });
-  // Optional: the numbered slot of each pick, so a sparse selection (Reserve 2 only) round-trips; absent, picks fill the lowest free numbers.
+  // Optional: the numbered slot of each pick, so a sparse selection (Reserve 2 only) round-trips; the PUT contract above says what an absent one does.
   const slotsGiven = body.slots !== undefined;
   const slots = Array.isArray(body.slots) && body.slots.length === picks.length && body.slots.every((v) => Number.isInteger(v) && v >= 0 && v < RESERVE_COUNT_MAX) && new Set(body.slots).size === picks.length
     ? (body.slots as number[]) : null;
@@ -173,7 +173,7 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
       const rebind = (k: { itemId: number; characterId: string }) => !pair.shared && !blocked.has(k.itemId) && k.characterId !== characterId;
       for (const k of kept) if (k.kind !== shownKind(k) || rebind(k)) await tx.reserve.update({ where: { id: k.id }, data: { kind: shownKind(k), ...(rebind(k) && { characterId }), updatedAt: k.updatedAt } });
       const fresh = wantPicks.filter((id) => !kept.some((k) => k.itemId === id));
-      // A pick moved to another character keeps its old number when that is still free, the rest take the lowest free ones.
+      // A new pick takes the number it names, else the one a row of the same item had if still free, else the lowest free one.
       const taken = kept.map(shownKind);
       const wanted = fresh.map((id) => { const was = slotOf.get(id) ?? existing.find((r) => r.itemId === id)?.kind; return was && RESERVE_KINDS.indexOf(was) < pair.reserveCount && !taken.includes(was) ? was : null; });
       const claimed = [...taken, ...wanted.filter((k): k is NonNullable<typeof k> => k !== null)];
