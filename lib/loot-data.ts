@@ -104,9 +104,11 @@ export type ReserveTargetRow = {
   userId: string;
   name: string;
   self: boolean;
+  /** The night whose eligible sign-up the member brings a character on; a character switch goes to it. */
+  signupRaidId?: string;
   characters: { id: string; name: string; wowClass: WowClass; isMain: boolean }[];
   /** The member's picks in slot order, at most the raid's count. */
-  current: { characterId: string | null; picks: number[]; /** One entry per slot of the raid's count, each pick under the number it was saved with. */ slots: (number | null)[] };
+  current: { characterId: string | null; /** The character the stored picks belong to, which may differ from the one brought tonight. */ savedCharacterId: string | null; picks: number[]; /** One entry per slot of the raid's count, each pick under the number it was saved with. */ slots: (number | null)[] };
   /** Items won as many times as their win limit, blocked for both HR and SR; legacy field name. */
   blockedHr: Record<string, number[]>;
 };
@@ -164,10 +166,12 @@ export async function loadReserveTargets(raidId: string, viewerDiscordId: string
         userId: s.user.id,
         name: s.user.discordName,
         self: s.user.discordId === viewerDiscordId,
+        signupRaidId: s.raidId,
         characters: s.user.characters.map((c) => ({ id: c.id, name: c.name, wowClass: lower(c.class) as WowClass, isMain: c.isMain })),
         current: {
           // The character brought on the night the picks are saved against (the viewed night, else the other eligible one), not the one last saved on the shared rows.
           characterId: characterBrought({ character: s.character, user: { characters: s.user.characters.filter((c) => c.isMain) } })?.id ?? s.user.reserves[0]?.characterId ?? null,
+          savedCharacterId: s.user.reserves[0]?.characterId ?? null,
           picks: s.user.reserves.map((r) => r.itemId),
           slots: reserveSlots(s.user.reserves, pair?.reserveCount ?? 2),
         },

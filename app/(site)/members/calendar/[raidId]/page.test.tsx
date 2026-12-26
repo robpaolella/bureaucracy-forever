@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ session: null as null | { discordId: string; role: string }, raid: vi.fn(), user: vi.fn(), characters: vi.fn(), reserves: vi.fn(), roster: vi.fn() }));
+const mocks = vi.hoisted(() => ({ session: null as null | { discordId: string; role: string }, raid: vi.fn(), user: vi.fn(), characters: vi.fn(), reserves: vi.fn(), roster: vi.fn(), logReserves: vi.fn() }));
 class NotFound extends Error {}
 vi.mock('next/navigation', () => ({ notFound: () => { throw new NotFound(); }, useRouter: () => ({ refresh: vi.fn(), replace: vi.fn() }) }));
 vi.mock('@/components/time/useViewerTimeZone', () => ({ useViewerTimeZone: () => null }));
@@ -15,8 +15,8 @@ vi.mock('@/components/raid/RosterByRole', async (importOriginal) => {
     return <original.RosterByRole {...props} />;
   } };
 });
-vi.mock('@/lib/loot-data', () => ({ loadLootTable: async () => ({ items: {}, bosses: [], winLimits: {} }), loadActiveReserves: async () => [], loadReserveTargets: async () => null, loadAwards: async () => [], loadLootLogContext: async () => ({ candidates: [], raidAwards: [], hrAwards: [] }) }));
-vi.mock('@/components/loot/LootLog', () => ({ LootLog: () => <div>Loot log access</div> }));
+vi.mock('@/lib/loot-data', () => ({ loadLootTable: async () => ({ items: {}, bosses: [], winLimits: {} }), loadActiveReserves: async (_id: string, opts?: { stored?: boolean }) => (opts?.stored ? [{ userId: 'other-night' }, { userId: 'tonight' }] : [{ userId: 'tonight' }]), loadReserveTargets: async () => null, loadAwards: async () => [], loadLootLogContext: async () => ({ candidates: [], raidAwards: [], hrAwards: [] }) }));
+vi.mock('@/components/loot/LootLog', () => ({ LootLog: (props: { reserves: unknown }) => { mocks.logReserves(props.reserves); return <div>Loot log access</div>; } }));
 import RaidDetailPage, { generateMetadata } from './page';
 
 afterEach(() => vi.unstubAllEnvs());
@@ -64,6 +64,14 @@ it('gives a Raid Lead the planner controls, and removes them when the setting is
   expect(await render()).toContain('Manage sign-ups');
   vi.stubEnv('DISCORD_ROLE_RAID_LEAD', '');
   expect(await render()).not.toContain('Officer actions');
+});
+
+it('gives the loot log only this night\'s holders, not the officer\'s full stored list', async () => {
+  vi.stubEnv('LOOT_ENABLED', '1');
+  viewer(9, 'officer');
+  mocks.raid.mockResolvedValue(pageRaid({ templateId: 'tier' }));
+  await render();
+  expect(mocks.logReserves).toHaveBeenLastCalledWith([{ userId: 'tonight' }]);
 });
 
 it('shows the existing loot log for Raid Leads and officers, never for ordinary raiders', async () => {

@@ -13,7 +13,7 @@ const props: ComponentProps<typeof Reserves> = {
   table: { bosses: [{ id: 'boss', name: 'Onyxia', isTrash: false, itemIds: [100] }], items: { 100: { id: 100, name: 'Deathbringer', quality: 4, icon: '', tooltipHtml: '' } }, blocked: [] },
   reserves: [], lockAt: '2030-01-01T00:00:00Z', locked: false, cancelled: false, officer: false,
   pair: { count: 2, nights: null, followUp: false, firstCancelled: false, activeNight: null, lockGap: 120, older: null },
-  targets: [{ userId: 'u1', name: 'redtape', self: true, characters: [{ id: 'c1', name: 'Redtape', wowClass: 'warrior', isMain: true }], current: { characterId: 'c1', picks: [], slots: [null, null] }, blockedHr: { c1: [100] } }],
+  targets: [{ userId: 'u1', name: 'redtape', self: true, characters: [{ id: 'c1', name: 'Redtape', wowClass: 'warrior', isMain: true }], current: { characterId: 'c1', savedCharacterId: 'c1', picks: [], slots: [null, null] }, blockedHr: { c1: [100] } }],
   reason: null,
 };
 
@@ -45,20 +45,20 @@ describe('reserve picker', () => {
   });
 
   it('does not offer the other slot’s item, or a Clear/None control', () => {
-    const html = render({ targets: target({ blockedHr: {}, current: { characterId: 'c1', picks: [100], slots: [100, null] } }) });
+    const html = render({ targets: target({ blockedHr: {}, current: { characterId: 'c1', savedCharacterId: 'c1', picks: [100], slots: [100, null] } }) });
     expect(html).toContain('Picked as reserve 1 — Your other reserve');
     expect(html).toMatch(/<button[^>]*aria-disabled="true"[^>]*>Choose as reserve 2<\/button>/);
     expect(html).not.toMatch(/>Clear<|>None</);
   });
 
   it('names the member an officer picks for in the other slot’s reason', () => {
-    const html = render({ officer: true, targets: target({ self: false, blockedHr: {}, current: { characterId: 'c1', picks: [100], slots: [100, null] } }) });
+    const html = render({ officer: true, targets: target({ self: false, blockedHr: {}, current: { characterId: 'c1', savedCharacterId: 'c1', picks: [100], slots: [100, null] } }) });
     expect(html).toContain('Picked as reserve 1 — redtape&#x27;s other reserve');
     expect(html).not.toContain('Your other reserve');
   });
 
   it('allows removing a saved pick even if it became ineligible', () => {
-    const html = render({ targets: target({ self: false, current: { characterId: 'c1', picks: [100], slots: [100, null] } }), pair: oneReserve });
+    const html = render({ targets: target({ self: false, current: { characterId: 'c1', savedCharacterId: 'c1', picks: [100], slots: [100, null] } }), pair: oneReserve });
     expect(html).toContain('Picked as redtape&#x27;s reserve 1');
     expect(html).toMatch(/<button[^>]*>Remove<\/button>/);
     expect(html).not.toContain('>Choose as reserve 1<');
@@ -82,7 +82,7 @@ describe('reserve picker', () => {
   });
 
   it('keeps a saved pick on an item blocked afterwards, with Remove', () => {
-    const html = render({ table: { ...props.table, blocked: [100] }, targets: target({ blockedHr: {}, current: { characterId: 'c1', picks: [100], slots: [100, null] } }), pair: oneReserve });
+    const html = render({ table: { ...props.table, blocked: [100] }, targets: target({ blockedHr: {}, current: { characterId: 'c1', savedCharacterId: 'c1', picks: [100], slots: [100, null] } }), pair: oneReserve });
     expect(html).toContain('Picked as your reserve 1');
     expect(html).toMatch(/<button[^>]*>Remove<\/button>/);
     expect(html).not.toContain('>Choose as reserve 1<');
@@ -91,7 +91,7 @@ describe('reserve picker', () => {
   });
 
   it('adds no note under a saved pick on an open item', () => {
-    const html = render({ targets: target({ blockedHr: {}, current: { characterId: 'c1', picks: [100], slots: [100, null] } }), pair: oneReserve });
+    const html = render({ targets: target({ blockedHr: {}, current: { characterId: 'c1', savedCharacterId: 'c1', picks: [100], slots: [100, null] } }), pair: oneReserve });
     expect(html).toMatch(/<button[^>]*>Remove<\/button>/);
     expect(html).not.toContain('You can keep it or remove it.');
   });
@@ -117,7 +117,7 @@ describe('reserve picker', () => {
 });
 
 describe('reserves section', () => {
-  const saved = target({ current: { characterId: 'c1', picks: [100], slots: [100, null] } });
+  const saved = target({ current: { characterId: 'c1', savedCharacterId: 'c1', picks: [100], slots: [100, null] } });
 
   it('shows the lock time once, in the lede', () => {
     const html = section();

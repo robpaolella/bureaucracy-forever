@@ -16,13 +16,14 @@ import { GET, PUT } from '@/app/api/raids/[id]/reserves/route';
 import { DELETE } from '@/app/api/raids/[id]/route';
 import { writeOperationBatch } from './addon-batch';
 import { parseOperation, type Operation } from './addon-operations';
-import { PATCH as voidAward } from '@/app/api/raids/[id]/loot/[awardId]/route';
 import { GET as snapshotRoute } from '@/app/api/raids/[id]/snapshot/route';
 import { loadSnapshot } from './addon-snapshot';
+import { loadCatchup } from './helper-catchup';
 import { loadActiveReserves, loadLootLogContext, type ReserveWindowData } from './loot-data';
-import { setReserveSettings } from './loot-blocks';
+import { lockReserveTier, setReserveSettings } from './loot-blocks';
 import { resolveDrop } from './loot-rules';
 import { runTick } from './tick';
+import { removeCharacter } from './characters';
 
 const FIRST = new Date('2099-06-01T20:00:00.000Z');
 const SECOND = new Date('2099-06-03T20:00:00.000Z');
@@ -308,22 +309,121 @@ describe.skipIf(process.env.RESERVE_PAIR_INTEGRATION !== '1')('per-raid reserve 
     expect(((await (await get('night1')).json()) as ReserveWindowData).reserves).toEqual([]);
   });
 
-  it('deleting the first night keeps every member\'s picks, whichever of a save and the delete commits first', async () => {
+  // The tier lock orders a save and the handoff; each order is pinned by holding the lock from an outside transaction.
+  const holdTier = async () => {
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    let locked!: () => void;
+    const ready = new Promise<void>((r) => { locked = r; });
+    const tx = db.$transaction(async (t) => { await lockReserveTier(t, 'tier'); locked(); await held; }, { timeout: 30_000 });
+    await ready;
+    return { release, done: tx };
+  };
+  const settle = (p: Promise<Response>) => new Promise<void>((r) => setTimeout(r, 400)).then(() => p);
+
+  it('save first, then delete the first night: the save moves to the surviving night with the other picks', async () => {
     await seed();
     await put('night1', { characterId: 'ana-main', picks: [1, 2, 3] });
     as('bo');
     await put('night1', { characterId: 'bo-main', picks: [4] });
     as('ana');
+    const hold = await holdTier();
     const saving = put('night1', { characterId: 'ana-main', picks: [5, 6] });
+    await new Promise((r) => setTimeout(r, 600));
     as('officer');
     const deleting = DELETE(new Request('http://localhost', { method: 'DELETE' }), ctx('night1'));
-    const [saved, deleted] = await Promise.all([saving, deleting]);
-    expect(deleted.status).toBe(200);
-    const ana = items(await db.reserve.findMany({ where: { raidId: 'night2', userId: 'ana' } }));
-    // The save either landed before the handoff (and moved with it) or was refused after it: never lost, never half-applied.
-    expect(ana).toEqual(saved.status === 200 ? [5, 6] : [1, 2, 3]);
+    await new Promise((r) => setTimeout(r, 600));
+    hold.release(); await hold.done;
+    const saved = await saving;
+    expect(saved.status).toBe(200);
+    expect((await deleting).status).toBe(200);
+    expect(items(await db.reserve.findMany({ where: { raidId: 'night2', userId: 'ana' } }))).toEqual([5, 6]);
     expect(items(await db.reserve.findMany({ where: { raidId: 'night2', userId: 'bo' } }))).toEqual([4]);
     expect(await db.reserve.count({ where: { raidId: 'night1' } })).toBe(0);
+    // A save to the removed night is refused, and the surviving night is the new home.
+    as('ana');
+    const stale = await put('night1', { characterId: 'ana-main', picks: [1] });
+    expect(stale.status).toBe(404);
+    const again = await put('night2', { characterId: 'ana-main', picks: [1, 6] });
+    expect(again.status).toBe(200);
+    expect(items(await db.reserve.findMany({ where: { raidId: 'night2', userId: 'ana' } }))).toEqual([1, 6]);
+  });
+
+  it('delete first, then save: the save to the removed night is refused and every pick survives', async () => {
+    await seed();
+    await put('night1', { characterId: 'ana-main', picks: [1, 2, 3] });
+    as('bo');
+    await put('night1', { characterId: 'bo-main', picks: [4] });
+    as('officer');
+    const hold = await holdTier();
+    const deleting = DELETE(new Request('http://localhost', { method: 'DELETE' }), ctx('night1'));
+    await new Promise((r) => setTimeout(r, 600));
+    as('ana');
+    const saving = put('night1', { characterId: 'ana-main', picks: [5, 6] });
+    await new Promise((r) => setTimeout(r, 600));
+    hold.release(); await hold.done;
+    expect((await deleting).status).toBe(200);
+    expect((await settle(saving)).status).toBe(404);
+    expect(items(await db.reserve.findMany({ where: { raidId: 'night2', userId: 'ana' } }))).toEqual([1, 2, 3]);
+    expect(items(await db.reserve.findMany({ where: { raidId: 'night2', userId: 'bo' } }))).toEqual([4]);
+  });
+
+  it('a pick chosen as Reserve 2 with Reserve 1 empty stays Reserve 2 after saving and reopening', async () => {
+    await seed({ count: 3 });
+    expect((await put('night1', { characterId: 'ana-main', picks: [4], slots: [1] })).status).toBe(200);
+    expect((await stored('night1')).map((r) => [r.kind, r.itemId])).toEqual([['SR', 4]]);
+    const window = (await (await get('night2')).json()) as ReserveWindowData;
+    expect(window.targets.find((t) => t.self)?.current.slots).toEqual([null, 4, null]);
+    expect((await put('night1', { characterId: 'ana-main', picks: [4, 5], slots: [1, 0] })).status).toBe(200);
+    expect((await stored('night1')).map((r) => [r.kind, r.itemId])).toEqual([['HR', 5], ['SR', 4]]);
+    for (const slots of [[1], [0, 0], [9, 8], 'x']) expect((await put('night1', { characterId: 'ana-main', picks: [4, 5], slots })).status).toBe(400);
+    expect((await stored('night1')).map((r) => [r.kind, r.itemId])).toEqual([['HR', 5], ['SR', 4]]);
+  });
+
+  it('a malformed picks value is a 400 that leaves the stored picks untouched', async () => {
+    await seed();
+    await put('night1', { characterId: 'ana-main', picks: [1, 2] });
+    for (const picks of ['1,2', { a: 1 }, [1, 'x'], null, [1, 1.5]]) {
+      expect((await put('night1', { characterId: 'ana-main', picks, hr: null, sr: null })).status).toBe(400);
+    }
+    expect((await stored('night1')).map((r) => r.itemId)).toEqual([1, 2]);
+  });
+
+  it('a count edit that waited on the tier lock judges the count another edit set meanwhile, not the one it first read', async () => {
+    await seed({ count: 2 });
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    let locked!: () => void;
+    const ready = new Promise<void>((r) => { locked = r; });
+    const other = db.$transaction(async (tx) => {
+      await lockReserveTier(tx, 'tier');
+      locked();
+      await new Promise((r) => setTimeout(r, 600));
+      await tx.raid.updateMany({ data: { reserveCount: 5 } });
+      await tx.reserve.createMany({ data: [1, 2, 3, 4].map((itemId, i) => ({ raidId: 'night1', userId: 'ana', characterId: 'ana-main', itemId, kind: (['HR', 'SR', 'SLOT_3', 'SLOT_4'] as const)[i] })) });
+      await held;
+    }, { timeout: 20_000 });
+    await ready;
+    const waiting = setReserveSettings('night1', { count: 3 });
+    await new Promise((r) => setTimeout(r, 800));
+    release(); await other;
+    const result = await waiting;
+    expect(result).toMatchObject({ ok: false, status: 409 });
+    expect((await db.raid.findUniqueOrThrow({ where: { id: 'night1' } })).reserveCount).toBe(5);
+    expect(await db.reserve.count({ where: { raidId: 'night1' } })).toBe(4);
+  });
+
+  it('removing an alt keeps the shared picks under the main; a single-night raid still drops them with the character', async () => {
+    await seed();
+    await db.signup.updateMany({ where: { userId: 'ana' }, data: { characterId: 'ana-alt' } });
+    await put('night1', { characterId: 'ana-alt', picks: [1, 2] });
+    await db.raid.create({ data: { id: 'solo', name: 'Solo', startsAt: new Date('2099-07-01T20:00:00Z'), locksAt: new Date('2099-07-01T20:00:00Z'), requirements: {}, templateId: 'tier', postedAt: new Date('2099-05-01'), reserveCount: 2 } });
+    await db.signup.create({ data: { raidId: 'solo', userId: 'ana', characterId: 'ana-alt', response: 'ACCEPT', source: 'WEB' } });
+    await db.reserve.create({ data: { raidId: 'solo', userId: 'ana', characterId: 'ana-alt', itemId: 3, kind: 'HR' } });
+    expect((await removeCharacter('ana', 'ana-alt')).status).toBe(200);
+    expect((await db.reserve.findMany({ where: { raidId: 'night1', userId: 'ana' }, select: { characterId: true, itemId: true }, orderBy: { itemId: 'asc' } })))
+      .toEqual([{ characterId: 'ana-main', itemId: 1 }, { characterId: 'ana-main', itemId: 2 }]);
+    expect(await db.reserve.count({ where: { raidId: 'solo' } })).toBe(0);
   });
 
   it('one reminder covers a pair: a member on both nights and one on night two alone are each named once', async () => {
@@ -342,12 +442,19 @@ describe.skipIf(process.env.RESERVE_PAIR_INTEGRATION !== '1')('per-raid reserve 
     await seed();
     await put('night1', { characterId: 'ana-main', picks: [1, 2] });
     as('officer');
-    const parts = async (raidId: string) => (await (await snapshotRoute(new Request('http://localhost'), ctx(raidId))).json()) as { parts: string[] };
-    const first = await parts('night1'), second = await parts('night2');
-    expect(first.parts.length).toBeGreaterThan(0);
-    expect(second.parts.length).toBeGreaterThan(0);
-    const holders = (raidId: string) => loadSnapshot(raidId).then((snap) => Object.entries(snap?.reserves ?? {}).map(([item, list]) => [item, list.map((h) => h.user)]).sort());
-    expect(await holders('night1')).toEqual(await holders('night2'));
+    const text = async (raidId: string) => {
+      const res = await snapshotRoute(new Request('http://localhost'), ctx(raidId));
+      expect(res.status).toBe(200);
+      const { parts } = (await res.json()) as { parts: string[] };
+      expect(parts.length).toBeGreaterThan(0);
+      return parts.map((line, i) => { const m = /^BFSNAP1:(\d+)\/(\d+):([\s\S]*)$/.exec(line)!; expect([Number(m[1]), Number(m[2])]).toEqual([i + 1, parts.length]); return m[3]; }).join('');
+    };
+    const first = await text('night1'), second = await text('night2');
+    // The reserves are the same on both nights; only the raid's own code differs.
+    const reserves = (t: string) => /reserves=\{([\s\S]*?)\},awards=/.exec(t)?.[1];
+    expect(reserves(first)).toBeDefined();
+    expect(reserves(first)).toContain('[1]={{');
+    expect(reserves(second)).toBe(reserves(first));
   });
 
   it('an award on night one stays spent on night two; a void sent for the wrong night changes nothing, the right night restores the pick', async () => {
@@ -363,17 +470,20 @@ describe.skipIf(process.env.RESERVE_PAIR_INTEGRATION !== '1')('per-raid reserve 
 
     // The add-on on night two sees both awards, but a void reaching the site for night two names no award of that night.
     const wrong = await batch('night2', [{ type: 'void', id: 'vd-wrong-1', raid: 'night2', key: 'aw-pair-one1', reason: 'mistake' }, { type: 'void', id: 'vd-wrong-2', raid: 'night2', key: `site-${manual.id}`, reason: 'mistake' }]);
-    expect(wrong.map((r) => r.status)).not.toContain('voided');
+    expect(wrong.map((r) => [r.id, r.status])).toEqual([['vd-wrong-1', 'rejected'], ['vd-wrong-2', 'pending']]);
+    expect((wrong[0] as { code?: string }).code).toBe('key-conflict');
     expect((await db.lootAward.findMany({ where: { voidedAt: { not: null } } }))).toEqual([]);
     expect(await awards()).toEqual([['aw-pair-one1', 1, false], [`site-${manual.id}`, 2, false]]);
-    // Catch-up for night two is its own awards only, not night one's.
-    expect((await db.lootAward.count({ where: { raidId: 'night2' } }))).toBe(0);
+    // Catch-up: night one still lists both awards unvoided with no void waiting; night two owns no award and only holds the stray void.
+    const one = await loadCatchup('night1'), two = await loadCatchup('night2');
+    expect(one?.awards.map((a) => [a.key, a.voided])).toEqual([['aw-pair-one1', false], [`site-${manual.id}`, false]]);
+    expect(one?.voids).toEqual([]);
+    expect(two?.awards).toEqual([]);
 
-    // On the right night both voids take, and night two's snapshot lets the resolver offer the picks again.
-    expect((await batch('night1', [{ type: 'void', id: 'vd-right-1', raid: 'night1', key: 'aw-pair-one1', reason: 'mistake' }]))[0]).toMatchObject({ status: 'voided' });
-    const manualVoid = await voidAward(new Request('http://localhost', { method: 'PATCH', body: JSON.stringify({ reason: 'mistake' }) }), { params: Promise.resolve({ id: 'night1', awardId: manual.id }) });
-    expect(manualVoid.status).toBe(200);
+    // On the right night both keys void through the batch, and night two's snapshot lets the resolver offer the picks again.
+    expect((await batch('night1', [{ type: 'void', id: 'vd-right-1', raid: 'night1', key: 'aw-pair-one1', reason: 'mistake' }, { type: 'void', id: 'vd-right-2', raid: 'night1', key: `site-${manual.id}`, reason: 'mistake' }])).map((r) => r.status)).toEqual(['voided', 'voided']);
     expect(await awards()).toEqual([['aw-pair-one1', 1, true], [`site-${manual.id}`, 2, true]]);
+    expect((await loadCatchup('night1'))?.awards.map((a) => a.voided)).toEqual([true, true]);
     const { raidAwards, hrAwards } = await loadLootLogContext('night2');
     const holders = (await loadActiveReserves('night2')).map((r) => ({ userId: r.userId, characterId: r.characterId, itemId: r.itemId, kind: r.kind }));
     expect(resolveDrop(1, holders, raidAwards, hrAwards)).toMatchObject({ mode: 'RESERVE', contenders: [{ userId: 'ana', itemId: 1 }] });

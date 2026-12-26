@@ -137,7 +137,7 @@ export function pickUnavailable(itemId: number, ctx: { won: ReadonlySet<number>;
  * it was saved with (what decideReserve keeps). Switching back to that character restores
  * such a pick to an empty slot, since it can't be chosen again.
  */
-export function draftPickFor(slot: number, draft: number | null, characterId: string, ctx: { won: readonly number[]; blocked: readonly number[]; saved: { characterId: string | null; picks: readonly number[] } }): number | null {
+export function draftPickFor(slot: number, draft: number | null, characterId: string, ctx: { won: readonly number[]; blocked: readonly number[]; saved: { characterId: string | null; /** Each pick under its slot number; empty slots are null. */ picks: readonly (number | null)[] } }): number | null {
   const saved = ctx.saved.characterId === characterId ? (ctx.saved.picks[slot] ?? null) : null;
   const kept = saved !== null && ctx.blocked.includes(saved) && !ctx.won.includes(saved) ? saved : null;
   if (draft === null) return kept;

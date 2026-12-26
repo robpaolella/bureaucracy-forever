@@ -10,6 +10,7 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh }) }));
 // Keep the real window, form, select and buttons; replace only the unrelated picker surface.
 vi.mock('./ReservePicker', () => ({ ReservePicker: ({ onChange }: { onChange: (slot: number, item: number | null) => void }) => <>
   <button type="button" onClick={() => onChange(0, 1)}>Pick blade</button>
+  <button type="button" onClick={() => onChange(1, 1)}>Pick blade second</button>
   <button type="button" onClick={() => onChange(0, null)}>Clear first</button>
   <button type="button" onClick={() => onChange(1, null)}>Clear second</button>
 </> }));
@@ -18,7 +19,7 @@ const fixture = (): ReserveWindowData => ({
   table: { bosses: [], blocked: [], items: {} }, reserves: [], lockAt: raid.startsAt, locked: false, cancelled: false, reservesAllowed: true, pair: { count: 2, nights: null, followUp: false, firstCancelled: false, activeNight: null, lockGap: 120, older: null },
   targets: [{ userId: 'member', name: 'Redtape', self: true, blockedHr: {},
     characters: [{ id: 'main', name: 'Redtape', wowClass: 'warrior', isMain: true }, { id: 'alt', name: 'Triplicate', wowClass: 'mage', isMain: false }],
-    current: { characterId: 'main', picks: [1, 2], slots: [1, 2] } }],
+    current: { characterId: 'main', savedCharacterId: 'main', picks: [1, 2], slots: [1, 2] } }],
 });
 let root: Root, host: HTMLDivElement;
 const notify = vi.fn(), onClose = vi.fn(), fetcher = vi.fn();
@@ -50,15 +51,33 @@ describe('ReserveWindow character choice', () => {
       { kind: 'HR', itemId: 1, itemName: 'Blade', reason: 'This character already won that item.' },
       { kind: 'SR', itemId: 2, itemName: 'Ring', reason: 'Not open to reserves' },
     ] })); await save();
-    expect(fetcher).toHaveBeenCalledTimes(1); expect(body(0)).toEqual({ characterId: 'alt', picks: [1, 2] });
+    expect(fetcher).toHaveBeenCalledTimes(1); expect(body(0)).toEqual({ characterId: 'alt', picks: [1, 2], slots: [0, 1] });
     expect(notify).toHaveBeenCalledWith(expect.objectContaining({ detail: 'Removed reserve on Blade: This character already won that item. Removed reserve on Ring: Not open to reserves' }));
     expect(onClose).toHaveBeenCalledOnce(); expect(refresh).toHaveBeenCalledOnce();
+  });
+  it('sends a pick chosen in Reserve 2 under slot 2 when Reserve 1 stays empty', async () => {
+    const data = fixture(); data.targets[0].current = { characterId: 'main', savedCharacterId: 'main', picks: [], slots: [null, null] }; await render(data);
+    await click('Pick blade second'); fetcher.mockResolvedValue(response()); await save();
+    expect(body(0)).toMatchObject({ picks: [1], slots: [1] });
+  });
+  it('sends the character switch to the night the member is signed up for', async () => {
+    const data = fixture(); data.targets[0].signupRaidId = 'night-two'; await render(data); await choose('alt'); await click('Clear first'); await click('Clear second');
+    fetcher.mockResolvedValue(response()); await save();
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual(['/api/raids/raid/reserves', '/api/raids/night-two/signup/character']);
+  });
+  it('keeps a blocked pick saved with another character out of the draft, and puts it back when that character is chosen', async () => {
+    const data = fixture(); data.table.blocked = [7];
+    data.targets[0].current = { characterId: 'alt', savedCharacterId: 'main', picks: [7], slots: [null, 7] };
+    await render(data); await click('Pick blade'); fetcher.mockResolvedValue(response()); await save();
+    expect(body(0)).toMatchObject({ characterId: 'alt', picks: [1], slots: [0] });
+    await render(data, false); await render(data); await choose('main'); await click('Pick blade'); fetcher.mockResolvedValue(response()); await save();
+    expect(body(1)).toMatchObject({ characterId: 'main', picks: [1, 7], slots: [0, 1] });
   });
   it('clears first, then switches, forwarding the officer target to both routes', async () => {
     const data = fixture(); data.targets[0].self = false; await render(data); await choose('alt'); await click('Clear first'); await click('Clear second');
     fetcher.mockResolvedValue(response()); await save();
     expect(fetcher.mock.calls.map(([url]) => url)).toEqual(['/api/raids/raid/reserves', '/api/raids/raid/signup/character']);
-    expect(body(0)).toEqual({ characterId: 'alt', picks: [], forUserId: 'member' });
+    expect(body(0)).toEqual({ characterId: 'alt', picks: [], slots: [], forUserId: 'member' });
     expect(body(1)).toEqual({ characterId: 'alt', forUserId: 'member' }); expect(onClose).toHaveBeenCalledOnce();
   });
   it.each([409, 403])('keeps cleared picks but restores the brought character on a second-step %s', async (status) => {
@@ -94,13 +113,13 @@ describe('ReserveWindow character choice', () => {
     const dialogText = () => host.querySelector('dialog[open]:last-of-type')?.textContent ?? '';
     it('picks kept: warns before saving, Keep changes nothing, Confirm sends the same save with the go-ahead', async () => {
       await render(); await choose('alt'); fetcher.mockResolvedValueOnce(needs()); await save();
-      expect(body(0)).toEqual({ characterId: 'alt', picks: [1, 2] });
+      expect(body(0)).toEqual({ characterId: 'alt', picks: [1, 2], slots: [0, 1] });
       expect(host.textContent).toContain('Give up your core slot?'); expect(host.textContent).toContain(WARNING);
       expect(notify).not.toHaveBeenCalled(); expect(onClose).not.toHaveBeenCalled(); expect(host.querySelector('[role="alert"]')).toBeNull();
       await click('Keep my slot');
       expect(fetcher).toHaveBeenCalledOnce(); expect(onClose).not.toHaveBeenCalled();
       fetcher.mockResolvedValueOnce(needs()); await save(); fetcher.mockResolvedValueOnce(response()); await click('Confirm');
-      expect(fetcher).toHaveBeenCalledTimes(3); expect(body(2)).toEqual({ characterId: 'alt', picks: [1, 2], confirm: true });
+      expect(fetcher).toHaveBeenCalledTimes(3); expect(body(2)).toEqual({ characterId: 'alt', picks: [1, 2], slots: [0, 1], confirm: true });
       expect(onClose).toHaveBeenCalledOnce(); expect(notify).toHaveBeenCalledOnce();
     });
     it('picks cleared: keeps the cleared picks, Keep leaves the character, Confirm sends only the switch', async () => {

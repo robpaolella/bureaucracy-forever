@@ -128,7 +128,7 @@ describe('loadReserveTargets', () => {
       { id: 'main', name: 'Main', class: 'MAGE', isMain: true },
       { id: 'alt', name: 'Alt', class: 'MAGE', isMain: false },
     ]) }]);
-    expect((await loadReserveTargets('r1', 'd1', false)).targets[0].current).toEqual({ characterId: characterId ?? 'main', picks: [], slots: [null, null] });
+    expect((await loadReserveTargets('r1', 'd1', false)).targets[0].current).toEqual({ characterId: characterId ?? 'main', savedCharacterId: null, picks: [], slots: [null, null] });
     expect(mocks.signups.mock.calls[0][0].select.character).toEqual({ select: { id: true } });
   });
 

@@ -74,6 +74,11 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
   }
   if (picks === undefined || !characterId) return NextResponse.json({ error: 'Pick a character and items.' }, { status: 400, headers: NO_STORE });
   if (body.confirm !== undefined && typeof body.confirm !== 'boolean') return NextResponse.json({ error: 'confirm must be true or false.' }, { status: 400, headers: NO_STORE });
+  // Optional: the numbered slot of each pick, so a sparse selection (Reserve 2 only) round-trips; absent, picks fill the lowest free numbers.
+  const slotsGiven = body.slots !== undefined;
+  const slots = Array.isArray(body.slots) && body.slots.length === picks.length && body.slots.every((v) => Number.isInteger(v) && v >= 0 && v < RESERVE_COUNT_MAX) && new Set(body.slots).size === picks.length
+    ? (body.slots as number[]) : null;
+  if (slotsGiven && !slots) return NextResponse.json({ error: 'Pick a character and items.' }, { status: 400, headers: NO_STORE });
   const forUserId = typeof body.forUserId === 'string' && body.forUserId ? body.forUserId : null;
   const manager = await canAccessOfficerArea(session);
   if (forUserId && !manager) return NextResponse.json({ error: 'Officers and Raid Leads only.' }, { status: 403, headers: NO_STORE });
@@ -94,7 +99,8 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
       if (raid.templateId) await lockReserveTier(tx, raid.templateId);
       // After the lock, so the switch and the count can't change between this read and the write.
       const pair = await loadPair(raidId, tx);
-      if (!pair?.reservesAllowed) throw new ReserveRefusal(409, REASONS.reservesOff);
+      if (!pair) throw new ReserveRefusal(404, 'No such raid.');
+      if (!pair.reservesAllowed) throw new ReserveRefusal(409, REASONS.reservesOff);
       const nights = await tx.signup.findMany({ where: { raidId: { in: pairRaidIds(pair) }, userId: target.id }, include: { character: { select: MAIN_CHARACTER.select }, user: { select: { characters: MAIN_CHARACTER } } } });
       // Picks are open on Accept or Tentative on either night; the switch rule runs on the viewed night when it can.
       const eligibleNights = nights.filter((n) => signupAnswer(n.response).eligible);
@@ -126,12 +132,15 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
       if (!result.ok) throw new ReserveRefusal(result.status, result.reason);
       // Rows that stay as they are keep their identity, setter, timestamp and slot number, so a save that changes one pick leaves the others
       // under the numbers they had; a blocked item's row stays even past the count, as no new reserve may take it.
-      const kept = existing.filter((r) => r.characterId === characterId && picks.includes(r.itemId) && (blocked.has(r.itemId) || RESERVE_KINDS.indexOf(r.kind) < pair.reserveCount));
+      if (slots && slots.some((n) => n >= pair.reserveCount)) throw new ReserveRefusal(400, 'Pick a character and items.');
+      const slotOf = new Map(picks.map((id, i) => [id, slots ? RESERVE_KINDS[slots[i]] : undefined] as const));
+      const kept = existing.filter((r) => r.characterId === characterId && picks.includes(r.itemId) && (blocked.has(r.itemId) || RESERVE_KINDS.indexOf(r.kind) < pair.reserveCount)
+        && (slotOf.get(r.itemId) === undefined || slotOf.get(r.itemId) === r.kind));
       await tx.reserve.deleteMany({ where: { raidId: pair.homeId, userId: target.id, ...(kept.length ? { id: { notIn: kept.map((r) => r.id) } } : {}) } });
       const fresh = picks.filter((id) => !kept.some((k) => k.itemId === id));
       // A pick moved to another character keeps its old number when that is still free, the rest take the lowest free ones.
       const taken = kept.map((k) => k.kind);
-      const wanted = fresh.map((id) => { const was = existing.find((r) => r.itemId === id)?.kind; return was && RESERVE_KINDS.indexOf(was) < pair.reserveCount && !taken.includes(was) ? was : null; });
+      const wanted = fresh.map((id) => { const was = slotOf.get(id) ?? existing.find((r) => r.itemId === id)?.kind; return was && RESERVE_KINDS.indexOf(was) < pair.reserveCount && !taken.includes(was) ? was : null; });
       const claimed = [...taken, ...wanted.filter((k): k is NonNullable<typeof k> => k !== null)];
       const spare = freeKinds(claimed, fresh.length);
       const kinds = wanted.map((k) => k ?? spare.shift()!);

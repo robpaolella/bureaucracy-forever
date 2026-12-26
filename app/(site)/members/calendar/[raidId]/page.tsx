@@ -235,7 +235,7 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
 
   // Loot reserves: behind LOOT_ENABLED, on raids whose tier has a table.
   const showLoot = lootEnabled() && raid.templateId !== null;
-  const [loadedTable, reserves, reserveTargets, awards, logContext] = showLoot
+  const [loadedTable, reserves, reserveTargets, awards, logContext, nightReserves] = showLoot
     ? await Promise.all([
         // Officers get the empty view too, so the loot log can add a tier's first item.
         loadLootTable(raid.templateId!, { allowEmpty: plannerAccess }),
@@ -244,8 +244,10 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
         loadReserveTargets(raid.id, session.discordId, plannerAccess, pairLoaded),
         plannerAccess ? loadAwards(raid.id) : Promise.resolve([]),
         plannerAccess ? loadLootLogContext(raid.id, pairLoaded) : Promise.resolve(null),
+        // The loot log resolves winners from this night's Accept and Tentative holders only; the full list above is for display.
+        plannerAccess ? loadActiveReserves(raid.id, { pair: pairLoaded }) : Promise.resolve([]),
       ])
-    : [null, [], null, [], null];
+    : [null, [], null, [], null, []];
   // The reserves window and the member loot list keep their rule: a table with items.
   const table = loadedTable && Object.keys(loadedTable.items).length > 0 ? loadedTable : null;
   const memberLoot = table && reserveTargets && !plannerAccess && session.role === 'member' ? await loadMemberRaidLoot(raid.id) : null;
@@ -363,7 +365,7 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
         )}
         {memberLoot && <RaidLoot key={raid.id} raidId={raid.id} initial={memberLoot} />}
         {loadedTable && logContext && !card.cancelled && raid.templateId && (
-          <LootLog raidId={raid.id} templateId={raid.templateId} templateName={raid.template?.name ?? ''} table={loadedTable} reserves={reserves} candidates={logContext.candidates} raidAwards={logContext.raidAwards} hrAwards={logContext.hrAwards} awards={awards} staging={isStagingDeployment()} />
+          <LootLog raidId={raid.id} templateId={raid.templateId} templateName={raid.template?.name ?? ''} table={loadedTable} reserves={nightReserves} candidates={logContext.candidates} raidAwards={logContext.raidAwards} hrAwards={logContext.hrAwards} awards={awards} staging={isStagingDeployment()} />
         )}
       </div>
       </ReservesOpen>

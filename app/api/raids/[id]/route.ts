@@ -1,6 +1,6 @@
 import { after, NextResponse } from 'next/server';
 import { applySeriesCore, coreCandidates, coreListError, editCoreList, lockCoreRaids, overlapWarnings, overWarnings, sameCoreList, seriesRaidsAfter, type CoreCandidate, type CoreWarning } from '@/lib/core-list';
-import { applyReserveSettings, lockReserveTier, type ReserveSettingsResult } from '@/lib/loot-blocks';
+import { checkReserveSettings, writeReserveSettings, lockReserveTier, type ReserveSettingsResult } from '@/lib/loot-blocks';
 import { enqueue } from '@/lib/outbox';
 import { queueLinkedPostUpdate } from '@/lib/raid-link-outbox';
 import { queueClosingPost } from '@/lib/officer-thread';
@@ -139,17 +139,18 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   // changes first, so that fill sees the slots it holds, and its messages commit with the edit (finding 9).
   let edited: CoreWarning[] = [];
   const updated = await db.$transaction(async (tx) => {
-    // The reserve settings go first, under the tier lock, and a refusal rolls back everything below; left out, the stored values stay.
-    if (value.reservesAllowed !== undefined || value.reserveCount !== undefined) {
-      const set = await applyReserveSettings(tx, raid.id, { allowed: value.reservesAllowed, count: value.reserveCount });
-      if (!set.ok) throw new ReserveSettingsRefused(set);
-    }
+    // The reserve settings are judged first, under the tier lock, and a refusal rolls back everything below; left out, the
+    // stored values stay. They are written last: the posting tick takes a slot lock before it writes a Raid row, so this
+    // edit must take its slot locks before any row write too.
+    const settings = { allowed: value.reservesAllowed, count: value.reserveCount };
+    const checked = value.reservesAllowed !== undefined || value.reserveCount !== undefined ? await checkReserveSettings(tx, raid.id, settings) : null;
+    if (checked && !checked.ok) throw new ReserveSettingsRefused(checked);
     // Lock this raid (and with "future" every later one) before changing any, slot locks then rows (lockRaidSlots),
     // and read each again: a raid that started or was cancelled while this request waited is not changed.
     const later = listChanges && scope === 'future' && raid.seriesId ? await seriesRaidsAfter(tx, raid.seriesId, raid.startsAt) : [];
     const open = listChanges ? await lockCoreRaids(tx, [raid.id, ...later]) : null;
     if (open && !open.delete(raid.id)) throw new RaidStarted();
-    return editRoleNumbers(tx, raid.id, value.requirements, async () => {
+    const result = await editRoleNumbers(tx, raid.id, value.requirements, async () => {
       const before = await tx.raid.findUniqueOrThrow({ where: { id: raid.id }, select: { name: true, startsAt: true, durationMin: true, locksAt: true } });
       const saved = await tx.raid.update({
         where: { id: raid.id },
@@ -170,6 +171,8 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       if (core && open && scope === 'future' && raid.seriesId) edited = [...edited, ...await applySeriesCore(tx, raid.seriesId, open, core)];
       return saved;
     });
+    if (checked?.ok) await writeReserveSettings(tx, checked.pair, settings);
+    return result;
   }, { isolationLevel: 'ReadCommitted' }).catch((error) => {
     if (error instanceof RaidStarted) return null;
     if (error instanceof ReserveSettingsRefused) return error;

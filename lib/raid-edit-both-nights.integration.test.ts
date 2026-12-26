@@ -253,6 +253,35 @@ describe.skipIf(process.env.RAID_EDIT_BOTH_NIGHTS_INTEGRATION !== '1')('linked r
       expect(await res.json()).toMatchObject({ results: [{ raidId: 'z-first', outcome: 'skipped' }] });
       expect((await db.raid.findMany({ select: { reserveCount: true } })).map((r) => r.reserveCount)).toEqual([2, 2]);
     });
+    it.each(['this', 'both'] as const)('a shared pair edit of notes and the count together (%s) leaves both nights on the new count', async (scope) => {
+      await db.raid.updateMany({ data: { sharedReserves: true } });
+      const res = await patch({ notes: 'Bring flasks', reserveCount: 3, scope });
+      expect(res.status).toBe(200);
+      expect((await db.raid.findMany({ select: { reserveCount: true }, orderBy: { id: 'asc' } })).map((r) => r.reserveCount)).toEqual([3, 3]);
+      expect((await raid('z-first')).notes).toBe('Bring flasks');
+    });
+    it('switching reserves off from the follow-up with a note on this night only switches both nights off', async () => {
+      await db.raid.updateMany({ data: { sharedReserves: true } });
+      const res = await patch({ notes: 'Changed', reservesAllowed: false, scope: 'this', date: '2099-06-04' }, 'a-follow');
+      expect(res.status).toBe(200);
+      expect((await db.raid.findMany({ select: { reservesAllowed: true } })).map((r) => r.reservesAllowed)).toEqual([false, false]);
+      const refreshed = (await db.outboxJob.findMany({ where: { type: 'raid.update' } })).map((j) => (j.payload as { raidId: string }).raidId).sort();
+      expect(refreshed).toEqual(['a-follow', 'z-first']);
+    });
+    it('a settings edit finishes when the posting tick holds the slot lock and then writes the raid row', async () => {
+      const startsAt = new Date('2099-07-08T03:00:00Z');
+      await db.raid.create({ data: { id: 'solo', templateId: 'tier', name: 'Onyxia — Tue Jul 7', startsAt, durationMin: 180, locksAt: new Date(startsAt.getTime() - 120 * 60_000), lockInHours: 24, requirements: { tank: 1, healer: 1, dps: 8 } } });
+      let editing!: Promise<Response>;
+      const tick = db.$transaction(async (tx) => {
+        await lockRaidSlots(tx, 'solo');
+        editing = PATCH(new Request('http://localhost', { method: 'PATCH', body: JSON.stringify({ ...form, date: '2099-07-07', reserveCount: 3 }) }), { params: Promise.resolve({ id: 'solo' }) });
+        await new Promise((r) => setTimeout(r, 800));
+        await tx.raid.update({ where: { id: 'solo' }, data: { postedAt: new Date() } });
+      }, { timeout: 20_000 });
+      await tick;
+      expect((await editing).status).toBe(200);
+      expect((await raid('solo')).reserveCount).toBe(3);
+    });
     it('a pair-wide change queues a post refresh for both nights even when scoped to one', async () => {
       await db.raid.updateMany({ data: { sharedReserves: true } });
       await patch({ reserveCount: 4, scope: 'this' });
