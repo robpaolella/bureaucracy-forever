@@ -15,6 +15,9 @@ import type { CoreOption, CoreOptions } from '@/lib/core-options';
 import type { LinkedNight } from '@/lib/raid-link';
 import { EDIT_LINKED_NIGHTS } from '@/content/raid';
 import { CorePicker } from './CorePicker';
+import { ReserveCountField } from '@/components/loot/ReserveCountField';
+import { RESERVE_COUNT } from '@/content/schedule';
+import { DEFAULT_RESERVE_COUNT } from '@/lib/loot-rules';
 
 const linkedDate = (startsAt: string) => new Intl.DateTimeFormat('en-US', {
   weekday: 'long', month: 'short', day: 'numeric', timeZone: GUILD_TIMEZONE,
@@ -45,6 +48,8 @@ type Props = {
   seriesName?: string;
   /** The paired night, when this edit can apply to both. */
   linked?: LinkedNight | null;
+  /** A linked pair's reserves: one set for both nights, or one per night (a pair scheduled before they were shared). */
+  reservesPair?: 'shared' | 'older' | null;
   /** Resolve with an error message to show, or null when saved. `coreScope` is sent only when the choice was shown. */
   onSubmit: (input: RaidInput & { followUp?: { date: string; time: string } }, coreScope?: 'this' | 'future', linkedScope?: 'both' | 'this') => Promise<string | null>;
   onCancel: () => void;
@@ -56,7 +61,7 @@ type Props = {
  * the officer's own zone beneath, so nothing is ever a bare time. Validation is the same
  * `parseRaidInput` the route runs, so the form never shows an error the server would not.
  */
-export function RaidForm({ initial, templates, templateLocked = false, lootOn = false, openUntilStart = false, lockMinutes, raidId, seriesName, linked = null, submitLabel, onSubmit, onCancel }: Props) {
+export function RaidForm({ initial, templates, templateLocked = false, lootOn = false, openUntilStart = false, lockMinutes, raidId, seriesName, linked = null, reservesPair = null, submitLabel, onSubmit, onCancel }: Props) {
   const [input, setInput] = useState(initial);
   const [followUp, setFollowUp] = useState<{ date: string; time: string } | null>(null);
   const [followUpError, setFollowUpError] = useState<string | null>(null);
@@ -207,8 +212,8 @@ export function RaidForm({ initial, templates, templateLocked = false, lootOn = 
     setError(null);
     setLinkedError(null);
     setFollowUpError(null);
-    const { reservesAllowed, ...rest } = parsed.value;
-    const sent = lootOn ? { ...rest, reservesAllowed: reservesAllowed ?? true } : rest;
+    const { reservesAllowed, reserveCount, ...rest } = parsed.value;
+    const sent = lootOn ? { ...rest, reservesAllowed: reservesAllowed ?? true, ...(reserveCount === undefined ? {} : { reserveCount }) } : rest;
     const payload = followUp ? { ...sent, followUp } : sent;
     const message = await (coreChanged
       ? activeLinkedScope ? onSubmit(payload, scope, activeLinkedScope) : onSubmit(payload, scope)
@@ -269,6 +274,7 @@ export function RaidForm({ initial, templates, templateLocked = false, lootOn = 
               <span className="flex flex-col"><span className="text-sm font-semibold text-fg">{label}</span><span className="text-small text-fg-2">{hint}</span></span>
             </label>
           ))}
+          {lootOn && reservesPair === 'shared' && <p className="text-small text-fg-3">{RESERVE_COUNT.sharedScope}</p>}
         </fieldset>
       ))}
 
@@ -391,6 +397,12 @@ export function RaidForm({ initial, templates, templateLocked = false, lootOn = 
       </Field>
 
       {lootOn && <Toggle label={SCHEDULE_FORM.reservesAllowed} checked={input.reservesAllowed ?? true} onChange={(on) => set('reservesAllowed', on)} />}
+      {lootOn && (input.reservesAllowed ?? true) && (
+        <ReserveCountField value={input.reserveCount ?? DEFAULT_RESERVE_COUNT} onChange={(n) => set('reserveCount', n)} raisedFrom={raidId ? initial.reserveCount : undefined}
+          badge={reservesPair === 'shared' ? RESERVE_COUNT.badgeShared : reservesPair === 'older' ? RESERVE_COUNT.badgeOlder : undefined}
+          help={reservesPair === 'shared' ? RESERVE_COUNT.helpShared : reservesPair === 'older' ? RESERVE_COUNT.helpOlder : followUp ? RESERVE_COUNT.helpFollowUp : RESERVE_COUNT.help} />
+      )}
+      {lootOn && reservesPair === 'older' && <p className="text-small text-warn">{RESERVE_COUNT.olderNotice}</p>}
 
       <div className="flex flex-col">
         <Toggle label={SCHEDULE_FORM.standbyAllowed} checked={input.standbyAllowed ?? true} onChange={(on) => set('standbyAllowed', on)} />

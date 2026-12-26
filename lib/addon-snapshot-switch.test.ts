@@ -12,8 +12,8 @@ const stored = [{ userId: 'u_bo', characterId: 'c_bo', itemId: 16800, kind: 'HR'
 
 vi.mock('@/lib/db', () => ({
   db: {
-    raid: { findUnique: async () => ({ id: 'cm9xr2k4a0001', name: 'Molten Core - sample', startsAt: new Date(1792000000000), durationMin: 240, cancelledAt: null, templateId: 't1', template: { instance: 409 }, signups: [], core: [] }) },
-    reserve: { findMany: async ({ where }: { where: { raid?: { reservesAllowed?: boolean } } }) => (where.raid?.reservesAllowed === true && !state.reservesAllowed ? [] : stored) },
+    raid: { findUnique: async () => ({ id: 'cm9xr2k4a0001', name: 'Molten Core - sample', startsAt: new Date(1792000000000), durationMin: 240, cancelledAt: null, templateId: 't1', template: { instance: 409 }, signups: [], core: [], reservesAllowed: state.reservesAllowed, reserveCount: 2, sharedReserves: false, firstNight: null, followUp: null }) },
+    reserve: { findMany: async () => stored },
     lootAward: { findMany: async () => [] },
     user: { findMany: async ({ where }: { where: { OR: { role: string; rank?: string; inGuild?: boolean }[] } }) => state.users.filter((u) => where.OR.some((rule) => Object.entries(rule).every(([key, value]) => u[key as keyof typeof u] === value))).map((u) => ({ characters: u.characters })) },
   },

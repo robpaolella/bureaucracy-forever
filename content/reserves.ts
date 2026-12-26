@@ -1,12 +1,34 @@
 /** Copy for the reserves section of the raid detail page. */
 import { REASONS } from '@/lib/loot-rules';
 
+const pickUpTo = (count: number) => `Pick up to ${count === 1 ? '1 item' : `${count} different items`}.`;
+
 export const RESERVES = {
   heading: 'Loot reserves',
   reserve: 'Reserve loot',
-  /** Followed by the lock time and a full stop. */
-  lede: 'You may select two loot reserves per raid, on different items. Both count the same. Reserves for this raid will lock at',
+  /**
+   * The section's first line, followed by the lock time and `ledeTail`. `nights` names both nights of a shared pair
+   * ("Tuesday, Dec 15 and Thursday, Dec 17"); `older` is a pair scheduled before reserves were shared.
+   */
+  lede: (count: number, nights: string | null, older = false) => `${pickUpTo(count)} All your picks are equal. ${nights ? `Your picks cover both nights, ${nights}. Reserves lock at` : older ? 'Reserves for this night lock at' : 'Reserves for this raid will lock at'}`,
+  /** After the lock time: the follow-up night's page also says why the lock is early. */
+  ledeTail: (sharedFollowUp: boolean) => (sharedFollowUp ? ', two hours before the first night.' : '.'),
   locked: 'Reserves are locked. Please contact an officer to request a change.',
+  /** Locked on a shared pair: the lock counted from the first night. */
+  lockedPair: 'Reserves are locked. They locked two hours before the first night. Please contact an officer to request a change.',
+  /** Locked, a shared pair, and the member holds none: they joined after the first night's lock. */
+  lockedLate: 'Reserves are locked. They locked two hours before the first night. Please contact an officer to add yours.',
+  firstCancelledTitle: 'The first night was cancelled.',
+  firstCancelled: 'Your picks now count for this night only, and reserves lock at',
+  olderPair: (other: string) => `This pair was scheduled before reserves were shared. Your reserves for this night are separate from ${other}'s.`,
+  sharedBadge: 'both nights',
+  pickedOf: (picked: number, count: number) => `${picked} of ${count} picked`,
+  allowed: (count: number) => `This raid allows ${count} reserve${count === 1 ? '' : 's'} per member.`,
+  officerLede: 'Officers see every member’s picks for both nights.',
+  byMember: 'By member',
+  byItem: 'By item',
+  groupList: 'Group the list',
+  member: 'Member',
   lockedOfficer: 'Reserves are locked. As an officer, you can still change them.',
   cancelled: 'This raid was cancelled.',
   /** Officers switched reserves off for this raid. */
@@ -19,8 +41,7 @@ export const RESERVES = {
   you: (name: string) => `${name} (you)`,
   character: 'Which character?',
   singleCharacter: 'Character',
-  hr: 'Reserve 1',
-  sr: 'Reserve 2',
+  slot: (index: number) => `Reserve ${index + 1}`,
   /** Previously won by this character, not an officer's block (that is `notOpen`). */
   blocked: 'Previously won',
   /** An officer closed this item to reserves; the same words the reserve route refuses with. */
@@ -39,11 +60,11 @@ export const RESERVES = {
   trash: 'Trash',
   shared: 'Shared',
   dropsFrom: (names: string) => `Drops from ${names}`,
-  choose: (kind: 'HR' | 'SR') => `Choose as reserve ${kind === 'HR' ? '1' : '2'}`,
-  picked: (kind: 'HR' | 'SR') => `Picked as reserve ${kind === 'HR' ? '1' : '2'}`,
-  pickedDetails: (kind: 'HR' | 'SR', name: string | null) => `Picked as ${name === null ? 'your' : `${name}'s`} reserve ${kind === 'HR' ? '1' : '2'}`,
+  choose: (slot: number) => `Choose as reserve ${slot + 1}`,
+  picked: (slot: number) => `Picked as reserve ${slot + 1}`,
+  pickedDetails: (slot: number, name: string | null) => `Picked as ${name === null ? 'your' : `${name}'s`} reserve ${slot + 1}`,
   /** `name` is null when choosing for yourself. */
-  otherSlot: (_kind: 'HR' | 'SR', name: string | null) => `${name === null ? 'Your' : `${name}'s`} other reserve`,
+  otherSlot: (name: string | null) => `${name === null ? 'Your' : `${name}'s`} other reserve`,
   ineligible: 'This item is ineligible to be reserved for this raid.',
   remove: 'Remove',
   yours: 'yours',
@@ -59,8 +80,9 @@ export const RESERVES = {
   /** The reserves window. */
   title: 'Pick your reserves',
   titleFor: (name: string) => `Pick reserves for ${name}`,
-  /** Followed by the lock time and a full stop. */
-  windowLede: 'Please select two loot reserves on different items. Both count the same. You can change your selection until',
+  /** Followed by the lock time and `ledeTail`. */
+  windowLede: (count: number, nights: string | null) => `Please select up to ${count === 1 ? '1 item' : `${count} different items`}. ${count === 1 ? '' : 'They are all equal. '}${nights ? `Your picks count on both nights, ${nights}. ` : ''}You can change your selection until`,
+  followUpNote: (firstNight: string) => `You are on the follow-up night. These are the same reserves you see on ${firstNight}.`,
   notNow: 'Not now',
   cancel: 'Cancel',
   undo: 'Undo',
@@ -69,7 +91,7 @@ export const RESERVES = {
   cleared: 'Reserves cleared',
   switchFailed: (reason: string) => `Reserves cleared. Character not changed. ${reason}`,
   switchUnconfirmed: "Reserves cleared. Couldn't confirm the character change. Reload the page to check before trying again.",
-  removed: (_kind: 'HR' | 'SR', item: string, reason: string) => `Removed reserve on ${item}: ${reason}`,
+  removed: (_kind: string, item: string, reason: string) => `Removed reserve on ${item}: ${reason}`,
   sameItem: REASONS.sameItem,
   reservedForRaid: 'reserved for this raid',
   count: (n: number) => `${n} reserved`,

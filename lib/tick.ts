@@ -18,6 +18,7 @@ import { lockInRaid, unansweredCore } from '@/lib/core-lockin';
 import { reserveReminderDue, reserveReminderRecipients } from '@/lib/reserve-reminder';
 import { queueClosingPost } from '@/lib/officer-thread';
 import { postPingFor } from '@/lib/post-ping';
+import { loadPair, pairRaidIds } from '@/lib/reserve-pair';
 import { queueLinkedPostUpdate } from '@/lib/raid-link-outbox';
 import { WORKER_BUDGET_MS, runLootWorker } from '@/lib/loot-worker';
 
@@ -92,6 +93,7 @@ export async function generateInstances(now: Date, roster: string[], seriesId?: 
             requirements: parseRequirements(s.template.requirements) as unknown as Prisma.InputJsonValue,
             templateId: s.templateId,
             lockInHours: s.lockInHours,
+            reserveCount: s.reserveCount,
             seriesId: s.id,
             core: { create: core.map((c) => ({ characterId: c.id, userId: c.userId })) },
             signups: { create: await rosterSignups(roster.filter((id) => coreIds.has(id))) },
@@ -269,15 +271,20 @@ export async function runTick(now = new Date()): Promise<TickCounts> {
     });
     for (const raid of candidates) {
       if (!reserveReminderDue(raid, now, true, true)) continue;
+      // One reminder per shared pair, from the night its lock counts from; older pairs and single raids remind per raid.
+      const pair = await loadPair(raid.id);
+      if (!pair || (pair.shared && pair.lockNight.id !== raid.id)) continue;
       const sent = await db.$transaction(async (tx) => {
         const marked = await tx.raid.updateMany({
           where: { id: raid.id, remindReservesAt: null, reservesAllowed: true, status: { in: ['SCHEDULED', 'LOCKED'] }, startsAt: raid.startsAt },
           data: { remindReservesAt: now },
         });
         if (marked.count === 0) return false;
-        const signups = await tx.signup.findMany({ where: { raidId: raid.id }, select: { userId: true, response: true, standing: true, user: { select: { discordId: true, rank: true, characters: { select: { id: true } } } } } });
-        const reserves = await tx.reserve.findMany({ where: { raidId: raid.id }, select: { userId: true, kind: true } });
-        const discordIds = reserveReminderRecipients(signups, reserves);
+        const ids = pairRaidIds(pair);
+        if (ids.length > 1) await tx.raid.updateMany({ where: { id: { in: ids }, remindReservesAt: null }, data: { remindReservesAt: now } });
+        const signups = await tx.signup.findMany({ where: { raidId: { in: ids } }, select: { userId: true, response: true, standing: true, user: { select: { discordId: true, rank: true, characters: { select: { id: true } } } } } });
+        const reserves = await tx.reserve.findMany({ where: { raidId: pair.homeId }, select: { userId: true, kind: true } });
+        const discordIds = reserveReminderRecipients(signups, reserves, pair.reserveCount);
         if (discordIds.length === 0) return false;
         await enqueue('raid.reserves.remind', { raidId: raid.id, discordIds, reservesLockAt: reservesLockAt(raid.startsAt).toISOString() }, tx);
         return true;

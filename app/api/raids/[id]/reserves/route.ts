@@ -4,7 +4,8 @@ import { switchCharacterInTransaction, type RemovedReserve } from '@/lib/charact
 import { characterBrought, MAIN_CHARACTER } from '@/lib/signup-character';
 import { lootEnabled } from '@/lib/flags';
 import { hrAwardsFor, loadActiveReserves, loadLootTable, loadReserveTargets, signupAnswer, tableItemIds, type ReserveWindowData } from '@/lib/loot-data';
-import { decideReserve, REASONS, reservesLockAt, reservesLocked } from '@/lib/loot-rules';
+import { decideReserve, freeKinds, REASONS, RESERVE_COUNT_MAX } from '@/lib/loot-rules';
+import { loadPair, pairRaidIds, pairWindow } from '@/lib/reserve-pair';
 import { blockedItemIds, lockReserveTier, winLimits } from '@/lib/loot-blocks';
 import { canAccessOfficerArea } from '@/lib/raid-lead';
 import { getSession } from '@/lib/session';
@@ -32,20 +33,23 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   if (!session) return NextResponse.json({ error: 'Log in first.' }, { status: 401, headers: NO_STORE });
   if (session.role === 'social') return NextResponse.json({ error: GUILD_MEMBERS_ONLY }, { status: 403, headers: NO_STORE });
   const { id: raidId } = await params;
-  const raid = lootEnabled() ? await db.raid.findUnique({ where: { id: raidId }, select: { startsAt: true, cancelledAt: true, templateId: true, reservesAllowed: true } }) : null;
-  const table = raid?.templateId ? await loadLootTable(raid.templateId) : null;
-  if (!raid || !table) return NextResponse.json({ error: 'Not found.' }, { status: 404, headers: NO_STORE });
+  const pair = lootEnabled() ? await loadPair(raidId) : null;
+  const table = pair?.templateId ? await loadLootTable(pair.templateId) : null;
+  if (!pair || !table) return NextResponse.json({ error: 'Not found.' }, { status: 404, headers: NO_STORE });
   const [reserves, { targets }] = await Promise.all([loadActiveReserves(raidId), loadReserveTargets(raidId, session.discordId, await canAccessOfficerArea(session))]);
   const now = new Date();
   return NextResponse.json(
-    { table, reserves, targets, lockAt: reservesLockAt(raid.startsAt).toISOString(), locked: reservesLocked(raid.startsAt, now), cancelled: raid.cancelledAt !== null, reservesAllowed: raid.reservesAllowed } satisfies ReserveWindowData,
+    { table, reserves, targets, ...pairWindow(pair, now), reservesAllowed: pair.reservesAllowed } satisfies ReserveWindowData,
     { headers: NO_STORE },
   );
 }
 
 /**
- * PUT /api/raids/[id]/reserves — set (or, with two nulls, clear) a member's two equal
- * reserves for this raid. `hr` and `sr` identify slots, not priority. Body `{ characterId, hr, sr, forUserId?, confirm? }`; a member's own switch that gives up their slot is refused with 409 `{ error: <warning>, needsConfirm: true }` until `confirm: true` (SYNC-SPEC §7, Go-ahead); `forUserId` is an
+ * PUT /api/raids/[id]/reserves — set (or, with no picks, clear) a member's equal reserves for this
+ * raid, up to its count. On a shared pair the picks are the pair's, stored on its first night
+ * (lib/reserve-pair.ts), so a save from either night's page writes the same rows. Body
+ * `{ characterId, picks: number[], forUserId?, confirm? }` (`hr` and `sr`, two item ids or null,
+ * still work as a two-item list); a member's own switch that gives up their slot is refused with 409 `{ error: <warning>, needsConfirm: true }` until `confirm: true` (SYNC-SPEC §7, Go-ahead); `forUserId` is an
  * officer setting someone else's, which also works after the reserve lock
  * (lib/loot-rules.ts decideReserve). The unique indexes on Reserve back the rules up. A raid with
  * reserves switched off refuses every save, read under the tier lock its setter also takes.
@@ -57,17 +61,23 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
   if (session.role === 'social') return NextResponse.json({ error: GUILD_MEMBERS_ONLY }, { status: 403, headers: NO_STORE });
 
   const body = ((await jsonBody(request)) ?? {}) as Record<string, unknown>;
-  const hr = itemOrNull(body.hr);
-  const sr = itemOrNull(body.sr);
   const characterId = typeof body.characterId === 'string' ? body.characterId : '';
-  if (hr === undefined || sr === undefined || !characterId) return NextResponse.json({ error: 'Pick a character and items.' }, { status: 400, headers: NO_STORE });
+  let picks: number[] | undefined;
+  if (Array.isArray(body.picks)) {
+    picks = body.picks.length <= RESERVE_COUNT_MAX && body.picks.every((v) => typeof v === 'number' && Number.isSafeInteger(v)) ? (body.picks as number[]) : undefined;
+  } else {
+    const hr = itemOrNull(body.hr);
+    const sr = itemOrNull(body.sr);
+    picks = hr === undefined || sr === undefined ? undefined : [hr, sr].filter((v): v is number => v !== null);
+  }
+  if (picks === undefined || !characterId) return NextResponse.json({ error: 'Pick a character and items.' }, { status: 400, headers: NO_STORE });
   if (body.confirm !== undefined && typeof body.confirm !== 'boolean') return NextResponse.json({ error: 'confirm must be true or false.' }, { status: 400, headers: NO_STORE });
   const forUserId = typeof body.forUserId === 'string' && body.forUserId ? body.forUserId : null;
   const manager = await canAccessOfficerArea(session);
   if (forUserId && !manager) return NextResponse.json({ error: 'Officers and Raid Leads only.' }, { status: 403, headers: NO_STORE });
 
   const { id: raidId } = await params;
-  const raid = await db.raid.findUnique({ where: { id: raidId }, select: { startsAt: true, cancelledAt: true, templateId: true } });
+  const raid = await loadPair(raidId);
   if (!raid) return NextResponse.json({ error: 'No such raid.' }, { status: 404, headers: NO_STORE });
   const target = forUserId
     ? await db.user.findUnique({ where: { id: forUserId }, select: { id: true, discordId: true, characters: { select: { id: true } } } })
@@ -75,53 +85,52 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
   if (!target) return NextResponse.json({ error: forUserId ? 'No such member.' : 'Sign up as Accept or Tentative to reserve.' }, { status: forUserId ? 404 : 409, headers: NO_STORE });
 
   const items = raid.templateId ? await tableItemIds(raid.templateId) : new Set<number>();
-  const rows = [
-    ...(hr !== null ? [{ kind: 'HR' as const, itemId: hr }] : []),
-    ...(sr !== null ? [{ kind: 'SR' as const, itemId: sr }] : []),
-  ];
   const elevated = manager;
   const setById = forUserId ? (await ensureUser(session)).id : null;
-  const data = rows.map((r) => ({ ...r, raidId, userId: target.id, characterId, setById }));
   try {
     const removed = await db.$transaction(async (tx) => {
       if (raid.templateId) await lockReserveTier(tx, raid.templateId);
-      // After the lock, so the switch can't go off between this read and the write.
-      const current = await tx.raid.findUnique({ where: { id: raidId }, select: { reservesAllowed: true } });
-      if (!current?.reservesAllowed) throw new ReserveRefusal(409, REASONS.reservesOff);
-      const where = { raidId_userId: { raidId, userId: target.id } };
-      const brought = await tx.signup.findUnique({ where, include: { character: { select: MAIN_CHARACTER.select }, user: { select: { characters: MAIN_CHARACTER } } } });
+      // After the lock, so the switch and the count can't change between this read and the write.
+      const pair = await loadPair(raidId, tx);
+      if (!pair?.reservesAllowed) throw new ReserveRefusal(409, REASONS.reservesOff);
+      const nights = await tx.signup.findMany({ where: { raidId: { in: pairRaidIds(pair) }, userId: target.id }, include: { character: { select: MAIN_CHARACTER.select }, user: { select: { characters: MAIN_CHARACTER } } } });
+      // Picks are open on Accept or Tentative on either night; the switch rule runs on the viewed night when it can.
+      const eligibleNights = nights.filter((n) => signupAnswer(n.response).eligible);
+      const brought = eligibleNights.find((n) => n.raidId === raidId) ?? eligibleNights[0] ?? nights.find((n) => n.raidId === raidId);
       let removed: RemovedReserve[] = [];
       // Clearing picks changes no character; legacy mismatched reserves must remain clearable.
-      if (rows.length > 0 && (!brought || characterBrought(brought)?.id !== characterId)) {
-        const switched = await switchCharacterInTransaction(tx, { raidId, userId: target.id, characterId, actor: { role: elevated ? 'officer' : session.role }, officerOverride: elevated && !!forUserId && target.id !== setById,
+      if (picks.length > 0 && brought && signupAnswer(brought.response).eligible && characterBrought(brought)?.id !== characterId) {
+        const switched = await switchCharacterInTransaction(tx, { raidId: brought.raidId, userId: target.id, characterId, actor: { role: elevated ? 'officer' : session.role }, officerOverride: elevated && !!forUserId && target.id !== setById,
           // The member's own switch that gives up a slot needs their go-ahead, as on the character route.
           goAhead: target.discordId === session.discordId ? { confirmed: body.confirm === true } : undefined });
         if (!switched.ok) throw new ReserveRefusal(switched.status, switched.reason, 'needsConfirm' in switched);
         removed = switched.removed;
       }
-      const signup = await tx.signup.findUnique({ where, select: { response: true } });
+      const response = eligibleNights.length ? signupAnswer(eligibleNights[0].response).response : signupAnswer(brought?.response).response;
       const hrAwards = await hrAwardsFor([characterId], tx);
-      const blocked = raid.templateId ? await blockedItemIds(raid.templateId, tx) : new Set<number>();
-      const limits = raid.templateId ? await winLimits(raid.templateId, tx) : {};
-      const existing = await tx.reserve.findMany({ where: { raidId, userId: target.id } });
+      const blocked = pair.templateId ? await blockedItemIds(pair.templateId, tx) : new Set<number>();
+      const limits = pair.templateId ? await winLimits(pair.templateId, tx) : {};
+      const existing = await tx.reserve.findMany({ where: { raidId: pair.homeId, userId: target.id } });
       // Lock the holder's row so a rank change can't land between this check and the write.
       const [rank] = await tx.$queryRaw<{ rank: string }[]>`SELECT "rank"::text AS "rank" FROM "User" WHERE "id" = ${target.id} FOR UPDATE`;
       const result = decideReserve(
         { role: elevated ? 'officer' : session.role },
-        { cancelled: raid.cancelledAt !== null, startsAt: raid.startsAt, hasLootTable: items.size > 0 },
-        { characterId, hr, sr },
-        { response: signupAnswer(signup?.response).response, onTrial: rank?.rank === 'TRIAL', ownCharacterIds: target.characters.map((c) => c.id), tableItemIds: items, hrAwards, blockedItemIds: blocked, winLimits: limits, existingReserves: existing },
+        { cancelled: pair.cancelled, startsAt: pair.lockNight.startsAt, hasLootTable: items.size > 0, reserveCount: pair.reserveCount },
+        { characterId, picks },
+        { response, onTrial: rank?.rank === 'TRIAL', ownCharacterIds: target.characters.map((c) => c.id), tableItemIds: items, hrAwards, blockedItemIds: blocked, winLimits: limits, existingReserves: existing },
         new Date(),
         elevated,
       );
       if (!result.ok) throw new ReserveRefusal(result.status, result.reason);
       // Do not recreate kept rows: preserve their identity, setter and timestamp.
-      const kept = existing.filter((r) => blocked.has(r.itemId) && r.characterId === characterId && rows.some((row) => row.kind === r.kind && row.itemId === r.itemId));
-      await tx.reserve.deleteMany({ where: { raidId, userId: target.id, ...(kept.length ? { id: { notIn: kept.map((r) => r.id) } } : {}) } });
-      await tx.reserve.createMany({ data: data.filter((r) => !kept.some((k) => k.kind === r.kind)) });
+      const kept = existing.filter((r) => blocked.has(r.itemId) && r.characterId === characterId && picks.includes(r.itemId));
+      await tx.reserve.deleteMany({ where: { raidId: pair.homeId, userId: target.id, ...(kept.length ? { id: { notIn: kept.map((r) => r.id) } } : {}) } });
+      const fresh = picks.filter((id) => !kept.some((k) => k.itemId === id));
+      const kinds = freeKinds(kept.map((k) => k.kind), fresh.length);
+      await tx.reserve.createMany({ data: fresh.map((itemId, i) => ({ raidId: pair.homeId, userId: target.id, characterId, itemId, kind: kinds[i], setById })) });
       return removed;
     }, { isolationLevel: 'ReadCommitted' });
-    return NextResponse.json({ hr, sr, characterId, removed }, { headers: NO_STORE });
+    return NextResponse.json({ picks, characterId, removed }, { headers: NO_STORE });
   } catch (e) {
     if (e instanceof ReserveRefusal) return NextResponse.json({ error: e.message, ...(e.needsConfirm && { needsConfirm: true }) }, { status: e.status, headers: NO_STORE });
     // decideReserve already refused the same item twice, so this is two saves racing.

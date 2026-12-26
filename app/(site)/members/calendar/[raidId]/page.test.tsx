@@ -313,7 +313,7 @@ describe('officers\' Remove lasts until the raid is marked done (#734)', () => {
     const paired = pageRaid({ followUp: { id: 'raid-2', name: 'Onyxia — Wed Jan 2', startsAt: new Date('2099-01-03T04:00:00Z'), durationMin: 180, cancelledAt: null }, signups: [signup(1)] });
     mocks.raid.mockResolvedValueOnce(paired).mockResolvedValueOnce(pageRaid({ id: 'raid-2', signups: [{ userId: 'u1', response: 'ACCEPT', user: { discordId: 'd1' } }], core: [{ userId: 'u2' }] }));
     await render();
-    expect(mocks.raid).toHaveBeenLastCalledWith({
+    expect(mocks.raid).toHaveBeenCalledWith({
       where: { id: 'raid-2' },
       select: {
         id: true, status: true, locksAt: true, startsAt: true, durationMin: true, cancelledAt: true,
@@ -327,7 +327,8 @@ describe('officers\' Remove lasts until the raid is marked done (#734)', () => {
     mocks.raid.mockClear();
     mocks.raid.mockResolvedValue(pageRaid({ signups: [signup(1)] }));
     await render();
-    expect(mocks.raid).toHaveBeenCalledOnce();
+    // The page read and the reserve pair read; an unlinked raid adds no partner read.
+    expect(mocks.raid).toHaveBeenCalledTimes(2);
   });
 
   // Ended (start plus 180 minutes is past), not yet marked done by the tick.

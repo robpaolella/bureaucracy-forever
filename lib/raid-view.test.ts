@@ -1,7 +1,7 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ raid: vi.fn(), linked: vi.fn(), characters: vi.fn() }));
-vi.mock('@/lib/db', () => ({ db: { raid: { findUnique: mocks.raid, findMany: mocks.linked }, character: { findMany: mocks.characters } } }));
+vi.mock('@/lib/db', () => ({ db: { raid: { findUnique: mocks.raid, findMany: mocks.linked }, character: { findMany: mocks.characters }, reserve: { groupBy: async () => [] } } }));
 vi.mock('@/lib/flags', () => ({ lootEnabled: () => false, openUntilStart: () => false }));
 import { loadRaidView } from './raid-view';
 
@@ -10,7 +10,7 @@ const alt = { id: 'alt', name: 'Samplealt', class: 'PRIEST', spec: 'Holy', raidR
 const raid = (character: Record<string, unknown> | null = main, mains: Record<string, unknown>[] = [main]) => ({
   id: 'raid', name: 'Sample raid', status: 'SCHEDULED', startsAt: new Date('2099-01-01'), locksAt: new Date('2099-01-01'),
   durationMin: 180, notes: null, cancelReason: null, postedAt: null, requirements: {}, templateId: null, template: null, series: null,
-  discordThreadId: null, discordMessageId: null, officerThreadId: null, lockInHours: 24, lockedInAt: null, firstNight: null, followUp: null, core: [], standbyAllowed: true,
+  discordThreadId: null, discordMessageId: null, officerThreadId: null, lockInHours: 24, lockedInAt: null, firstNight: null, followUp: null, core: [], standbyAllowed: true, reservesAllowed: true, reserveCount: 2, sharedReserves: false,
   signups: [{ standing: 'ROSTER', response: 'ACCEPT', attended: null, character,
     user: { discordId: 'member', characters: mains, reserves: [] } }],
 });
@@ -149,7 +149,7 @@ it.each([
   const view = await loadRaidView('raid', 'member');
   expect(view?.viewer?.character).toMatchObject({ id: 'alt', level, underRaidLevel });
   expect(view?.viewer?.character).not.toHaveProperty('levelCheckedAt');
-  const select = mocks.raid.mock.calls[0][0].select.signups.select;
+  const select = mocks.raid.mock.calls.at(-1)![0].select.signups.select;
   expect(select.character.select).toMatchObject({ level: true, levelCheckedAt: true });
   expect(select.user.select.characters).toMatchObject({ where: { isMain: true }, take: 1, select: { level: true, levelCheckedAt: true } });
 });

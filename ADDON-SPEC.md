@@ -322,12 +322,21 @@ the site sends it** (see Contract follow-ups).
 
 **Holders.** `user` is the site user id, `char` the character name ("First Last", the
 same in game and on the site), `kind` is always `HR` in new snapshots. Older snapshots
-can contain `SR`; updated readers treat both kinds equally. Each user appears at most once
-per item. `trial` is true for a member on trial (shown, never rolls, as `resolveDrop` treats it). `blocked` is optional and is a
+can contain `SR`; updated readers treat both kinds equally. A member can hold any number of
+items (the raid's reserves per member, one to five, set per raid on the site), and each user appears at
+most once per item. `trial` is true for a member on trial (shown, never rolls, as `resolveDrop` treats it). `blocked` is optional and is a
 **reason, not a removal**: history that keeps a holder from rolling (a win limit from
 earlier raids) leaves the holder in the list with a reason code. Version 1 defines one:
 `win-limit`. A reader that meets an unknown code treats the holder as blocked and shows
 the code.
+
+**Follow-up raids.** A raid scheduled as the second night of a linked pair shares its reserves with the
+first night: a member's picks are the same on both nights, and a holder is listed on a night's snapshot only when
+their sign-up for that night is Accept or Tentative, under the character they bring that night. `awards` then carries
+the linked night's awards as well as this raid's, each with its `user`, so a pick won on either night is spent on the
+other; the site never sends them through the catch-up (3.4). A void under the other night still reaches this snapshot
+only as that award's `voided` flag. A holder's `blocked` never counts the linked night. `reservesLockAt` is the lock of
+the pair, 120 minutes before its first night that is not cancelled. Raids scheduled before shared reserves keep one set of reserves per night.
 
 **Baseline awards.** `{ key, boss, item, char, user, method, roll, voided }`, the same
 names as operations (section 4). `key` is the award's key. An award's `item` may be on no
@@ -995,6 +1004,12 @@ heading (`components/loot/LootLog.tsx`) and a test pins it; the id never changes
 this section changing in the same PR.
 
 ## Contract follow-ups
+
+Per-raid reserve count shared across a follow-up's two nights: the wire format and `formatVersion` remain unchanged.
+- Add-on (`bureaucracy-forever-addon`): accept any number of holders per member, one per item, `kind` `HR`; spend a pick on the
+  award list the snapshot carries, which now includes the linked night's awards; update wording that says two reserves.
+- Helper (`bureaucracy-forever-helper`): none; it passes the snapshot and awards unchanged.
+- Bot (`bureaucracy-forever-discord-bot`): none for this contract.
 
 Equal loot reserves: the wire format and `formatVersion` remain unchanged.
 - Add-on (`bureaucracy-forever-addon`): after the site is live, make `Rules.Resolve` combine

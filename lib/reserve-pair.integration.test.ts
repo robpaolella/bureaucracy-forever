@@ -1,0 +1,245 @@
+import { execFileSync } from 'node:child_process';
+import { readdirSync, readFileSync } from 'node:fs';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Pool } from 'pg';
+import { startTestDatabase } from '@/lib/test-db';
+import { PrismaPg } from '@prisma/adapter-pg';
+import { PrismaClient } from '@/lib/generated/prisma/client';
+
+const state = vi.hoisted(() => ({ db: null as unknown as PrismaClient, session: { discordId: 'd-ana', role: 'member' } as { discordId: string; role: string } }));
+vi.mock('server-only', () => ({}));
+vi.mock('@/lib/db', () => ({ get db() { return state.db; } }));
+vi.mock('@/lib/session', () => ({ getSession: async () => ({ ...state.session, name: 'Sample' }) }));
+vi.mock('@/lib/flags', () => ({ lootEnabled: () => true, openUntilStart: () => false }));
+vi.mock('@/lib/addon-release', async (real) => ({ ...(await real<typeof import('@/lib/addon-release')>()), getAddonRelease: async () => ({ status: 'none' }) }));
+import { GET, PUT } from '@/app/api/raids/[id]/reserves/route';
+import { DELETE } from '@/app/api/raids/[id]/route';
+import { loadSnapshot } from './addon-snapshot';
+import { loadActiveReserves, loadLootLogContext, type ReserveWindowData } from './loot-data';
+import { setReserveSettings } from './loot-blocks';
+import { resolveDrop } from './loot-rules';
+import { runTick } from './tick';
+
+const FIRST = new Date('2099-06-01T20:00:00.000Z');
+const SECOND = new Date('2099-06-03T20:00:00.000Z');
+const as = (who: 'ana' | 'bo' | 'cy' | 'officer') => { state.session = { discordId: `d-${who}`, role: who === 'officer' ? 'officer' : 'member' }; };
+const ctx = (id: string) => ({ params: Promise.resolve({ id }) });
+const put = (raid: string, body: unknown) => PUT(new Request('http://localhost', { method: 'PUT', body: JSON.stringify(body) }), ctx(raid));
+const get = (raid: string) => GET(new Request('http://localhost'), ctx(raid));
+const items = (rows: { itemId: number }[]) => rows.map((r) => r.itemId).sort();
+
+// RESERVE_PAIR_INTEGRATION=1 npx vitest run lib/reserve-pair.integration.test.ts
+// Owns a disposable loopback-only PostgreSQL container, never an existing database or settings file.
+describe.skipIf(process.env.RESERVE_PAIR_INTEGRATION !== '1')('per-raid reserve count shared across linked nights on PostgreSQL', () => {
+  let container: string, pool: Pool, db: PrismaClient;
+  let beforeMigration: { reserves: unknown[]; raid: unknown; series: unknown };
+  const docker = (...args: string[]) => execFileSync('docker', args, { encoding: 'utf8', timeout: 120_000 }).trim();
+  const stored = (raidId: string, userId = 'ana') => db.reserve.findMany({ where: { raidId, userId }, orderBy: { kind: 'asc' }, select: { kind: true, itemId: true, raidId: true } });
+
+  beforeAll(async () => {
+    const started = await startTestDatabase('reserve_pair_test');
+    container = started.container;
+    pool = new Pool({ connectionString: `postgresql://worker:worker@${started.binding}/reserve_pair_test` });
+    const folders = readdirSync('prisma/migrations').filter((f) => /^\d/.test(f)).sort();
+    const MIGRATION = '20261226120000_raid_reserve_count';
+    const at = folders.indexOf(MIGRATION);
+    expect(at).toBeGreaterThanOrEqual(0);
+    for (const folder of folders.slice(0, at)) await pool.query(readFileSync(`prisma/migrations/${folder}/migration.sql`, 'utf8'));
+    // What exists before the migration: a raid with a hard and a soft reserve, and a series.
+    await pool.query(`INSERT INTO "User" ("id", "discordId", "discordName") VALUES ('old', 'd-old', 'old')`);
+    await pool.query(`INSERT INTO "Character" ("id", "userId", "name", "isMain", "raidRole", "class", "spec") VALUES ('old-main', 'old', 'Old Main', true, 'TANK', 'WARRIOR', 'Sample')`);
+    await pool.query(`INSERT INTO "RaidTemplate" ("id", "name", "short", "size", "requirements") VALUES ('old-tier', 'Tier', 'T', 40, '{}')`);
+    await pool.query(`INSERT INTO "LootItem" ("id", "name", "quality", "icon", "tooltipHtml", "source", "fetchedAt") VALUES (1, 'One', 4, 'x', '', 'FOREVER', now()), (2, 'Two', 4, 'x', '', 'FOREVER', now())`);
+    await pool.query(`INSERT INTO "Raid" ("id", "name", "startsAt", "requirements", "locksAt", "updatedAt") VALUES ('old-raid', 'Old raid', now(), '{}', now(), now())`);
+    await pool.query(`INSERT INTO "Reserve" ("id", "raidId", "userId", "characterId", "itemId", "kind", "updatedAt") VALUES ('old-hr', 'old-raid', 'old', 'old-main', 1, 'HR', now()), ('old-sr', 'old-raid', 'old', 'old-main', 2, 'SR', now())`);
+    await pool.query(`INSERT INTO "RaidSeries" ("id", "templateId", "weekday", "startTime", "durationMin", "horizonWeeks", "createdById", "updatedAt") VALUES ('old-series', 'old-tier', 2, '20:00', 180, 2, 'old', now())`);
+    const read = async () => ({
+      reserves: (await pool.query(`SELECT "id", "raidId", "itemId", "kind"::text FROM "Reserve" ORDER BY "id"`)).rows,
+      raid: (await pool.query(`SELECT "name", "startsAt" FROM "Raid" WHERE "id" = 'old-raid'`)).rows[0],
+      series: (await pool.query(`SELECT "weekday", "startTime" FROM "RaidSeries" WHERE "id" = 'old-series'`)).rows[0],
+    });
+    beforeMigration = await read();
+    await pool.query(readFileSync(`prisma/migrations/${MIGRATION}/migration.sql`, 'utf8'));
+    expect(await read()).toEqual(beforeMigration);
+    for (const folder of folders.slice(at + 1)) await pool.query(readFileSync(`prisma/migrations/${folder}/migration.sql`, 'utf8'));
+    db = new PrismaClient({ adapter: new PrismaPg(pool) });
+    state.db = db;
+  }, 120_000);
+  afterAll(async () => {
+    await db?.$disconnect();
+    await pool?.end();
+    if (container) docker('stop', container);
+  });
+
+  /** Two linked nights that share reserves, three reserves allowed, and members who can sign up to either. */
+  async function seed({ shared = true, count = 3 }: { shared?: boolean; count?: number } = {}) {
+    await pool.query('TRUNCATE "User", "Raid", "RaidTemplate", "LootItem", "OutboxJob" CASCADE');
+    for (const who of ['ana', 'bo', 'cy', 'officer'] as const) {
+      await db.user.create({ data: { id: who, discordId: `d-${who}`, discordName: who, role: who === 'officer' ? 'OFFICER' : 'MEMBER', inGuild: true } });
+      await db.character.create({ data: { id: `${who}-main`, userId: who, name: `${who} Main`, isMain: true, raidRole: 'TANK', class: 'WARRIOR', spec: 'Sample' } });
+      await db.character.create({ data: { id: `${who}-alt`, userId: who, name: `${who} Alt`, isMain: false, raidRole: 'HEALER', class: 'PRIEST', spec: 'Sample' } });
+    }
+    await db.lootItem.createMany({ data: [1, 2, 3, 4, 5, 6].map((id) => ({ id, name: `Item ${id}`, quality: 4, icon: 'sample', tooltipHtml: '', source: 'FOREVER' as const, fetchedAt: new Date() })) });
+    await db.raidTemplate.create({ data: {
+      id: 'tier', name: 'Tier', short: 'T', size: 40, requirements: {},
+      lootBosses: { create: { id: 'boss', name: 'Boss', position: 0, entries: { create: [1, 2, 3, 4, 5, 6].map((itemId, position) => ({ itemId, position })) } } },
+    } });
+    const night = { requirements: {}, templateId: 'tier', postedAt: new Date('2099-05-01'), reserveCount: count, sharedReserves: shared };
+    await db.raid.create({ data: { id: 'night1', name: 'Night one', startsAt: FIRST, locksAt: FIRST, ...night } });
+    await db.raid.create({ data: { id: 'night2', name: 'Night two', startsAt: SECOND, locksAt: SECOND, firstNightId: 'night1', ...night } });
+    for (const raidId of ['night1', 'night2']) for (const who of ['ana', 'bo']) await db.signup.create({ data: { raidId, userId: who, characterId: `${who}-main`, response: 'ACCEPT', source: 'WEB' } });
+    as('ana');
+  }
+
+  it('migration: HR and SR rows and their raid stay as they were; counts default to two; the range is enforced', async () => {
+    expect(beforeMigration.reserves).toHaveLength(2);
+    const raid = (await pool.query(`SELECT "reserveCount", "sharedReserves" FROM "Raid" WHERE "id" = 'old-raid'`)).rows[0];
+    expect(raid).toEqual({ reserveCount: 2, sharedReserves: false });
+    expect((await pool.query(`SELECT "reserveCount" FROM "RaidSeries" WHERE "id" = 'old-series'`)).rows[0]).toEqual({ reserveCount: 2 });
+    for (const bad of [0, 6]) {
+      await expect(pool.query(`UPDATE "Raid" SET "reserveCount" = ${bad} WHERE "id" = 'old-raid'`)).rejects.toThrow(/Raid_reserveCount_check/);
+      await expect(pool.query(`UPDATE "RaidSeries" SET "reserveCount" = ${bad} WHERE "id" = 'old-series'`)).rejects.toThrow(/RaidSeries_reserveCount_check/);
+    }
+    // The three new slots exist beside HR and SR.
+    expect((await pool.query(`SELECT unnest(enum_range(NULL::"ReserveKind"))::text AS kind`)).rows.map((r) => r.kind)).toEqual(['HR', 'SR', 'SLOT_3', 'SLOT_4', 'SLOT_5']);
+  });
+
+  it('a raid allowing three saves three reserves and refuses a fourth', async () => {
+    await seed();
+    expect((await put('night1', { characterId: 'ana-main', picks: [1, 2, 3] })).status).toBe(200);
+    expect((await stored('night1')).map((r) => [r.kind, r.itemId])).toEqual([['HR', 1], ['SR', 2], ['SLOT_3', 3]]);
+    const fourth = await put('night1', { characterId: 'ana-main', picks: [1, 2, 3, 4] });
+    expect(fourth.status).toBe(409);
+    expect(await fourth.json()).toEqual({ error: 'This raid allows 3 reserves.' });
+    expect(await stored('night1')).toHaveLength(3);
+  });
+
+  it('the picks are one set for both nights: saved on either, shown on both, stored on the first', async () => {
+    await seed();
+    await put('night1', { characterId: 'ana-main', picks: [1, 2] });
+    expect((await put('night2', { characterId: 'ana-main', picks: [2, 3, 4] })).status).toBe(200);
+    for (const raidId of ['night1', 'night2']) {
+      const window = (await (await get(raidId)).json()) as ReserveWindowData;
+      expect(items(window.reserves)).toEqual([2, 3, 4]);
+      expect(window.targets.find((t) => t.self)?.current.picks).toEqual([2, 3, 4]);
+      expect(window.pair).toMatchObject({ count: 3 });
+    }
+    expect(await db.reserve.count({ where: { raidId: 'night2' } })).toBe(0);
+    expect(items(await db.reserve.findMany({ where: { raidId: 'night1' } }))).toEqual([2, 3, 4]);
+  });
+
+  it('a member on night two only (a late joiner) can pick, and counts on night two alone', async () => {
+    await seed();
+    await db.signup.create({ data: { raidId: 'night2', userId: 'cy', characterId: 'cy-main', response: 'ACCEPT', source: 'WEB' } });
+    as('cy');
+    expect((await put('night2', { characterId: 'cy-main', picks: [5] })).status).toBe(200);
+    expect(items(await loadActiveReserves('night2'))).toEqual([5]);
+    expect(await loadActiveReserves('night1')).toEqual([]);
+  });
+
+  it('Absent on night two stops a pick counting there, and Accept on night one keeps it counting on night one', async () => {
+    await seed();
+    await put('night1', { characterId: 'ana-main', picks: [1] });
+    await db.signup.update({ where: { raidId_userId: { raidId: 'night2', userId: 'ana' } }, data: { response: 'ABSENT' } });
+    expect(items(await loadActiveReserves('night1'))).toEqual([1]);
+    expect(await loadActiveReserves('night2')).toEqual([]);
+    const { candidates } = await loadLootLogContext('night2');
+    expect(candidates.map((c) => c.userId)).toEqual(['bo']);
+  });
+
+  it('a pick is spent when its holder receives the item on either night, and the other picks still count', async () => {
+    await seed();
+    await put('night1', { characterId: 'ana-main', picks: [1, 2] });
+    await db.lootAward.create({ data: { raidId: 'night1', itemId: 1, characterId: 'ana-main', characterName: 'ana Main', userId: 'ana', method: 'HR', recordedById: 'officer' } });
+    const { raidAwards, hrAwards } = await loadLootLogContext('night2');
+    const reserves = await loadActiveReserves('night2');
+    const spent = resolveDrop(1, reserves.map((r) => ({ userId: r.userId, characterId: r.characterId, itemId: r.itemId, kind: r.kind })), raidAwards, hrAwards);
+    const kept = resolveDrop(2, reserves.map((r) => ({ userId: r.userId, characterId: r.characterId, itemId: r.itemId, kind: r.kind })), raidAwards, hrAwards);
+    expect(spent.mode).toBe('OPEN');
+    expect(kept).toMatchObject({ mode: 'RESERVE', contenders: [{ userId: 'ana', itemId: 2 }] });
+    // Picking the won item again is refused for the same character.
+    expect((await put('night2', { characterId: 'ana-main', picks: [1, 2] })).status).toBe(409);
+  });
+
+  it('locks both nights at once before night one, for members but not officers; cancelling night one moves the lock to night two', async () => {
+    await seed();
+    await db.raid.updateMany({ where: { id: 'night1' }, data: { startsAt: new Date(Date.now() + 60 * 60_000) } });
+    as('ana');
+    const late = await put('night2', { characterId: 'ana-main', picks: [1] });
+    expect(late.status).toBe(409);
+    expect((await late.json()).error).toMatch(/locked/i);
+    as('officer');
+    expect((await put('night2', { characterId: 'ana-main', picks: [1], forUserId: 'ana' })).status).toBe(200);
+    await db.raid.update({ where: { id: 'night1' }, data: { cancelledAt: new Date() } });
+    as('ana');
+    expect((await put('night2', { characterId: 'ana-main', picks: [2] })).status).toBe(200);
+    const window = (await (await get('night2')).json()) as ReserveWindowData;
+    expect(window).toMatchObject({ locked: false, cancelled: false, pair: { firstCancelled: true } });
+  });
+
+  it('refuses lowering the count while a member holds more, naming them, and lowers both nights once nobody does', async () => {
+    await seed();
+    await put('night1', { characterId: 'ana-main', picks: [1, 2, 3] });
+    const refused = await setReserveSettings('night2', { count: 2 });
+    expect(refused).toMatchObject({ ok: false, status: 409 });
+    expect(refused.ok === false && refused.error).toContain('ana (3)');
+    expect((await db.raid.findMany({ select: { reserveCount: true } })).map((r) => r.reserveCount)).toEqual([3, 3]);
+    await put('night1', { characterId: 'ana-main', picks: [1, 2] });
+    expect(await setReserveSettings('night2', { count: 2 })).toEqual({ ok: true });
+    expect((await db.raid.findMany({ select: { reserveCount: true } })).map((r) => r.reserveCount)).toEqual([2, 2]);
+  });
+
+  it('deleting the first night hands its picks to the follow-up', async () => {
+    await seed();
+    await put('night1', { characterId: 'ana-main', picks: [1, 2, 3] });
+    as('officer');
+    expect((await DELETE(new Request('http://localhost', { method: 'DELETE' }), ctx('night1'))).status).toBe(200);
+    expect(items(await db.reserve.findMany({ where: { raidId: 'night2', userId: 'ana' } }))).toEqual([1, 2, 3]);
+    expect((await db.raid.findUniqueOrThrow({ where: { id: 'night2' } })).firstNightId).toBeNull();
+    as('ana');
+    expect(items(await loadActiveReserves('night2'))).toEqual([1, 2, 3]);
+  });
+
+  it('a pair scheduled before shared reserves keeps one set per night', async () => {
+    await seed({ shared: false, count: 2 });
+    await put('night1', { characterId: 'ana-main', picks: [1, 2] });
+    await put('night2', { characterId: 'ana-main', picks: [3] });
+    expect(items(await db.reserve.findMany({ where: { raidId: 'night1' } }))).toEqual([1, 2]);
+    expect(items(await db.reserve.findMany({ where: { raidId: 'night2' } }))).toEqual([3]);
+    expect(items(await loadActiveReserves('night1'))).toEqual([1, 2]);
+    expect(items(await loadActiveReserves('night2'))).toEqual([3]);
+    expect(((await (await get('night2')).json()) as ReserveWindowData).pair.older).not.toBeNull();
+  });
+
+  it('sends one reminder for the pair, queued from the first night, owed only by members under the count', async () => {
+    await seed({ count: 2 });
+    await put('night1', { characterId: 'ana-main', picks: [1, 2] });
+    as('bo');
+    await put('night2', { characterId: 'bo-main', picks: [3] });
+    const now = new Date(FIRST.getTime() - 3 * 60 * 60_000);
+    expect((await runTick(now)).reservesReminded).toBe(1);
+    expect((await runTick(now)).reservesReminded).toBe(0);
+    const jobs = await db.outboxJob.findMany({ where: { type: 'raid.reserves.remind' } });
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0].payload).toMatchObject({ raidId: 'night1', discordIds: ['d-bo'] });
+    expect((await db.raid.findMany({ select: { remindReservesAt: true } })).every((r) => r.remindReservesAt !== null)).toBe(true);
+  });
+
+  it('snapshot: one HR entry per member per item on the viewed night; the other night\'s awards ride in awards, a void stays void and the pick stays', async () => {
+    await seed();
+    await put('night1', { characterId: 'ana-main', picks: [1, 2] });
+    as('bo');
+    await put('night2', { characterId: 'bo-main', picks: [2] });
+    const live = await db.lootAward.create({ data: { raidId: 'night1', itemId: 2, characterId: 'bo-main', characterName: 'bo Main', userId: 'bo', method: 'HR', recordedById: 'officer' } });
+    const voided = await db.lootAward.create({ data: { raidId: 'night1', itemId: 1, characterId: 'ana-main', characterName: 'ana Main', userId: 'ana', method: 'HR', recordedById: 'officer', voidedAt: new Date(), voidedById: 'officer', voidReason: 'mistake' } });
+    const snapshot = await loadSnapshot('night2');
+    expect(snapshot?.reserves['1']).toEqual([{ user: 'ana', char: 'ana Main', kind: 'HR', trial: false, class: 'warrior' }]);
+    expect(snapshot?.reserves['2']?.map((h) => [h.user, h.kind, h.blocked]).sort()).toEqual([['ana', 'HR', undefined], ['bo', 'HR', undefined]]);
+    expect(snapshot?.awards.map((a) => [a.user, a.item, a.voided]).sort()).toEqual([['ana', 1, true], ['bo', 2, false]].sort());
+    expect(new Set(snapshot?.awards.map((a) => a.key)).size).toBe(2);
+    expect([live.id, voided.id]).toHaveLength(2);
+    expect(snapshot?.reservesLockAt).toBe(Math.floor((FIRST.getTime() - 120 * 60_000) / 1000));
+    // A pair's snapshot never marks a holder blocked from the other night; the add-on subtracts that night's awards.
+    expect(Object.values(snapshot?.reserves ?? {}).flat().some((h) => h.blocked)).toBe(false);
+  });
+});

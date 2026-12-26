@@ -33,6 +33,8 @@ vi.mock('@/lib/db', () => ({
   },
 }));
 beforeEach(() => mocks.table.mockResolvedValue(null));
+// Shared pairs are covered against Postgres in addon-snapshot-pair.integration.test.ts.
+vi.mock('@/lib/reserve-pair', async (original) => ({ ...(await original<typeof import('@/lib/reserve-pair')>()), loadPair: async () => null }));
 vi.mock('@/lib/loot-data', () => ({ loadActiveReserves: async () => [], loadLootTable: mocks.table }));
 
 // The example's tree, with `instance` left out (#293) and `addon` the placeholder (#280).

@@ -28,10 +28,10 @@ import {
 
 const startsAt = new Date('2026-10-16T03:00:00.000Z');
 const now = new Date('2026-10-15T20:00:00.000Z');
-const raid: ReserveRaid = { cancelled: false, startsAt, hasLootTable: true };
+const raid: ReserveRaid = { cancelled: false, startsAt, hasLootTable: true, reserveCount: 2 };
 const member = { role: 'member' as const };
 const ctx: ReserveContext = { response: 'accept', ownCharacterIds: ['c1', 'c2'], tableItemIds: new Set([100, 200, 300]), hrAwards: [] };
-const pick = { characterId: 'c1', hr: 100, sr: 200 };
+const pick = { characterId: 'c1', picks: [100, 200] };
 
 describe('reserve lock and eligibility', () => {
   it('locks two hours before the start', () => {
@@ -62,10 +62,18 @@ describe('reserve lock and eligibility', () => {
 });
 
 describe('decideReserve', () => {
-  it('accepts a valid pair, a single reserve and clearing both', () => {
+  it('accepts a full set, a single reserve and clearing all', () => {
     expect(decideReserve(member, raid, pick, ctx, now)).toEqual({ ok: true });
-    expect(decideReserve(member, raid, { characterId: 'c2', hr: null, sr: 300 }, ctx, now)).toEqual({ ok: true });
-    expect(decideReserve(member, raid, { characterId: 'c1', hr: null, sr: null }, ctx, now)).toEqual({ ok: true });
+    expect(decideReserve(member, raid, { characterId: 'c2', picks: [300] }, ctx, now)).toEqual({ ok: true });
+    expect(decideReserve(member, raid, { characterId: 'c1', picks: [] }, ctx, now)).toEqual({ ok: true });
+  });
+
+  // The captain's ask: choose how many reserves each member sets per raid.
+  it.each([[1, 2], [2, 3], [3, 4], [5, 6]])('allows %i reserves when the raid allows that many, and refuses %i', (count, over) => {
+    const items = Array.from({ length: over }, (_, i) => 100 + i);
+    const table = { ...ctx, tableItemIds: new Set(items) };
+    expect(decideReserve(member, { ...raid, reserveCount: count }, { characterId: 'c1', picks: items.slice(0, count) }, table, now)).toEqual({ ok: true });
+    expect(decideReserve(member, { ...raid, reserveCount: count }, { characterId: 'c1', picks: items }, table, now)).toEqual({ ok: false, status: 409, reason: `This raid allows ${count} reserve${count === 1 ? '' : 's'}.` });
   });
 
   it.each([
@@ -75,17 +83,17 @@ describe('decideReserve', () => {
     ['absent sign-ups', member, raid, pick, { ...ctx, response: 'absent' as const }, 409, REASONS.notEligible],
     ['unanswered sign-ups', member, raid, pick, { ...ctx, response: null }, 409, REASONS.notEligible],
     ["someone else's character", member, raid, { ...pick, characterId: 'x' }, ctx, 403, REASONS.notYourCharacter],
-    ['items outside the table', member, raid, { ...pick, sr: 999 }, ctx, 409, REASONS.notInTable],
-    ['the same item twice', member, raid, { ...pick, sr: 100 }, ctx, 409, 'Your two reserves must be different items.'],
+    ['items outside the table', member, raid, { ...pick, picks: [100, 999] }, ctx, 409, REASONS.notInTable],
+    ['the same item twice', member, raid, { ...pick, picks: [100, 100] }, ctx, 409, REASONS.sameItem],
     ['an HR on an item already won through HR', member, raid, pick, { ...ctx, hrAwards: [{ characterId: 'c1', itemId: 100 }] }, 409, REASONS.hrReceived],
   ])('refuses %s', (_label, actor, r, input, c, status, reason) => {
     expect(decideReserve(actor, r, input, c, now)).toEqual({ ok: false, status, reason });
   });
 
-  it('blocks SR on a previously won item, but allows another character to reserve it', () => {
+  it('blocks any pick on a previously won item, but allows another character to reserve it', () => {
     const won = { ...ctx, hrAwards: [{ characterId: 'c1', itemId: 100 }] };
-    expect(decideReserve(member, raid, { characterId: 'c1', hr: 200, sr: 100 }, won, now)).toEqual({ ok: false, status: 409, reason: REASONS.hrReceived });
-    expect(decideReserve(member, raid, { characterId: 'c2', hr: 100, sr: null }, won, now)).toEqual({ ok: true });
+    expect(decideReserve(member, raid, { characterId: 'c1', picks: [200, 100] }, won, now)).toEqual({ ok: false, status: 409, reason: REASONS.hrReceived });
+    expect(decideReserve(member, raid, { characterId: 'c2', picks: [100] }, won, now)).toEqual({ ok: true });
   });
 
   it('locks members out two hours before the start, but not an officer acting on the web', () => {
@@ -99,17 +107,17 @@ describe('decideReserve', () => {
 
   it('lets a member who is no longer eligible clear their reserves before the lock', () => {
     const absent = { ...ctx, response: 'absent' as const };
-    expect(decideReserve(member, raid, { characterId: 'c1', hr: null, sr: null }, absent, now)).toEqual({ ok: true });
-    expect(decideReserve(member, raid, { characterId: 'c1', hr: null, sr: null }, absent, new Date('2026-10-16T02:00:00.000Z'))).toMatchObject({ reason: REASONS.locked });
+    expect(decideReserve(member, raid, { characterId: 'c1', picks: [] }, absent, now)).toEqual({ ok: true });
+    expect(decideReserve(member, raid, { characterId: 'c1', picks: [] }, absent, new Date('2026-10-16T02:00:00.000Z'))).toMatchObject({ reason: REASONS.locked });
   });
 });
 
 describe('trial reserves', () => {
   const trial = { ...ctx, onTrial: true };
   const late = new Date('2026-10-16T01:00:00.000Z');
-  it('refuses a trial setting a hard, soft or both, for a member or an officer acting for them', () => {
+  it('refuses a trial setting any reserve, for a member or an officer acting for them', () => {
     const refusal = { ok: false, status: 409, reason: REASONS.trial };
-    for (const input of [pick, { characterId: 'c1', hr: 100, sr: null }, { characterId: 'c1', hr: null, sr: 200 }]) {
+    for (const input of [pick, { characterId: 'c1', picks: [100] }, { characterId: 'c1', picks: [200] }]) {
       expect(decideReserve(member, raid, input, trial, now)).toEqual(refusal);
       expect(decideReserve({ role: 'officer' }, raid, input, trial, now, true)).toEqual(refusal);
     }
@@ -118,7 +126,7 @@ describe('trial reserves', () => {
     expect(decideReserve({ role: 'officer' }, raid, pick, trial, late, true)).toEqual({ ok: false, status: 409, reason: REASONS.trial });
   });
   it('lets a trial clear', () => {
-    expect(decideReserve(member, raid, { characterId: 'c1', hr: null, sr: null }, trial, now)).toEqual({ ok: true });
+    expect(decideReserve(member, raid, { characterId: 'c1', picks: [] }, trial, now)).toEqual({ ok: true });
   });
   it('leaves raiders and officers alone', () => {
     expect(decideReserve(member, raid, pick, { ...ctx, onTrial: false }, now)).toEqual({ ok: true });
@@ -131,24 +139,25 @@ describe('blocked tier items', () => {
   const existing = { characterId: 'c1', itemId: 100, kind: 'HR' as const };
 
   it.each(['member', 'officer'] as const)('refuses new HR and SR for %s, locked or unlocked', (role) => {
-    for (const time of [now, startsAt]) for (const input of [pick, { ...pick, hr: 200, sr: 100 }]) {
+    for (const time of [now, startsAt]) for (const input of [pick, { ...pick, picks: [200, 100] }]) {
       expect(decideReserve({ role }, raid, input, blocked, time, true)).toMatchObject({
         ok: false, reason: role === 'member' && time === startsAt ? REASONS.locked : REASONS.itemBlocked,
       });
     }
   });
 
-  it.each(['member', 'officer'] as const)('keeps a blocked reserve while %s changes the other slot', (role) => {
+  it.each(['member', 'officer'] as const)('keeps a blocked reserve while %s changes another pick', (role) => {
     const context = { ...blocked, existingReserves: [existing] };
-    expect(decideReserve({ role }, raid, { ...pick, sr: 300 }, context, role === 'officer' ? startsAt : now, true)).toEqual({ ok: true });
+    expect(decideReserve({ role }, raid, { ...pick, picks: [100, 300] }, context, role === 'officer' ? startsAt : now, true)).toEqual({ ok: true });
     // Moving a locked raid back outside the lock does not invalidate the kept reserve.
     expect(decideReserve({ role }, { ...raid, startsAt: new Date('2027-01-01') }, pick, context, startsAt, true)).toEqual({ ok: true });
     expect(decideReserve({ role }, raid, { ...pick, characterId: 'c2' }, context, now, true)).toMatchObject({ reason: REASONS.itemBlocked });
-    expect(decideReserve({ role }, raid, { ...pick, hr: 200, sr: 100 }, context, now, true)).toMatchObject({ reason: REASONS.itemBlocked });
+    // Reserves are equal, so the kept item may sit in any position.
+    expect(decideReserve({ role }, raid, { ...pick, picks: [200, 100] }, context, now, true)).toEqual({ ok: true });
   });
 
-  it('keeps SR too, and unblocking allows new reserves', () => {
-    expect(decideReserve(member, raid, { ...pick, hr: 300, sr: 100 }, { ...blocked, existingReserves: [{ ...existing, kind: 'SR' }] }, now)).toEqual({ ok: true });
+  it('keeps a kept SR row too, and unblocking allows new reserves', () => {
+    expect(decideReserve(member, raid, { ...pick, picks: [300, 100] }, { ...blocked, existingReserves: [{ ...existing, kind: 'SR' }] }, now)).toEqual({ ok: true });
     expect(decideReserve(member, raid, pick, { ...blocked, blockedItemIds: new Set() }, now)).toEqual({ ok: true });
   });
 
@@ -161,47 +170,47 @@ describe('blocked tier items', () => {
 });
 
 describe('pickUnavailable', () => {
-  const none = { won: new Set<number>(), otherSlotPick: null, blocked: new Set<number>() };
+  const none = { won: new Set<number>(), otherSlotPicks: new Set<number>(), blocked: new Set<number>() };
 
   it.each([
     ['nothing', none, null],
     ['blocked', { ...none, blocked: new Set([100]) }, 'blocked'],
     ['previously won', { ...none, won: new Set([100]) }, 'won'],
-    ['the other slot', { ...none, otherSlotPick: 100 }, 'otherSlot'],
+    ['the other slot', { ...none, otherSlotPicks: new Set([100]) }, 'otherSlot'],
     ['won and blocked', { ...none, won: new Set([100]), blocked: new Set([100]) }, 'won'],
-    ['won and the other slot', { ...none, won: new Set([100]), otherSlotPick: 100 }, 'won'],
-    ['the other slot and blocked', { ...none, otherSlotPick: 100, blocked: new Set([100]) }, 'otherSlot'],
-    ['all three', { won: new Set([100]), otherSlotPick: 100, blocked: new Set([100]) }, 'won'],
-    ['other items only', { won: new Set([1]), otherSlotPick: 2, blocked: new Set([3]) }, null],
+    ['won and the other slot', { ...none, won: new Set([100]), otherSlotPicks: new Set([100]) }, 'won'],
+    ['the other slot and blocked', { ...none, otherSlotPicks: new Set([100]), blocked: new Set([100]) }, 'otherSlot'],
+    ['all three', { won: new Set([100]), otherSlotPicks: new Set([100]), blocked: new Set([100]) }, 'won'],
+    ['other items only', { won: new Set([1]), otherSlotPicks: new Set([2]), blocked: new Set([3]) }, null],
   ] as const)('%s gives %s', (_, ctx, expected) => {
     expect(pickUnavailable(100, ctx)).toBe(expected);
   });
 });
 
 describe('draftPickFor', () => {
-  const rules = { won: [], blocked: [100], saved: { characterId: 'c1', hr: 100, sr: null } };
+  const rules = { won: [], blocked: [100], saved: { characterId: 'c1', picks: [100] } };
 
   it('keeps a saved blocked pick only for its own character and slot', () => {
-    expect(draftPickFor('HR', 100, 'c1', rules)).toBe(100);
-    expect(draftPickFor('HR', 100, 'c2', rules)).toBeNull();
-    expect(draftPickFor('SR', 100, 'c1', rules)).toBeNull();
-    expect(draftPickFor('HR', 100, 'c1', { ...rules, saved: { characterId: null, hr: null, sr: null } })).toBeNull();
+    expect(draftPickFor(0, 100, 'c1', rules)).toBe(100);
+    expect(draftPickFor(0, 100, 'c2', rules)).toBeNull();
+    expect(draftPickFor(1, 100, 'c1', rules)).toBeNull();
+    expect(draftPickFor(0, 100, 'c1', { ...rules, saved: { characterId: null, picks: [] } })).toBeNull();
   });
 
   it('restores the saved blocked pick when switching back to its character', () => {
-    expect(draftPickFor('HR', null, 'c1', rules)).toBe(100);
-    expect(draftPickFor('HR', 200, 'c1', rules)).toBe(200);
-    expect(draftPickFor('HR', null, 'c2', rules)).toBeNull();
-    expect(draftPickFor('SR', null, 'c1', rules)).toBeNull();
+    expect(draftPickFor(0, null, 'c1', rules)).toBe(100);
+    expect(draftPickFor(0, 200, 'c1', rules)).toBe(200);
+    expect(draftPickFor(0, null, 'c2', rules)).toBeNull();
+    expect(draftPickFor(1, null, 'c1', rules)).toBeNull();
     // An open saved pick isn't restored: it can simply be chosen again.
-    expect(draftPickFor('HR', null, 'c1', { ...rules, blocked: [] })).toBeNull();
+    expect(draftPickFor(0, null, 'c1', { ...rules, blocked: [] })).toBeNull();
   });
 
   it('keeps open items and drops ones this character already won', () => {
-    expect(draftPickFor('SR', 200, 'c2', rules)).toBe(200);
-    expect(draftPickFor('SR', 200, 'c2', { ...rules, won: [200] })).toBeNull();
-    expect(draftPickFor('HR', 100, 'c1', { ...rules, won: [100] })).toBeNull();
-    expect(draftPickFor('HR', null, 'c1', { ...rules, won: [100] })).toBeNull();
+    expect(draftPickFor(1, 200, 'c2', rules)).toBe(200);
+    expect(draftPickFor(1, 200, 'c2', { ...rules, won: [200] })).toBeNull();
+    expect(draftPickFor(0, 100, 'c1', { ...rules, won: [100] })).toBeNull();
+    expect(draftPickFor(0, null, 'c1', { ...rules, won: [100] })).toBeNull();
   });
 });
 
@@ -297,7 +306,7 @@ describe('win limits', () => {
   const win = { characterId: 'c1', itemId: 100 };
   const save = (hrAwards: typeof win[], limit?: number, extra: Partial<ReserveContext> = {}) =>
     decideReserve(member, raid, pick, { ...ctx, hrAwards, ...(limit ? { winLimits: { 100: limit } } : {}), ...extra }, now);
-  const sr = { characterId: 'c1', hr: 300, sr: 100 };
+  const sr = { characterId: 'c1', picks: [300, 100] };
 
   it('reads 1 for an item with no setting', () => {
     expect(winLimitOf(100)).toBe(1);
@@ -372,9 +381,9 @@ describe('reserve picker totals and ownership copy', () => {
   });
 
   it('identifies the chosen slot separately from the item name and counts', () => {
-    expect(RESERVES.picked('HR')).toBe('Picked as reserve 1');
-    expect(RESERVES.pickedDetails('HR', null)).toBe('Picked as your reserve 1');
-    expect(RESERVES.pickedDetails('SR', 'redtape')).toBe("Picked as redtape's reserve 2");
+    expect(RESERVES.picked(0)).toBe('Picked as reserve 1');
+    expect(RESERVES.pickedDetails(0, null)).toBe('Picked as your reserve 1');
+    expect(RESERVES.pickedDetails(2, 'redtape')).toBe("Picked as redtape's reserve 3");
   });
 });
 

@@ -68,5 +68,23 @@ export const RUN_OF_NIGHT = {
 export const SCHEDULE_ASIDES = [
   { title: 'Attendance', text: "Raiders attend both progression nights. If you can't make one, let us know in Discord ahead of time." },
   { title: 'Sign-ups', text: 'Sign up for each raid as Accept, Tentative or Absent, on the calendar or with our bot in Discord.' },
-  { title: 'Loot', text: 'Each eligible raider can pick up to two equal loot reserves per raid. A sole holder takes the item without a roll; multiple holders roll off or loot council decides. Unreserved items are an open roll.' },
+  { title: 'Loot', text: 'Each eligible raider can pick several equal loot reserves per raid; officers choose how many for each raid. A sole holder takes the item without a roll; multiple holders roll off or loot council decides. Unreserved items are an open roll.' },
 ];
+
+/** The "Reserves per member" control on the schedule, edit and series forms (design 891). */
+export const RESERVE_COUNT = {
+  label: 'Reserves per member',
+  less: 'One fewer reserve',
+  more: 'One more reserve',
+  help: 'Each member picks this many different items. All picks are equal.',
+  helpFollowUp: 'Each member picks this many different items. All picks are equal. With a follow-up night, the picks cover both nights.',
+  helpShared: 'Each member picks this many different items for the whole raid. Applies to both nights.',
+  helpOlder: 'Applies to the nights you choose above. Members’ picks stay separate on each night.',
+  helpSeries: 'Every raid made from this series allows this many reserves per member. Raids already scheduled keep their own number; change one from its Edit raid.',
+  badgeShared: 'Both nights',
+  badgeOlder: 'This pair: per night',
+  badgeSeries: 'Copied to each raid',
+  olderNotice: 'This pair was scheduled before reserves were shared. Each night keeps its own reserves until the pair ends.',
+  sharedScope: 'Reserves per member and the reserves switch always apply to both nights.',
+  raised: 'Members can add the extra reserves until the lock.',
+};

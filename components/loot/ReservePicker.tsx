@@ -10,7 +10,7 @@ import { CLASS_COLORS } from '@/lib/design/class-colors';
 import { itemQuality } from '@/lib/design/item-quality';
 import { filterItems, itemSources, sourceDetails, sourceLabel } from '@/lib/item-search';
 import type { LootTableView, ReserveView } from '@/lib/loot-data';
-import { pickUnavailable, type PickUnavailable, type ReserveKind } from '@/lib/loot-rules';
+import { pickUnavailable, type PickUnavailable } from '@/lib/loot-rules';
 import { ItemLabel, ItemName } from './ItemName';
 
 type Holders = ReserveView[];
@@ -29,16 +29,16 @@ type Props = {
   mark: OwnMark;
   /** Items this character already won through HR or SR. */
   won: Set<number>;
-  hr: number | null;
-  sr: number | null;
+  /** One entry per slot (the raid's count), in slot order. */
+  picks: readonly (number | null)[];
   /** Null when choosing for yourself. */
   forName: string | null;
-  onChange: (kind: ReserveKind, id: number | null) => void;
+  onChange: (slot: number, id: number | null) => void;
 };
 
 /** Selection previews an item; only Choose/Remove changes a draft reserve. */
-export function ReservePicker({ table, holders, mark, won, hr, sr, forName, onChange }: Props) {
-  const [slot, setSlot] = useState<ReserveKind>('HR');
+export function ReservePicker({ table, holders, mark, won, picks, forName, onChange }: Props) {
+  const [slot, setSlot] = useState(() => Math.max(0, picks.indexOf(null)));
   const [query, setQuery] = useState('');
   const items = useMemo(() => filterItems(Object.values(table.items), ''), [table.items]);
   const sources = useMemo(() => itemSources(table.bosses), [table.bosses]);
@@ -49,14 +49,14 @@ export function ReservePicker({ table, holders, mark, won, hr, sr, forName, onCh
   const id = useId();
   const search = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
-  const slotButtons = useRef<Partial<Record<ReserveKind, HTMLButtonElement | null>>>({});
+  const slotButtons = useRef<(HTMLButtonElement | null)[]>([]);
   const preview = filtered.find((item) => item.id === previewId);
-  const picked = (itemId: number) => hr === itemId ? 'HR' : sr === itemId ? 'SR' : null;
+  const picked = (itemId: number) => { const at = picks.indexOf(itemId); return at < 0 ? null : at; };
   const blocked = useMemo(() => new Set(table.blocked), [table.blocked]);
   const reason = (itemId: number): Unavailable | null => {
-    const kind = pickUnavailable(itemId, { won, otherSlotPick: slot === 'HR' ? sr : hr, blocked });
+    const kind = pickUnavailable(itemId, { won, otherSlotPicks: new Set(picks.filter((p, i): p is number => p !== null && i !== slot)), blocked });
     if (!kind) return null;
-    return { kind, text: kind === 'won' ? RESERVES.blocked : kind === 'otherSlot' ? RESERVES.otherSlot(slot === 'HR' ? 'SR' : 'HR', forName) : RESERVES.notOpen };
+    return { kind, text: kind === 'won' ? RESERVES.blocked : kind === 'otherSlot' ? RESERVES.otherSlot(forName) : RESERVES.notOpen };
   };
 
   useEffect(() => {
@@ -92,7 +92,10 @@ export function ReservePicker({ table, holders, mark, won, hr, sr, forName, onCh
   function choose(itemId: number | null) {
     if (itemId !== null && reason(itemId)) return;
     onChange(slot, itemId);
-    if (itemId !== null && slot === 'HR' && sr === null) setSlot('SR');
+    if (itemId !== null) {
+      const next = picks.findIndex((p, i) => p === null && i !== slot);
+      if (next >= 0) setSlot(next);
+    }
     setSheet(false);
     // Keep the next keyboard action predictable even when Choose becomes Remove.
     search.current?.focus({ preventScroll: true });
@@ -107,32 +110,28 @@ export function ReservePicker({ table, holders, mark, won, hr, sr, forName, onCh
 
   return (
     <div className="flex min-w-0 flex-col gap-3.5">
-      <div role="radiogroup" aria-label={RESERVES.choosingSlot} className="grid grid-cols-2 gap-2.5">
-        {(['HR', 'SR'] as const).map((kind) => {
-          const itemId = kind === 'HR' ? hr : sr;
+      <div role="radiogroup" aria-label={RESERVES.choosingSlot} className="flex flex-col gap-2">
+        {picks.map((itemId, index) => {
           const item = itemId === null ? null : table.items[itemId];
           return (
-            <button key={kind} type="button" role="radio" aria-checked={slot === kind} tabIndex={slot === kind ? 0 : -1}
-              ref={(button) => { slotButtons.current[kind] = button; }}
-              onClick={() => setSlot(kind)}
+            <button key={index} type="button" role="radio" aria-checked={slot === index} tabIndex={slot === index ? 0 : -1}
+              ref={(button) => { slotButtons.current[index] = button; }}
+              onClick={() => setSlot(index)}
               onKeyDown={(e) => {
                 if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
                 e.preventDefault();
-                const next = kind === 'HR' ? 'SR' : 'HR';
+                const step = e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 1;
+                const next = (index + step + picks.length) % picks.length;
                 setSlot(next);
                 slotButtons.current[next]?.focus();
               }}
-              className={cn('flex min-h-[86px] min-w-0 flex-col gap-1.5 rounded-control border px-3 py-2.5 text-left',
-                slot === kind ? 'border-teal bg-teal-wash' : 'border-line-strong bg-ink-900 hover:bg-ink-800')}
+              className={cn('flex min-h-11 w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-control border px-3 py-2 text-left',
+                slot === index ? 'border-teal bg-teal-wash' : 'border-line-strong bg-ink-900 hover:bg-ink-800')}
             >
-              <span className="flex w-full flex-wrap items-center justify-between gap-x-2 gap-y-1">
-                <span className="text-xs font-semibold uppercase tracking-[0.08em] text-fg-2">
-                  {kind === 'HR' ? RESERVES.hr : RESERVES.sr}
-                </span>
-                {slot === kind && <span className="text-label font-semibold uppercase tracking-[0.12em] text-teal">{RESERVES.choosing}</span>}
-              </span>
-              {item ? <ItemLabel item={item} size="medium" className="text-[13px] sm:text-sm [&>img]:h-7 [&>img]:w-7 sm:[&>img]:h-9 sm:[&>img]:w-9 [&>span]:whitespace-normal [&>span]:[overflow-wrap:anywhere]" />
-                : <span className="flex min-h-9 items-center text-sm text-fg-muted">{RESERVES.notPicked}</span>}
+              <span className="w-24 shrink-0 text-xs font-semibold uppercase tracking-[0.08em] text-fg-2">{RESERVES.slot(index)}</span>
+              {item ? <ItemLabel item={item} size="medium" className="min-w-0 flex-1 text-[13px] sm:text-sm [&>img]:h-7 [&>img]:w-7 [&>span]:whitespace-normal [&>span]:[overflow-wrap:anywhere]" />
+                : <span className="flex min-h-7 flex-1 items-center text-sm text-fg-muted">{RESERVES.notPicked}</span>}
+              {slot === index && <span className="text-label font-semibold uppercase tracking-[0.12em] text-teal">{RESERVES.choosing}</span>}
             </button>
           );
         })}
@@ -158,7 +157,7 @@ export function ReservePicker({ table, holders, mark, won, hr, sr, forName, onCh
               const count = (holders.get(item.id) ?? NO_HOLDERS).length;
               const own = picked(item.id);
               const unavailable = reason(item.id);
-              const label = [item.name, itemQuality(item.quality).label, from.join(', '), RESERVES.count(count), own && RESERVES.picked(own), unavailable?.text].filter(Boolean).join(' — ');
+              const label = [item.name, itemQuality(item.quality).label, from.join(', '), RESERVES.count(count), own !== null && RESERVES.picked(own), unavailable?.text].filter(Boolean).join(' — ');
               return (
                 <button key={item.id} id={`${id}-item-${item.id}`} data-item-id={item.id} type="button" role="option"
                   aria-label={label} aria-selected={preview?.id === item.id} tabIndex={-1} onClick={() => select(item.id)}
@@ -168,7 +167,7 @@ export function ReservePicker({ table, holders, mark, won, hr, sr, forName, onCh
                   <ItemName item={item} size="medium" followPointer previewOnly description={
                     <span className="mt-1 flex flex-wrap gap-x-2 text-xs font-normal text-fg-2">
                       <span>{sourceLabel(from)}</span>
-                      {own && <span className="text-teal">{RESERVES.picked(own)}</span>}
+                      {own !== null && <span className="text-teal">{RESERVES.picked(own)}</span>}
                       {unavailable && <span className={REASON_TONE[unavailable.kind]}>{unavailable.text}</span>}
                     </span>
                   } />
@@ -190,7 +189,7 @@ export function ReservePicker({ table, holders, mark, won, hr, sr, forName, onCh
 }
 
 function ItemDetails({ item, sources, slot, picked, reason, forName, holders, mark, onChoose, onRemove }: {
-  item: LootTableView['items'][number]; sources: string[]; slot: ReserveKind; picked: boolean; reason: Unavailable | null;
+  item: LootTableView['items'][number]; sources: string[]; slot: number; picked: boolean; reason: Unavailable | null;
   forName: string | null; holders: Holders; mark: OwnMark; onChoose: () => void; onRemove: () => void;
 }) {
   const id = useId();

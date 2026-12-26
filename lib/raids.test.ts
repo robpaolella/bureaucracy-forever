@@ -102,8 +102,8 @@ describe('timing', () => {
 });
 
 describe('promptsReserves', () => {
-  const me = (hr: number | null, sr: number | null) => ({ self: true, current: { hr, sr } });
-  const open = { locked: false, cancelled: false, targets: [me(null, null)] };
+  const me = (...picks: number[]) => ({ self: true, current: { picks } });
+  const open = { locked: false, cancelled: false, targets: [me()] };
 
   it('opens after Accept or Tentative when the viewer can reserve and has no reserves', () => {
     expect(promptsReserves('accept', open)).toBe(true);
@@ -117,15 +117,15 @@ describe('promptsReserves', () => {
     ['locked reserves', 'accept', { ...open, locked: true }],
     ['a cancelled raid', 'accept', { ...open, cancelled: true }],
     ['no character to reserve with', 'accept', { ...open, targets: [] }],
-    ['a saved hard reserve (Accept and Tentative switching)', 'tentative', { ...open, targets: [me(100, null)] }],
-    ['a saved soft reserve', 'accept', { ...open, targets: [me(null, 200)] }],
+    ['a saved hard reserve (Accept and Tentative switching)', 'tentative', { ...open, targets: [me(100)] }],
+    ['a saved second reserve only', 'accept', { ...open, targets: [me(200)] }],
   ] as const)('stays closed for %s', (_label, answer, window) => {
     expect(promptsReserves(answer, window)).toBe(false);
   });
 
   it('looks only at the viewer, not members an officer could reserve for', () => {
-    expect(promptsReserves('accept', { ...open, targets: [{ self: false, current: { hr: null, sr: null } }] })).toBe(false);
-    expect(promptsReserves('accept', { ...open, targets: [{ self: false, current: { hr: 1, sr: 2 } }, me(null, null)] })).toBe(true);
+    expect(promptsReserves('accept', { ...open, targets: [{ self: false, current: { picks: [] } }] })).toBe(false);
+    expect(promptsReserves('accept', { ...open, targets: [{ self: false, current: { picks: [1, 2] } }, me()] })).toBe(true);
   });
 });
 
@@ -159,10 +159,10 @@ describe('linkOpensReserves', () => {
 
 describe('viewerReserves', () => {
   const now = new Date('2026-11-04T12:00:00Z');
-  const raid = { id: 'r1', startsAt: new Date('2026-11-05T04:00:00Z'), hasLootTable: true };
+  const raid = { id: 'r1', lockStartsAt: new Date('2026-11-05T04:00:00Z'), hasLootTable: true };
 
   it('gives the link and the lock, table and completeness the bot needs', () => {
-    expect(viewerReserves(raid, ['HR', 'SR'], now, true)).toEqual({
+    expect(viewerReserves(raid, 2, 2, now, true)).toEqual({
       lootTable: true,
       reservesLocked: false,
       reservesComplete: true,
@@ -172,22 +172,23 @@ describe('viewerReserves', () => {
   });
 
   it('has no loot table while loot is off or the tier has none', () => {
-    expect(viewerReserves(raid, [], now, false).lootTable).toBe(false);
-    expect(viewerReserves({ ...raid, hasLootTable: false }, [], now, true).lootTable).toBe(false);
+    expect(viewerReserves(raid, 0, 2, now, false).lootTable).toBe(false);
+    expect(viewerReserves({ ...raid, hasLootTable: false }, 0, 2, now, true).lootTable).toBe(false);
   });
 
   it('locks at the reserve lock, two hours before the start, not the sign-up lock', () => {
-    expect(viewerReserves(raid, [], new Date('2026-11-05T01:59:59Z'), true).reservesLocked).toBe(false);
-    expect(viewerReserves(raid, [], new Date('2026-11-05T02:00:00Z'), true).reservesLocked).toBe(true);
+    expect(viewerReserves(raid, 0, 2, new Date('2026-11-05T01:59:59Z'), true).reservesLocked).toBe(false);
+    expect(viewerReserves(raid, 0, 2, new Date('2026-11-05T02:00:00Z'), true).reservesLocked).toBe(true);
   });
 
   it.each([
-    ['none', [], false],
-    ['a hard reserve only', ['HR'], false],
-    ['a soft reserve only', ['SR'], false],
-    ['both', ['SR', 'HR'], true],
-  ] as const)('is complete only with both reserves: %s', (_label, kinds, complete) => {
-    expect(viewerReserves(raid, kinds, now, true).reservesComplete).toBe(complete);
+    ['none of two', 0, 2, false],
+    ['one of two', 1, 2, false],
+    ['two of two', 2, 2, true],
+    ['two of three', 2, 3, false],
+    ['three of three', 3, 3, true],
+  ] as const)('is complete only with every reserve the raid allows: %s', (_label, held, count, complete) => {
+    expect(viewerReserves(raid, held, count, now, true).reservesComplete).toBe(complete);
   });
 });
 
@@ -355,7 +356,7 @@ describe('reserves allowed in the raid input', () => {
   });
 
   it('does not prompt for reserves when they are off', () => {
-    const window = (reservesAllowed: boolean) => ({ locked: false, cancelled: false, reservesAllowed, targets: [{ self: true, current: { hr: null, sr: null } }] });
+    const window = (reservesAllowed: boolean) => ({ locked: false, cancelled: false, reservesAllowed, targets: [{ self: true, current: { picks: [] } }] });
     expect(promptsReserves('accept', window(true))).toBe(true);
     expect(promptsReserves('accept', window(false))).toBe(false);
   });

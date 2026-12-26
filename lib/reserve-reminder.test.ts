@@ -22,25 +22,29 @@ function signup(userId: string, response: ReminderSignup['response'] = 'ACCEPT',
 }
 describe('reserve reminder recipients', () => {
   it('includes accepted/tentative roster members, not absent, unanswered or characterless members', () => {
-    expect(reserveReminderRecipients([signup('a'), signup('b', 'TENTATIVE'), signup('c', 'ABSENT'), signup('d', null), signup('e', 'ACCEPT', false)], [])).toEqual(['discord-a', 'discord-b']);
+    expect(reserveReminderRecipients([signup('a'), signup('b', 'TENTATIVE'), signup('c', 'ABSENT'), signup('d', null), signup('e', 'ACCEPT', false)], [], 2)).toEqual(['discord-a', 'discord-b']);
   });
   // Decision 23 (SYNC-SPEC §6 step 6): only the roster is reminded.
   it('skips stand-by, whatever the answer', () => {
-    expect(reserveReminderRecipients([signup('a', 'ACCEPT', true, 'BENCH'), signup('b', 'TENTATIVE', true, 'BENCH'), signup('c')], [])).toEqual(['discord-c']);
+    expect(reserveReminderRecipients([signup('a', 'ACCEPT', true, 'BENCH'), signup('b', 'TENTATIVE', true, 'BENCH'), signup('c')], [], 2)).toEqual(['discord-c']);
   });
   it('reminds a core Tentative holding a slot, not an unanswered core member', () => {
     // A core hold's slot is the sign-up row once answered; unanswered, the row has no answer.
-    expect(reserveReminderRecipients([signup('core-t', 'TENTATIVE'), signup('core-unanswered', null)], [])).toEqual(['discord-core-t']);
+    expect(reserveReminderRecipients([signup('core-t', 'TENTATIVE'), signup('core-unanswered', null)], [], 2)).toEqual(['discord-core-t']);
   });
-  it('counts officer picks for their holder and reminds either partial pick', () => {
-    const reserves = [{ userId: 'a', kind: 'HR' as const, setById: 'officer' }, { userId: 'a', kind: 'SR' as const, setById: 'officer' }, { userId: 'b', kind: 'HR' as const }, { userId: 'c', kind: 'SR' as const }];
-    expect(reserveReminderRecipients([signup('a'), signup('b'), signup('c')], reserves)).toEqual(['discord-b', 'discord-c']);
+  it('counts officer picks for their holder and reminds anyone under the raid\'s count', () => {
+    const reserves = [{ userId: 'a' }, { userId: 'a' }, { userId: 'a' }, { userId: 'b' }, { userId: 'b' }, { userId: 'c' }];
+    expect(reserveReminderRecipients([signup('a'), signup('b'), signup('c')], reserves, 3)).toEqual(['discord-b', 'discord-c']);
+    expect(reserveReminderRecipients([signup('a'), signup('b'), signup('c')], reserves, 1)).toEqual([]);
+  });
+  it('sends a member on both nights of a pair one reminder', () => {
+    expect(reserveReminderRecipients([signup('a'), signup('a'), signup('b')], [{ userId: 'b' }], 2)).toEqual(['discord-a', 'discord-b']);
   });
   it('skips trials, who cannot reserve', () => {
     const trial = { ...signup('t'), user: { ...signup('t').user, rank: 'TRIAL' } };
     const raider = { ...signup('r'), user: { ...signup('r').user, rank: 'RAIDER' } };
-    expect(reserveReminderRecipients([trial, raider], [])).toEqual(['discord-r']);
+    expect(reserveReminderRecipients([trial, raider], [], 2)).toEqual(['discord-r']);
   });
-  it('handles no signups', () => expect(reserveReminderRecipients([], [])).toEqual([]));
+  it('handles no signups', () => expect(reserveReminderRecipients([], [], 2)).toEqual([]));
   it('shares raid ordering', () => expect(entityKey('raid.reserves.remind', { raidId: 'r' })).toBe(entityKey('raid.update', { raidId: 'r' })));
 });

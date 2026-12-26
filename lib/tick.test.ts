@@ -40,6 +40,7 @@ beforeEach(() => {
     marked = true;
     return { count: 1 };
   });
+  mocks.raid.findUnique.mockResolvedValue({ ...raid, cancelledAt: null, templateId: 't1', reservesAllowed: true, reserveCount: 2, sharedReserves: false, firstNight: null, followUp: null });
   mocks.signup.findMany.mockResolvedValue([signup('a'), signup('b')]);
   mocks.reserve.findMany.mockResolvedValue([{ userId: 'b', kind: 'HR' }, { userId: 'b', kind: 'SR' }]);
 });

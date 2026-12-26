@@ -3,6 +3,7 @@
  * by the routes and the forms.
  */
 import { DEFAULT_LOCK_IN_HOURS, lockInError, locksAtFor, MAX_CORE, MAX_LOCK_IN_HOURS, mustAddUpTo, parseRequirementsInput, totalCounts, type Composition } from '@/lib/raids';
+import { parseReserveCount } from '@/lib/loot-rules';
 import { parseTitleAddition } from '@/lib/series';
 
 export type TemplateInput = { name: string; short: string; size: number; durationMin: number; requirements: Composition; active: boolean; /** The in-game instance id (GetInstanceInfo), or null when not set. */ instance: number | null };
@@ -10,6 +11,8 @@ export type TemplateInput = { name: string; short: string; size: number; duratio
 export type SeriesInput = { templateId: string; weekday: number; startTime: string; durationMin: number; notes: string; titleAddition: string | null; postAheadDays: number; lockMinutesBefore: number; horizonWeeks: number; active: boolean;
   /** Roster lock-in, in hours before each raid's start (default 24). */
   lockInHours?: number;
+  /** Reserves per member on each raid it makes, 1 to 5; left out, a new series uses 2 and an edit keeps the stored value. Raids already made keep their own. */
+  reserveCount?: number;
   /** The series' core list as character ids; left out, an edit keeps the stored list and a new series has none. */
   core?: string[];
 };
@@ -76,6 +79,8 @@ export function parseSeriesInput(body: unknown): Parsed<SeriesInput> {
   if (!inRange(horizonWeeks, 1, 12)) return { ok: false, error: 'Horizon is 1 to 12 weeks.' };
   const lockInHours = b.lockInHours === undefined ? DEFAULT_LOCK_IN_HOURS : int(b.lockInHours);
   if (!inRange(lockInHours, 0, MAX_LOCK_IN_HOURS)) return { ok: false, error: `Lock-in is 0 to ${MAX_LOCK_IN_HOURS} hours before the start.` };
+  const reserveCount = b.reserveCount === undefined ? undefined : parseReserveCount(b.reserveCount);
+  if (reserveCount && !reserveCount.ok) return { ok: false, error: reserveCount.error };
   // Lock-in against "Sign-ups close": the same rule as a raid's, on the series' offset.
   const at = new Date(0);
   const lateLockIn = lockInError(at, locksAtFor(at, lockMinutesBefore), lockInHours);
@@ -83,7 +88,7 @@ export function parseSeriesInput(body: unknown): Parsed<SeriesInput> {
   if (b.core !== undefined && !(Array.isArray(b.core) && b.core.every((c) => typeof c === 'string' && c !== ''))) return { ok: false, error: 'Pick core members from the list.' };
   const core = b.core === undefined ? undefined : [...new Set(b.core as string[])];
   if (core && core.length > MAX_CORE) return { ok: false, error: `Pick at most ${MAX_CORE} core characters.` };
-  return { ok: true, value: { templateId, weekday, startTime, durationMin, notes, titleAddition: addition.value, postAheadDays, lockMinutesBefore, horizonWeeks, active: b.active !== false, lockInHours, ...(core === undefined ? {} : { core }) } };
+  return { ok: true, value: { templateId, weekday, startTime, durationMin, notes, titleAddition: addition.value, postAheadDays, lockMinutesBefore, horizonWeeks, active: b.active !== false, lockInHours, ...(reserveCount?.ok ? { reserveCount: reserveCount.value } : {}), ...(core === undefined ? {} : { core }) } };
 }
 
 export const WEEKDAY_LABELS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const;

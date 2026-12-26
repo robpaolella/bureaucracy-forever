@@ -8,17 +8,17 @@ import { ReserveWindow } from './ReserveWindow';
 const { refresh } = vi.hoisted(() => ({ refresh: vi.fn() }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh }) }));
 // Keep the real window, form, select and buttons; replace only the unrelated picker surface.
-vi.mock('./ReservePicker', () => ({ ReservePicker: ({ onChange }: { onChange: (kind: string, item: number | null) => void }) => <>
-  <button type="button" onClick={() => onChange('HR', 1)}>Pick blade</button>
-  <button type="button" onClick={() => onChange('HR', null)}>Clear hard</button>
-  <button type="button" onClick={() => onChange('SR', null)}>Clear soft</button>
+vi.mock('./ReservePicker', () => ({ ReservePicker: ({ onChange }: { onChange: (slot: number, item: number | null) => void }) => <>
+  <button type="button" onClick={() => onChange(0, 1)}>Pick blade</button>
+  <button type="button" onClick={() => onChange(0, null)}>Clear first</button>
+  <button type="button" onClick={() => onChange(1, null)}>Clear second</button>
 </> }));
 const raid = { id: 'raid', name: 'Molten Core', startsAt: '2030-01-01T20:00:00Z' };
 const fixture = (): ReserveWindowData => ({
-  table: { bosses: [], blocked: [], items: {} }, reserves: [], lockAt: raid.startsAt, locked: false, cancelled: false, reservesAllowed: true,
+  table: { bosses: [], blocked: [], items: {} }, reserves: [], lockAt: raid.startsAt, locked: false, cancelled: false, reservesAllowed: true, pair: { count: 2, nights: null, followUp: false, firstCancelled: false, older: null },
   targets: [{ userId: 'member', name: 'Redtape', self: true, blockedHr: {},
     characters: [{ id: 'main', name: 'Redtape', wowClass: 'warrior', isMain: true }, { id: 'alt', name: 'Triplicate', wowClass: 'mage', isMain: false }],
-    current: { characterId: 'main', hr: 1, sr: 2 } }],
+    current: { characterId: 'main', picks: [1, 2] } }],
 });
 let root: Root, host: HTMLDivElement;
 const notify = vi.fn(), onClose = vi.fn(), fetcher = vi.fn();
@@ -50,25 +50,25 @@ describe('ReserveWindow character choice', () => {
       { kind: 'HR', itemId: 1, itemName: 'Blade', reason: 'This character already won that item.' },
       { kind: 'SR', itemId: 2, itemName: 'Ring', reason: 'Not open to reserves' },
     ] })); await save();
-    expect(fetcher).toHaveBeenCalledTimes(1); expect(body(0)).toEqual({ characterId: 'alt', hr: 1, sr: 2 });
+    expect(fetcher).toHaveBeenCalledTimes(1); expect(body(0)).toEqual({ characterId: 'alt', picks: [1, 2] });
     expect(notify).toHaveBeenCalledWith(expect.objectContaining({ detail: 'Removed reserve on Blade: This character already won that item. Removed reserve on Ring: Not open to reserves' }));
     expect(onClose).toHaveBeenCalledOnce(); expect(refresh).toHaveBeenCalledOnce();
   });
   it('clears first, then switches, forwarding the officer target to both routes', async () => {
-    const data = fixture(); data.targets[0].self = false; await render(data); await choose('alt'); await click('Clear hard'); await click('Clear soft');
+    const data = fixture(); data.targets[0].self = false; await render(data); await choose('alt'); await click('Clear first'); await click('Clear second');
     fetcher.mockResolvedValue(response()); await save();
     expect(fetcher.mock.calls.map(([url]) => url)).toEqual(['/api/raids/raid/reserves', '/api/raids/raid/signup/character']);
-    expect(body(0)).toEqual({ characterId: 'alt', hr: null, sr: null, forUserId: 'member' });
+    expect(body(0)).toEqual({ characterId: 'alt', picks: [], forUserId: 'member' });
     expect(body(1)).toEqual({ characterId: 'alt', forUserId: 'member' }); expect(onClose).toHaveBeenCalledOnce();
   });
   it.each([409, 403])('keeps cleared picks but restores the brought character on a second-step %s', async (status) => {
-    await render(); await choose('alt'); await click('Clear hard'); await click('Clear soft');
+    await render(); await choose('alt'); await click('Clear first'); await click('Clear second');
     const error = status === 409 ? 'Sign-ups are locked.' : "That character isn't yours.";
     fetcher.mockResolvedValueOnce(response()).mockResolvedValueOnce(response(status, { error })); await save();
     expect(host.querySelector('[role="alert"]')?.textContent).toContain(`Reserves cleared. Character not changed. ${error}`);
     expect(select().value).toBe('main'); expect(select().disabled).toBe(status === 409);
     expect(notify).not.toHaveBeenCalled(); expect(onClose).not.toHaveBeenCalled(); expect(refresh).toHaveBeenCalledOnce();
-    fetcher.mockResolvedValue(response()); await save(); expect(body(2)).toMatchObject({ characterId: 'main', hr: null, sr: null });
+    fetcher.mockResolvedValue(response()); await save(); expect(body(2)).toMatchObject({ characterId: 'main', picks: [] });
     expect(fetcher).toHaveBeenCalledTimes(3);
   });
   it('restores the saved character and makes it read-only on a first-step lock refusal', async () => {
@@ -76,12 +76,12 @@ describe('ReserveWindow character choice', () => {
     expect(select().value).toBe('main'); expect(select().disabled).toBe(true); expect(host.textContent).toContain('Sign-ups are locked.');
   });
   it('does not switch when clearing fails, and does not treat an unrelated 409 as locked', async () => {
-    await render(); await choose('alt'); await click('Clear hard'); await click('Clear soft');
+    await render(); await choose('alt'); await click('Clear first'); await click('Clear second');
     fetcher.mockResolvedValue(response(409, { error: 'Not open to reserves' })); await save();
     expect(fetcher).toHaveBeenCalledOnce(); expect(select().disabled).toBe(false); expect(host.textContent).toContain('Not open to reserves');
   });
   it('does not call the character route when cleared picks keep the same character', async () => {
-    await render(); await click('Clear hard'); await click('Clear soft'); fetcher.mockResolvedValue(response()); await save();
+    await render(); await click('Clear first'); await click('Clear second'); fetcher.mockResolvedValue(response()); await save();
     expect(fetcher).toHaveBeenCalledOnce(); expect(onClose).toHaveBeenCalledOnce();
   });
   it('shows a first-step 403 verbatim and leaves the window open', async () => {
@@ -94,17 +94,17 @@ describe('ReserveWindow character choice', () => {
     const dialogText = () => host.querySelector('dialog[open]:last-of-type')?.textContent ?? '';
     it('picks kept: warns before saving, Keep changes nothing, Confirm sends the same save with the go-ahead', async () => {
       await render(); await choose('alt'); fetcher.mockResolvedValueOnce(needs()); await save();
-      expect(body(0)).toEqual({ characterId: 'alt', hr: 1, sr: 2 });
+      expect(body(0)).toEqual({ characterId: 'alt', picks: [1, 2] });
       expect(host.textContent).toContain('Give up your core slot?'); expect(host.textContent).toContain(WARNING);
       expect(notify).not.toHaveBeenCalled(); expect(onClose).not.toHaveBeenCalled(); expect(host.querySelector('[role="alert"]')).toBeNull();
       await click('Keep my slot');
       expect(fetcher).toHaveBeenCalledOnce(); expect(onClose).not.toHaveBeenCalled();
       fetcher.mockResolvedValueOnce(needs()); await save(); fetcher.mockResolvedValueOnce(response()); await click('Confirm');
-      expect(fetcher).toHaveBeenCalledTimes(3); expect(body(2)).toEqual({ characterId: 'alt', hr: 1, sr: 2, confirm: true });
+      expect(fetcher).toHaveBeenCalledTimes(3); expect(body(2)).toEqual({ characterId: 'alt', picks: [1, 2], confirm: true });
       expect(onClose).toHaveBeenCalledOnce(); expect(notify).toHaveBeenCalledOnce();
     });
     it('picks cleared: keeps the cleared picks, Keep leaves the character, Confirm sends only the switch', async () => {
-      await render(); await choose('alt'); await click('Clear hard'); await click('Clear soft');
+      await render(); await choose('alt'); await click('Clear first'); await click('Clear second');
       fetcher.mockResolvedValueOnce(response()).mockResolvedValueOnce(needs()); await save();
       expect(fetcher.mock.calls.map(([url]) => url)).toEqual(['/api/raids/raid/reserves', '/api/raids/raid/signup/character']);
       expect(body(1)).toEqual({ characterId: 'alt' }); expect(dialogText()).toContain('Give up your core slot?'); expect(onClose).not.toHaveBeenCalled();
@@ -113,7 +113,7 @@ describe('ReserveWindow character choice', () => {
       expect(onClose).toHaveBeenCalledOnce(); expect(refresh).toHaveBeenCalled(); expect(select().value).toBe('main');
     });
     it('picks cleared: Confirm sends the switch with the go-ahead and nothing else', async () => {
-      await render(); await choose('alt'); await click('Clear hard'); await click('Clear soft');
+      await render(); await choose('alt'); await click('Clear first'); await click('Clear second');
       fetcher.mockResolvedValueOnce(response()).mockResolvedValueOnce(needs()); await save();
       fetcher.mockResolvedValueOnce(response()); await click('Confirm');
       expect(fetcher).toHaveBeenCalledTimes(3); expect(fetcher.mock.calls[2][0]).toBe('/api/raids/raid/signup/character');
@@ -121,7 +121,7 @@ describe('ReserveWindow character choice', () => {
     });
   });
   it('handles a failed second request without announcing success', async () => {
-    await render(); await choose('alt'); await click('Clear hard'); await click('Clear soft');
+    await render(); await choose('alt'); await click('Clear first'); await click('Clear second');
     fetcher.mockResolvedValueOnce(response()).mockRejectedValueOnce(new Error('offline')); await save();
     expect(host.textContent).toContain("Reserves cleared. Couldn't confirm the character change."); expect(onClose).not.toHaveBeenCalled(); expect(notify).not.toHaveBeenCalled();
   });
