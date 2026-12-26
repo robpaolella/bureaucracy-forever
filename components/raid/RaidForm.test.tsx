@@ -124,7 +124,7 @@ describe('RaidForm Reserves allowed switch', () => {
     expect(sw()?.getAttribute('aria-checked')).toBe('false');
   });
 
-  // Review of e5a67f5: the holder line counts one night, so only a shared pair (one set for both nights) may show it.
+  // An older pair's picks are per night, so a count taken from one night would be unlabelled there.
   it('says how many members hold the count on a shared pair, and not on an older pair that counts per night', async () => {
     const edit = { ...ready, reserveCount: 3 };
     await render([mc], { lootOn: true, initial: edit, raidId: 'r1', reservesPair: 'shared', reserveHolds: [3, 3, 1] });

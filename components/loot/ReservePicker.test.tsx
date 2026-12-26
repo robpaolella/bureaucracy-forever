@@ -60,13 +60,24 @@ describe('ReservePicker progress', () => {
       expect(onChange).toHaveBeenCalledExactlyOnceWith(1, 102);
       await done();
     });
-    // Design 891 / review of e5a67f5: a filled row selected while another number is empty must not be overwritten by Add.
+    // Design 891: Add fills the empty number; a selected filled row is never overwritten.
     it('adds into the empty number even when a filled row is selected, never over the saved pick', async () => {
       const { host, onChange, done } = await mount([100, null, 101]);
       await act(async () => { host.querySelector<HTMLElement>('[role="radio"]')!.click(); });
       await act(async () => { host.querySelector<HTMLElement>('[data-item-id="102"]')!.click(); });
       await act(async () => { [...host.querySelectorAll('button')].find((b) => b.textContent === 'Choose as reserve 2')!.click(); });
       expect(onChange).toHaveBeenCalledExactlyOnceWith(1, 102);
+      await done();
+    });
+    it('labels and removes an existing pick by its own number while Add targets the empty one', async () => {
+      const { host, onChange, done } = await mount([100, null, 101]);
+      await act(async () => { host.querySelector<HTMLElement>('[role="radio"]')!.click(); });
+      await act(async () => { host.querySelector<HTMLElement>('[data-item-id="100"]')!.click(); });
+      const aside = host.querySelector('aside')!;
+      expect(aside.textContent).toContain('Picked as your reserve 1');
+      expect(aside.textContent).not.toContain('reserve 2');
+      await act(async () => { [...aside.querySelectorAll('button')].find((b) => b.textContent === 'Remove')!.click(); });
+      expect(onChange).toHaveBeenCalledExactlyOnceWith(0, null);
       await done();
     });
     it('puts keyboard focus on the emptied row when its Remove button goes away', async () => {

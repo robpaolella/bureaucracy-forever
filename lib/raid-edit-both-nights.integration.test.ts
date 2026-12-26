@@ -238,8 +238,7 @@ describe.skipIf(process.env.RAID_EDIT_BOTH_NIGHTS_INTEGRATION !== '1')('linked r
       expect(res.status).toBe(409);
       // Names the night that blocks it and does not advise keeping one night's count for both.
       const error: string = (await res.json()).error;
-      expect(error).toMatch(/^Can’t lower to 2 yet on [A-Z][a-z]+day, [A-Z][a-z]{2} \d+\. These members hold more than 2 reserves that night: /);
-      expect(error).not.toContain('keep');
+      expect(error).toBe('Can’t lower to 2 yet on Thursday, Jun 4. These members hold more than 2 reserves that night: member. Ask them to remove some first.');
       expect((await db.raid.findMany({ select: { reserveCount: true } })).map((r) => r.reserveCount)).toEqual([3, 3]);
     });
     it('a shared pair edit on a cancelled night is refused and writes no pair setting', async () => {
