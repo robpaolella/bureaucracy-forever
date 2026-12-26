@@ -1,6 +1,6 @@
 import { after, NextResponse } from 'next/server';
 import { applySeriesCore, coreCandidates, coreListError, editCoreList, lockCoreRaids, overlapWarnings, overWarnings, sameCoreList, seriesRaidsAfter, type CoreCandidate, type CoreWarning } from '@/lib/core-list';
-import { checkReserveSettings, writeReserveSettings, lockReserveTier, type ReserveSettingsResult } from '@/lib/loot-blocks';
+import { blockedItemIds, checkReserveSettings, writeReserveSettings, lockReserveTier, type ReserveSettingsResult } from '@/lib/loot-blocks';
 import { enqueue } from '@/lib/outbox';
 import { queueLinkedPostUpdate } from '@/lib/raid-link-outbox';
 import { queueClosingPost } from '@/lib/officer-thread';
@@ -12,6 +12,7 @@ import { lockInError, lockMinutesFor, lockOffsetMinutes, locksAtFor, neededError
 import { instanceName, raidNameError, skippedDatesFor } from '@/lib/series';
 import { canAccessOfficerArea } from '@/lib/raid-lead';
 import { getSession } from '@/lib/session';
+import { characterBrought, MAIN_CHARACTER } from '@/lib/signup-character';
 
 const NO_STORE = { 'Cache-Control': 'private, no-store' };
 const STARTED = "This raid has already started, so its core list can't change.";
@@ -220,7 +221,18 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
       // Under the reserve lock, so a save in flight commits to the old home before the handoff or waits and lands on the new one.
       const next = await tx.raid.findFirst({ where: { firstNightId: raid.id, sharedReserves: true }, select: { id: true } });
       if (next && raid.templateId) await lockReserveTier(tx, raid.templateId);
-      if (next) await tx.reserve.updateMany({ where: { raidId: raid.id }, data: { raidId: next.id } });
+      if (next) {
+        // The link is gone after the delete, so each pick is its own night's: it moves as the same row and names the character brought to the surviving night now, except a blocked pick, which stays with the character that saved it.
+        const moved = await tx.reserve.findMany({ where: { raidId: raid.id }, select: { id: true, userId: true, itemId: true, characterId: true } });
+        const blocked = raid.templateId ? await blockedItemIds(raid.templateId, tx) : new Set<number>();
+        const signups = await tx.signup.findMany({ where: { raidId: next.id, userId: { in: [...new Set(moved.map((r) => r.userId))] } }, select: { userId: true, character: { select: { id: true } }, user: { select: { characters: MAIN_CHARACTER } } } });
+        const brought = new Map(signups.map((s) => [s.userId, characterBrought(s)?.id]));
+        for (const r of moved) {
+          const characterId = brought.get(r.userId);
+          const rebind = characterId && characterId !== r.characterId && !blocked.has(r.itemId);
+          await tx.reserve.update({ where: { id: r.id }, data: { raidId: next.id, ...(rebind && { characterId }) } });
+        }
+      }
       await queueLinkedPostUpdate(tx, raid.id);
       // The ids as deleted, not as first read: an ack that stored one in between is kept.
       const gone = await tx.raid.delete({ where: { id: raid.id }, select: { discordThreadId: true, discordMessageId: true, officerThreadId: true } });

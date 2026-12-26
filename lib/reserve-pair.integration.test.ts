@@ -607,6 +607,10 @@ describe.skipIf(process.env.RESERVE_PAIR_INTEGRATION !== '1')('per-raid reserve 
     expect((await DELETE(new Request('http://localhost', { method: 'DELETE' }), ctx('night1'))).status).toBe(200);
     as('ana');
     const handed = await db.reserve.findMany({ where: { raidId: 'night2', userId: 'ana' }, orderBy: { kind: 'asc' } });
+    // Right after the deletion, with no save in between, the rows already name the main brought to the surviving night.
+    expect(handed.map((r) => r.id)).toEqual(kept.map((r) => r.id));
+    expect(handed.map((r) => r.characterId)).toEqual(['ana-main', 'ana-main']);
+    expect((await loadActiveReserves('night2')).map((r) => r.characterName)).toEqual(['ana Main', 'ana Main']);
     expect((await put('night2', { characterId: 'ana-main', picks: [1, 2], slots: [0, 1] })).status).toBe(200);
     const survivors = await db.reserve.findMany({ where: { raidId: 'night2', userId: 'ana' }, orderBy: { kind: 'asc' } });
     expect(survivors.map(({ characterId, itemId }) => ({ characterId, itemId }))).toEqual([{ characterId: 'ana-main', itemId: 1 }, { characterId: 'ana-main', itemId: 2 }]);
@@ -618,6 +622,17 @@ describe.skipIf(process.env.RESERVE_PAIR_INTEGRATION !== '1')('per-raid reserve 
     const older = await db.reserve.findFirstOrThrow({ where: { raidId: 'night1', userId: 'ana' } });
     expect((await put('night1', { characterId: 'ana-main', picks: [4], slots: [0] })).status).toBe(200);
     expect(await db.reserve.findFirstOrThrow({ where: { raidId: 'night1', userId: 'ana' } })).toEqual({ ...older, characterId: 'ana-main' });
+  });
+
+  it('deleting the first night leaves a blocked pick with the character that saved it', async () => {
+    await seed();
+    await db.signup.update({ where: { raidId_userId: { raidId: 'night1', userId: 'ana' } }, data: { characterId: 'ana-alt' } });
+    expect((await put('night1', { characterId: 'ana-alt', picks: [1, 2], slots: [0, 1] })).status).toBe(200);
+    await db.lootReserveSetting.create({ data: { templateId: 'tier', itemId: 2, blocked: true } });
+    as('officer');
+    expect((await DELETE(new Request('http://localhost', { method: 'DELETE' }), ctx('night1'))).status).toBe(200);
+    const handed = await db.reserve.findMany({ where: { raidId: 'night2', userId: 'ana' }, orderBy: { itemId: 'asc' } });
+    expect(handed.map(({ itemId, characterId }) => ({ itemId, characterId }))).toEqual([{ itemId: 1, characterId: 'ana-main' }, { itemId: 2, characterId: 'ana-alt' }]);
   });
 
   it('two picks saved past a lowered count show in their stored order on both nights, save unchanged, and a stale removal writes nothing', async () => {
