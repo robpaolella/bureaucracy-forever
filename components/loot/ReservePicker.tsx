@@ -13,8 +13,8 @@ import type { LootTableView, ReserveView } from '@/lib/loot-data';
 import { pickUnavailable, type PickUnavailable, type ReserveKind } from '@/lib/loot-rules';
 import { ItemLabel, ItemName } from './ItemName';
 
-type Holders = Record<ReserveKind, ReserveView[]>;
-const NO_HOLDERS: Holders = { HR: [], SR: [] };
+type Holders = ReserveView[];
+const NO_HOLDERS: Holders = [];
 
 /** The member whose saved picks are marked: "yours", or "editing" when an officer picks for them. */
 export type OwnMark = { userId: string; label: string };
@@ -127,7 +127,7 @@ export function ReservePicker({ table, holders, mark, won, hr, sr, forName, onCh
             >
               <span className="flex w-full flex-wrap items-center justify-between gap-x-2 gap-y-1">
                 <span className="text-xs font-semibold uppercase tracking-[0.08em] text-fg-2">
-                  <span className={kind === 'HR' ? 'text-sand' : 'text-teal'}>{kind}</span> · {kind === 'HR' ? RESERVES.hr : RESERVES.sr}
+                  {kind === 'HR' ? RESERVES.hr : RESERVES.sr}
                 </span>
                 {slot === kind && <span className="text-label font-semibold uppercase tracking-[0.12em] text-teal">{RESERVES.choosing}</span>}
               </span>
@@ -155,11 +155,10 @@ export function ReservePicker({ table, holders, mark, won, hr, sr, forName, onCh
           <div ref={list} id={`${id}-list`} role="listbox" aria-label={RESERVES.items} className="max-h-[430px] overflow-y-auto">
             {filtered.map((item) => {
               const from = sources.get(item.id) ?? [];
-              const { HR, SR } = holders.get(item.id) ?? NO_HOLDERS;
-              const count = { HR: HR.length, SR: SR.length };
+              const count = (holders.get(item.id) ?? NO_HOLDERS).length;
               const own = picked(item.id);
               const unavailable = reason(item.id);
-              const label = [item.name, itemQuality(item.quality).label, from.join(', '), `HR ${count.HR}, SR ${count.SR}`, own && RESERVES.picked(own), unavailable?.text].filter(Boolean).join(' — ');
+              const label = [item.name, itemQuality(item.quality).label, from.join(', '), RESERVES.count(count), own && RESERVES.picked(own), unavailable?.text].filter(Boolean).join(' — ');
               return (
                 <button key={item.id} id={`${id}-item-${item.id}`} data-item-id={item.id} type="button" role="option"
                   aria-label={label} aria-selected={preview?.id === item.id} tabIndex={-1} onClick={() => select(item.id)}
@@ -169,14 +168,12 @@ export function ReservePicker({ table, holders, mark, won, hr, sr, forName, onCh
                   <ItemName item={item} size="medium" followPointer previewOnly description={
                     <span className="mt-1 flex flex-wrap gap-x-2 text-xs font-normal text-fg-2">
                       <span>{sourceLabel(from)}</span>
-                      {own && <span className={own === 'HR' ? 'text-sand' : 'text-teal'}>{RESERVES.picked(own)}</span>}
+                      {own && <span className="text-teal">{RESERVES.picked(own)}</span>}
                       {unavailable && <span className={REASON_TONE[unavailable.kind]}>{unavailable.text}</span>}
                     </span>
                   } />
                   <span aria-hidden="true" className="flex shrink-0 flex-col text-right text-xs tabular-nums">
-                    {(['HR', 'SR'] as const).map((kind) => <span key={kind} className={count[kind] ? 'text-fg' : 'text-fg-muted'}>
-                      <span className={count[kind] ? kind === 'HR' ? 'text-sand' : 'text-teal' : undefined}>{kind}</span> {count[kind]}
-                    </span>)}
+                    <span className={count ? 'text-fg' : 'text-fg-muted'}>{RESERVES.count(count)}</span>
                   </span>
                 </button>
               );
@@ -204,7 +201,7 @@ function ItemDetails({ item, sources, slot, picked, reason, forName, holders, ma
     </div>
     <div className="flex flex-wrap items-center gap-3">
       {picked ? <>
-        <p className={cn('text-sm', slot === 'HR' ? 'text-sand' : 'text-teal')}>{RESERVES.pickedDetails(slot, forName)}</p>
+        <p className="text-sm text-teal">{RESERVES.pickedDetails(slot, forName)}</p>
         <Button variant="ghost" onClick={onRemove}>{RESERVES.remove}</Button>
         {reason?.kind === 'blocked' && <p className="basis-full text-sm text-fg-2">{RESERVES.keptBlocked}</p>}
       </> : reason ? <>
@@ -215,18 +212,10 @@ function ItemDetails({ item, sources, slot, picked, reason, forName, holders, ma
         <p id={id} className={cn('text-sm', REASON_TONE[reason.kind])}><span className="sr-only">{RESERVES.ineligible} </span>{reason.text}</p>
       </> : <Button onClick={onChoose}>{RESERVES.choose(slot)}</Button>}
     </div>
-    <p className="text-sm">
-      <span className="font-semibold text-sand">{RESERVES.hrShort}</span> <b className="tabular">{holders.HR.length}</b>
-      {' · '}<span className="font-semibold text-teal">{RESERVES.srShort}</span> <b className="tabular">{holders.SR.length}</b>
-      {' '}<span className="text-fg-3">{RESERVES.reservedForRaid}</span>
-    </p>
-    {holders.HR.length + holders.SR.length ? <div className="flex flex-col gap-2">
+    <p className="text-sm"><b className="tabular">{holders.length}</b> <span className="text-fg-3">{RESERVES.reservedForRaid}</span></p>
+    {holders.length ? <div className="flex flex-col gap-2">
       <span className="text-label font-semibold uppercase tracking-[0.12em] text-fg-3">{RESERVES.reservedBy}</span>
-      <div className="grid grid-cols-2 gap-2">
-        {(['HR', 'SR'] as const).map((kind) => holders[kind].length
-          ? <ReserverCount key={kind} kind={kind} item={item.name} list={holders[kind]} mark={mark} wide />
-          : <span key={kind} />)}
-      </div>
+      <ReserverCount item={item.name} list={holders} mark={mark} wide />
     </div> : <p className="text-sm text-fg-2">{RESERVES.noOne}</p>}
   </div>;
 }
@@ -235,12 +224,12 @@ function ItemDetails({ item, sources, slot, picked, reason, forName, holders, ma
 let closeOpenNames: (() => void) | null = null;
 
 /**
- * "HR 4": a pill that opens the names behind a count on mouse hover, click, tap or Enter.
+ * A count pill opens the names on mouse hover, click, tap or Enter.
  * The pop-up sits in the top layer, above a scrolling list or the phone's Sheet, and follows
  * the pill when either scrolls. Escape, an outside tap and tabbing away close it.
  */
-export function ReserverCount({ kind, item, list, mark, wide = false }: {
-  kind: ReserveKind; item: string; list: ReserveView[]; mark?: OwnMark; wide?: boolean;
+export function ReserverCount({ item, list, mark, wide = false }: {
+  item: string; list: ReserveView[]; mark?: OwnMark; wide?: boolean;
 }) {
   const [open, setOpen] = useState<'hover' | 'pinned' | null>(null);
   const root = useRef<HTMLSpanElement>(null);
@@ -297,7 +286,7 @@ export function ReserverCount({ kind, item, list, mark, wide = false }: {
     };
   }, [open]);
 
-  const tone = kind === 'HR' ? 'text-sand' : 'text-teal';
+  const tone = 'text-teal';
   return (
     <span ref={root} className={cn('inline-flex', wide && 'w-full')}
       onPointerEnter={(e) => { if (e.pointerType === 'mouse' && !open) setOpen('hover'); }}
@@ -308,8 +297,8 @@ export function ReserverCount({ kind, item, list, mark, wide = false }: {
         className={cn('inline-flex min-h-11 min-w-16 items-center justify-center gap-1.5 rounded-full border px-2.5 text-[13px] tabular-nums hover:bg-ink-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal',
           open ? 'border-teal bg-teal-wash' : 'border-line-strong bg-ink-800', wide && 'w-full')}
       >
-        <span className={cn('font-semibold', tone)}>{kind}</span> {list.length}
-        <span className="sr-only">{RESERVES.showNames(kind, list.length, item)}</span>
+        <span className={cn('font-semibold', tone)}>{RESERVES.count(list.length)}</span>
+        <span className="sr-only">{RESERVES.showNames(item)}</span>
         {wide && <Chevron className="text-fg-3" />}
       </button>
       {/* After the pill in the DOM, so a screen reader reaches the names next. Nothing in it
@@ -318,7 +307,7 @@ export function ReserverCount({ kind, item, list, mark, wide = false }: {
         className="fixed inset-auto m-0 max-h-[calc(100dvh-16px)] w-[260px] max-w-[calc(100vw-16px)] overflow-y-auto rounded-card border border-line-strong bg-ink-800 px-3 py-2.5 text-sm text-fg shadow-pop"
       >
         <p className="text-label font-semibold uppercase tracking-[0.12em] text-fg-2">
-          <span className={tone}>{kind === 'HR' ? RESERVES.hr : RESERVES.sr}</span> · {list.length} · {item}
+          <span className={tone}>{RESERVES.count(list.length)}</span> · {item}
         </p>
         <ul className="mt-1.5 flex flex-col gap-0.5">
           {list.map((r) => <li key={r.userId}>

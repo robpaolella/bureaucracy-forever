@@ -44,8 +44,8 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
 }
 
 /**
- * PUT /api/raids/[id]/reserves — set (or, with two nulls, clear) a member's hard and soft
- * reserve for this raid. Body `{ characterId, hr, sr, forUserId?, confirm? }`; a member's own switch that gives up their slot is refused with 409 `{ error: <warning>, needsConfirm: true }` until `confirm: true` (SYNC-SPEC §7, Go-ahead); `forUserId` is an
+ * PUT /api/raids/[id]/reserves — set (or, with two nulls, clear) a member's two equal
+ * reserves for this raid. `hr` and `sr` identify slots, not priority. Body `{ characterId, hr, sr, forUserId?, confirm? }`; a member's own switch that gives up their slot is refused with 409 `{ error: <warning>, needsConfirm: true }` until `confirm: true` (SYNC-SPEC §7, Go-ahead); `forUserId` is an
  * officer setting someone else's, which also works after the reserve lock
  * (lib/loot-rules.ts decideReserve). The unique indexes on Reserve back the rules up. A raid with
  * reserves switched off refuses every save, read under the tier lock its setter also takes.

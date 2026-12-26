@@ -68,5 +68,5 @@ export const RUN_OF_NIGHT = {
 export const SCHEDULE_ASIDES = [
   { title: 'Attendance', text: "Raiders attend both progression nights. If you can't make one, let us know in Discord ahead of time." },
   { title: 'Sign-ups', text: 'Sign up for each raid as Accept, Tentative or Absent, on the calendar or with our bot in Discord.' },
-  { title: 'Loot', text: 'Loot runs on hard reserve, then soft reserve, then open roll.' },
+  { title: 'Loot', text: 'Each eligible raider can pick up to two equal loot reserves per raid. A sole holder takes the item without a roll; multiple holders roll off or loot council decides. Unreserved items are an open roll.' },
 ];

@@ -7,7 +7,6 @@ import { useViewerTimeZone } from '@/components/time/useViewerTimeZone';
 import { Button, FIELD_LABEL, Modal, Tag, Toast, Toggle, useToast, type ToastData } from '@/components/ui';
 import { SAVE_FAILED } from '@/content/calendar';
 import { LOOT_RESERVES } from '@/content/loot-admin';
-import { RESERVES } from '@/content/reserves';
 import { cn } from '@/lib/cn';
 import { GUILD_TIMEZONE } from '@/lib/config';
 import type { Holder } from '@/lib/loot-blocks';
@@ -284,7 +283,7 @@ export function WinLimitCounter({ value, blocked, busy, onStep }: { value: numbe
   );
 }
 
-/** Holders grouped by raid, in start order, each with their character and HR/SR. */
+/** Holders grouped by raid in start order. */
 export function Confirmation({ holders, stale }: { holders: Holder[]; stale: boolean }) {
   // The date follows the viewer's zone, as LocalTime's time does; guild time until it's known.
   const zone = useViewerTimeZone()?.zone ?? GUILD_TIMEZONE;
@@ -314,10 +313,7 @@ export function Confirmation({ holders, stale }: { holders: Holder[]; stale: boo
             {list.map((h) => (
               <li key={h.key} className="flex min-h-9 items-center justify-between gap-3 border-t border-line-faint text-fg">
                 <span>{h.character}</span>
-                <span className={cn('inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold', h.kind === 'HR' ? 'border-sand-dim bg-sand-wash text-sand' : 'border-teal-line bg-teal-wash text-teal')}>
-                  <span aria-hidden>{h.kind}</span>
-                  <span className="sr-only">{h.kind === 'HR' ? RESERVES.hr : RESERVES.sr}</span>
-                </span>
+                <span className="inline-flex items-center rounded-full border border-teal-line bg-teal-wash px-2.5 py-0.5 text-xs font-semibold text-teal">{LOOT_RESERVES.reservedTag}</span>
               </li>
             ))}
           </ul>

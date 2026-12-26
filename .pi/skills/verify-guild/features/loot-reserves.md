@@ -1,6 +1,6 @@
 # Loot reserves
 
-Members pick a hard and a soft reserve for a raid in the reserve window, from the raid page's
+Members pick two equal loot reserves for a raid in the reserve window, from the raid page's
 `Loot reserves` section or straight after answering; officers pick for others and, on a loot
 table, open an item's `Reserves` window to block it or set its win limit. This map reaches
 every state of the approved designs `design/118-reserve-picker` (picker) and
@@ -43,10 +43,10 @@ Do these in order; later recipes rely on them. Record every raid's date and gene
    A weekly raid locks two hours before its start; one that locks during your run moves to
    the `locked` state and drops out of block confirmations, which list unlocked raids only.
 4. **A previous win.** As `officer` on *past*, in `Loot log` pick Deathbringer as the item,
-   `Redtape · Warrior` as `WINNER`, `Hard reserve` as `METHOD`, then `Record`. Redtape's pickers
+   `Redtape · Warrior` as `WINNER`, `Loot reserve` as `METHOD`, then `Record`. Redtape's pickers
    then show Deathbringer `Previously won` and refuse it.
 5. **Locked picks.** Still on *past* as officer, set `RESERVES FOR` to `redtape`, press
-   `Change reserves`, pick Netherwind Crown as hard and Sapphiron Drape as soft, `Save reserves`
+   `Change reserves`, pick Netherwind Crown as Reserve 1 and Sapphiron Drape as Reserve 2, `Save reserves`
    (officers may change picks after the lock).
 
 ### Sample holders (opt-in helper)
@@ -71,10 +71,10 @@ member and result; tee it into `$EVIDENCE`. Reload an open page to see the new h
 ## Picker states (design 118)
 
 Sign in with `/dev/session?as=member&back=/members/calendar` unless a recipe says officer. The
-first slot is `HR · HARD RESERVE`, the second `SR · SOFT RESERVE`; if a later change renames
-them, use the first and second slot. Pick an item with: click the slot, `fill` the
-`Search items` combobox, click the item's `option`, then `Choose as hard reserve` /
-`Choose as soft reserve` in details. To clear the search, click it, `press Control+A`,
+first slot is `RESERVE 1`, the second `RESERVE 2`. The helper's `HR` and `SR` arguments
+identify those slots, not priority. Pick an item with: click the slot, `fill` the
+`Search items` combobox, click the item's `option`, then `Choose as reserve 1` /
+`Choose as reserve 2` in details. To clear the search, click it, `press Control+A`,
 `press Backspace` (`fill` with an empty string does nothing).
 
 - **after-signup.** Page of an *open raid* where Redtape's answer is not already Accept →
@@ -87,18 +87,19 @@ them, use the first and second slot. Pick an item with: click the slot, `fill` t
   Redtape in the character question with `Tentative`. The window opens over the calendar,
   "Marked tentative for …". Close with `Not now`.
 - **searching.** First run `reserve … <open raid> 16914 HR 4` and `… SR 7` (Netherwind Crown).
-  Open the window, search `crown`, select Netherwind Crown: details show `HR 4 · SR 7` and two
-  holder pills; press `SR 7` to list names. At 390 the details open as an `Item details` sheet.
-- **details-empty.** Search `sinew`, select Mature Black Dragon Sinew: `HR 0 · SR 0`,
+  Open the window, search `crown`, select Netherwind Crown: details show `11 reserved for this
+  raid` and one `11 reserved` pill. Press the pill to list all names together. At 390 the details
+  open as an `Item details` sheet.
+- **details-empty.** Search `sinew`, select Mature Black Dragon Sinew: `0 reserved for this raid`,
   "No one has reserved this yet."
 - **no-matches.** Search `zzz`: "No items match. Try another name.", `0 of 26 items`.
 - **shared-item.** Optional `reserve … 17064 SR 3`; search `scale`, select Shard of the Scale:
   row label `Shared`, "Drops from Onyxia and Nefarian".
-- **unavailable.** Choose Ancient Cornerstone Grimoire as soft, click the hard slot, clear the
-  search: the Grimoire row says `Picked as SR` `Your soft reserve` and its details disable
-  `Choose as hard reserve` ("This item is ineligible …"); Deathbringer says `Previously won`.
+- **unavailable.** Choose Ancient Cornerstone Grimoire as Reserve 2, click Reserve 1, clear the
+  search: the Grimoire row says `Picked as reserve 2` `Your other reserve` and its details disable
+  `Choose as reserve 1` ("This item is ineligible …"); Deathbringer says `Previously won`.
   Press `Cancel` so nothing saves.
-- **save-failed.** Pick hard Netherwind Crown and soft Sapphiron Drape, then
+- **save-failed.** Pick Netherwind Crown as Reserve 1 and Sapphiron Drape as Reserve 2, then
   `emulate --network Offline`, take a fresh snapshot, press `Save reserves`: an inline alert
   "Couldn't save that — try again." and the picks stay. `emulate --network "Fast 4G"` after.
 - **section-saved.** Press `Save reserves` again online: the window closes, `Reserves saved`,
@@ -117,7 +118,8 @@ them, use the first and second slot. Pick an item with: click the slot, `fill` t
   `Change reserves`; choosing `redtape` and `Change reserves` opens `Pick reserves for redtape`.
 - **officer-for.** An *open raid* with the helper's holders, as `officer`: set `RESERVES FOR`
   to a holder (for example `codicil`), `Change reserves`: `Pick reserves for codicil` with
-  `RESERVES FOR` and `CHARACTER`; select their item: "Picked as codicil's hard reserve".
+  `RESERVES FOR` and `CHARACTER`; select their item: "Picked as codicil's reserve 1" if it is
+  in their first slot, or "Picked as codicil's reserve 2" if it is in their second.
 
 ## Item window states (design 131)
 

@@ -5,7 +5,7 @@ export const RESERVES = {
   heading: 'Loot reserves',
   reserve: 'Reserve loot',
   /** Followed by the lock time and a full stop. */
-  lede: 'You may select one hard and one soft reserve per raid, on different items. Reserves for this raid will lock at',
+  lede: 'You may select two loot reserves per raid, on different items. Both count the same. Reserves for this raid will lock at',
   locked: 'Reserves are locked. Please contact an officer to request a change.',
   lockedOfficer: 'Reserves are locked. As an officer, you can still change them.',
   cancelled: 'This raid was cancelled.',
@@ -19,8 +19,8 @@ export const RESERVES = {
   you: (name: string) => `${name} (you)`,
   character: 'Which character?',
   singleCharacter: 'Character',
-  hr: 'Hard reserve',
-  sr: 'Soft reserve',
+  hr: 'Reserve 1',
+  sr: 'Reserve 2',
   /** Previously won by this character, not an officer's block (that is `notOpen`). */
   blocked: 'Previously won',
   /** An officer closed this item to reserves; the same words the reserve route refuses with. */
@@ -39,11 +39,11 @@ export const RESERVES = {
   trash: 'Trash',
   shared: 'Shared',
   dropsFrom: (names: string) => `Drops from ${names}`,
-  choose: (kind: 'HR' | 'SR') => `Choose as ${kind === 'HR' ? 'hard' : 'soft'} reserve`,
-  picked: (kind: 'HR' | 'SR') => `Picked as ${kind}`,
-  pickedDetails: (kind: 'HR' | 'SR', name: string | null) => `Picked as ${name === null ? 'your' : `${name}'s`} ${kind === 'HR' ? 'hard' : 'soft'} reserve`,
+  choose: (kind: 'HR' | 'SR') => `Choose as reserve ${kind === 'HR' ? '1' : '2'}`,
+  picked: (kind: 'HR' | 'SR') => `Picked as reserve ${kind === 'HR' ? '1' : '2'}`,
+  pickedDetails: (kind: 'HR' | 'SR', name: string | null) => `Picked as ${name === null ? 'your' : `${name}'s`} reserve ${kind === 'HR' ? '1' : '2'}`,
   /** `name` is null when choosing for yourself. */
-  otherSlot: (kind: 'HR' | 'SR', name: string | null) => `${name === null ? 'Your' : `${name}'s`} ${kind === 'HR' ? 'hard' : 'soft'} reserve`,
+  otherSlot: (_kind: 'HR' | 'SR', name: string | null) => `${name === null ? 'Your' : `${name}'s`} other reserve`,
   ineligible: 'This item is ineligible to be reserved for this raid.',
   remove: 'Remove',
   yours: 'yours',
@@ -60,7 +60,7 @@ export const RESERVES = {
   title: 'Pick your reserves',
   titleFor: (name: string) => `Pick reserves for ${name}`,
   /** Followed by the lock time and a full stop. */
-  windowLede: 'Please select one hard and one soft reserve item. They must be separate items. You can change your selection until',
+  windowLede: 'Please select two loot reserves on different items. Both count the same. You can change your selection until',
   notNow: 'Not now',
   cancel: 'Cancel',
   undo: 'Undo',
@@ -69,17 +69,16 @@ export const RESERVES = {
   cleared: 'Reserves cleared',
   switchFailed: (reason: string) => `Reserves cleared. Character not changed. ${reason}`,
   switchUnconfirmed: "Reserves cleared. Couldn't confirm the character change. Reload the page to check before trying again.",
-  removed: (kind: 'HR' | 'SR', item: string, reason: string) => `Removed ${kind === 'HR' ? 'hard' : 'soft'} reserve on ${item}: ${reason}`,
-  sameItem: 'Pick two different items.',
+  removed: (_kind: 'HR' | 'SR', item: string, reason: string) => `Removed reserve on ${item}: ${reason}`,
+  sameItem: REASONS.sameItem,
   reservedForRaid: 'reserved for this raid',
+  count: (n: number) => `${n} reserved`,
   reservedBy: 'Currently reserved by',
   noOne: 'No one has reserved this yet.',
-  /** Read after the visible "HR 4" on a count pill. */
-  showNames: (kind: 'HR' | 'SR', count: number, item: string) => ` ${kind === 'HR' ? 'hard' : 'soft'} reserve${count === 1 ? '' : 's'} for ${item}: show names`,
+  /** Screen-reader label for opening the list of holders. */
+  showNames: (item: string) => ` for ${item}: show names`,
   listHeading: 'Who reserved what',
   showList: (count: number) => `Show who reserved what · ${count} ${count === 1 ? 'item' : 'items'}`,
   hideList: 'Hide who reserved what',
   listEmpty: 'No reserves yet.',
-  hrShort: 'HR',
-  srShort: 'SR',
 };

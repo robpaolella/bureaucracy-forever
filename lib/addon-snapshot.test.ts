@@ -48,8 +48,8 @@ const expected = () => ({
   reserves: {
     '16805': [
       { user: 'u_ana', char: 'Ana Vale', kind: 'HR', trial: false },
-      { user: 'u_bo', char: 'Bo Marsh', kind: 'SR', trial: false },
-      { user: 'u_cy', char: 'Cy Orchard', kind: 'SR', trial: true },
+      { user: 'u_bo', char: 'Bo Marsh', kind: 'HR', trial: false },
+      { user: 'u_cy', char: 'Cy Orchard', kind: 'HR', trial: true },
     ],
     '16796': [{ user: 'u_bo', char: 'Bo Marsh', kind: 'HR', trial: false, blocked: 'win-limit' }],
   },

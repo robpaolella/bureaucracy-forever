@@ -69,3 +69,8 @@ None affecting the approved scope. Outside it:
 Merged folder/revision is the feature authority; DESIGN.md/live site govern site-wide
 look. Reconcile issues and paused branches in prep before marking ready. Without a
 conductor, the design session owns that follow-up. Later revisions use new issues/PRs.
+
+## Equal loot reserves (2026-12-22)
+
+Two equal loot-reserve slots replace hard/soft priority. Holder details use one neutral
+reserve label instead of separate HR and SR labels. Other design decisions remain in force.

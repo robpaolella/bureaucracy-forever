@@ -150,7 +150,7 @@ describe('ChangeBringing window', () => {
     await click(radio('Docket Hex'));
     await click(button('Save'));
     expect(host.textContent).toContain('docket now brings Docket Hex as DPS');
-    expect(host.textContent).toContain("They'll get a Discord message. Removed soft reserve on Ring of Binding: This character already won that item.");
+    expect(host.textContent).toContain("They'll get a Discord message. Removed reserve on Ring of Binding: This character already won that item.");
     expect(refresh).toHaveBeenCalledOnce();
   });
 

@@ -110,3 +110,10 @@ None affecting the approved scope. Outside it, tracked elsewhere:
 Merged folder/revision is the feature authority; DESIGN.md/live site govern site-wide
 look. Reconcile issues and paused branches in prep before marking ready. Without a
 conductor, the design session owns that follow-up. Later revisions use new issues/PRs.
+
+## Equal loot reserves (2026-12-22)
+
+Two equal loot-reserve slots replace hard/soft priority. The section and window ledes in
+pins 10 and 7 describe equal reserves instead; the slot cards say Reserve 1 and Reserve 2.
+The separate HR/SR pills in pins 5 and 6 and the round-3 details panel become one combined
+count and holder list. Other design decisions remain in force.

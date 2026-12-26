@@ -84,7 +84,7 @@ export function MemberAwardList({ awards, linkCharacters = false }: { awards: Me
                     {award.characterName ? <>{award.characterId && linkCharacters ? <a href={`/members/loot?characterId=${encodeURIComponent(award.characterId)}`} className="inline-flex min-h-11 min-w-11 items-center font-semibold underline decoration-line-strong underline-offset-4 hover:decoration-current" style={award.wowClass ? { color: CLASS_COLORS[award.wowClass].onInk } : undefined}>{award.characterName}</a> : <span className="font-semibold text-fg" style={award.wowClass ? { color: CLASS_COLORS[award.wowClass].onInk } : undefined}>{award.characterName}</span>}{!award.characterId && <> <span className="text-xs text-fg-3">{RAID_LOOT.deleted}</span></>}</> : <span className="text-fg-3" aria-label={METHOD_LABEL.DISENCHANT_BANK}>—</span>}
                   </span>
                   <span className={separator}>
-                    <span className={award.method === 'HR' ? 'font-semibold text-sand' : award.method === 'SR' ? 'font-semibold text-teal' : award.method === 'DISENCHANT_BANK' ? 'text-fg-2' : 'font-semibold text-fg'}>{METHOD_LABEL[award.method]}</span>
+                    <span className={award.method === 'HR' || award.method === 'SR' ? 'font-semibold text-teal' : award.method === 'DISENCHANT_BANK' ? 'text-fg-2' : 'font-semibold text-fg'}>{METHOD_LABEL[award.method]}</span>
                     {award.roll !== null && <span className="tabular-nums"> · {award.roll}</span>}
                   </span>
                   <span className={`text-[13px] ${separator}`}>{award.bossName ?? '—'}</span>
