@@ -164,14 +164,15 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
         throw new ReserveRefusal(409, 'A blocked item can stay only in the reserve it was saved in.');
       }
       const slotOf = new Map(wantPicks.map((id, i) => [id, wantSlots ? RESERVE_KINDS[wantSlots[i]] : undefined] as const));
-      const kept = existing.filter((r) => (r.characterId === characterId || (!switchedNow && blocked.has(r.itemId))) && wantPicks.includes(r.itemId) && (blocked.has(r.itemId) || RESERVE_KINDS.indexOf(r.kind) < pair.reserveCount || slotOf.get(r.itemId) !== undefined)
+      // Without a switch just now the rows are the member's whichever character they were saved under, and an unchanged pick stays the same row, past the count or not.
+      const kept = existing.filter((r) => (!switchedNow || r.characterId === characterId) && wantPicks.includes(r.itemId)
         && (slotOf.get(r.itemId) === undefined || slotOf.get(r.itemId) === shownKind(r)));
       await tx.reserve.deleteMany({ where: { raidId: pair.homeId, userId: target.id, ...(kept.length ? { id: { notIn: kept.map((r) => r.id) } } : {}) } });
-      // A kept pick saved past a lowered count moves, as the same row, to the number it was shown under, so reopening shows it where it was saved.
-      for (const k of kept) if (slotOf.get(k.itemId) !== undefined && k.kind !== shownKind(k)) await tx.reserve.update({ where: { id: k.id }, data: { kind: shownKind(k), updatedAt: k.updatedAt } });
+      // A kept pick saved past a lowered count moves, as the same row, to the number it was shown under, so reopening shows it where it was saved; a row saved under the other night's character stays under it, as a blocked one must.
+      for (const k of kept) if (k.kind !== shownKind(k)) await tx.reserve.update({ where: { id: k.id }, data: { kind: shownKind(k), updatedAt: k.updatedAt } });
       const fresh = wantPicks.filter((id) => !kept.some((k) => k.itemId === id));
       // A pick moved to another character keeps its old number when that is still free, the rest take the lowest free ones.
-      const taken = kept.map((k) => (slotOf.get(k.itemId) !== undefined ? shownKind(k) : k.kind));
+      const taken = kept.map(shownKind);
       const wanted = fresh.map((id) => { const was = slotOf.get(id) ?? existing.find((r) => r.itemId === id)?.kind; return was && RESERVE_KINDS.indexOf(was) < pair.reserveCount && !taken.includes(was) ? was : null; });
       const claimed = [...taken, ...wanted.filter((k): k is NonNullable<typeof k> => k !== null)];
       const spare = freeKinds(claimed, fresh.length);

@@ -575,6 +575,28 @@ describe.skipIf(process.env.RESERVE_PAIR_INTEGRATION !== '1')('per-raid reserve 
     expect(await db.reserve.findMany({ where: { raidId: 'night1', userId: 'ana' } })).toEqual([{ ...before[0], kind: 'HR' }]);
   });
 
+  it('an unblocked pick saved past a lowered count keeps its row through an unchanged compact save that names no numbers', async () => {
+    await seed({ count: 3 });
+    await db.reserve.create({ data: { raidId: 'night1', userId: 'ana', characterId: 'ana-main', itemId: 2, kind: 'SLOT_3', setById: 'officer-1' } });
+    expect(await setReserveSettings('night1', { count: 2 })).toEqual({ ok: true });
+    const before = await db.reserve.findMany({ where: { raidId: 'night1', userId: 'ana' } });
+    expect((await put('night1', { characterId: 'ana-main', picks: [2] })).status).toBe(200);
+    expect(await db.reserve.findMany({ where: { raidId: 'night1', userId: 'ana' } })).toEqual([{ ...before[0], kind: 'HR' }]);
+  });
+
+  it('picks saved under the character brought on night one stay the same rows when night two saves them unchanged under another character', async () => {
+    await seed();
+    expect((await put('night1', { characterId: 'ana-main', picks: [1, 2], slots: [0, 1] })).status).toBe(200);
+    const before = await db.reserve.findMany({ where: { raidId: 'night1', userId: 'ana' }, orderBy: { kind: 'asc' } });
+    await db.signup.update({ where: { raidId_userId: { raidId: 'night2', userId: 'ana' } }, data: { characterId: 'ana-alt' } });
+    expect((await put('night2', { characterId: 'ana-alt', picks: [1, 2], slots: [0, 1] })).status).toBe(200);
+    const after = await db.reserve.findMany({ where: { raidId: 'night1', userId: 'ana' }, orderBy: { kind: 'asc' } });
+    expect(after).toEqual(before);
+    // Each night still counts the picks for the character brought there.
+    expect((await loadActiveReserves('night1')).map((r) => r.characterName)).toEqual(['ana Main', 'ana Main']);
+    expect((await loadActiveReserves('night2')).map((r) => r.characterName)).toEqual(['ana Alt', 'ana Alt']);
+  });
+
   it('two picks saved past a lowered count show in their stored order on both nights, save unchanged, and a stale removal writes nothing', async () => {
     await seed({ count: 5 });
     await db.lootReserveSetting.createMany({ data: [{ templateId: 'tier', itemId: 3, blocked: true }, { templateId: 'tier', itemId: 1, blocked: true }] });
