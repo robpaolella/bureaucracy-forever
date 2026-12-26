@@ -50,6 +50,13 @@ describe('removeLines', () => {
     expect(removeLines(row('away', { response: 'absent' }), { started: false, reserves: { 'u-away': 1 } })).toEqual(["away comes off the Absent list.", 'Their loot reserve for this raid is deleted.', QUIET]);
   });
 
+  it('on a shared two-night raid: reserves stay when they are on the other night, else cover both nights and go', () => {
+    const base = { started: false, reserves: { 'u-ink': 2 }, sharedReserves: true };
+    expect(removeLines(row('ink'), { ...base, otherNightSignups: { 'u-ink': true } })).toContain('Their 2 loot reserves stay: they are still signed up for the other night.');
+    expect(removeLines(row('ink'), { ...base, otherNightSignups: {} })).toContain('Their 2 loot reserves cover both nights and are deleted.');
+    expect(removeLines(row('ink'), { ...base, otherNightSignups: { 'u-ink': true } }, true)).toContain('Their 2 loot reserves cover both nights and are deleted.');
+  });
+
   it('after the start: nobody moves up and nobody can answer again', () => {
     expect(removeLines(row('notary'), { started: true, reserves: {} })).toEqual(['notary comes off the roster and gives up their Healer slot.', "They aren't told."]);
   });

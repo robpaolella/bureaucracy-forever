@@ -56,7 +56,7 @@ export type RaidView = {
   lockedInAt: string | null;
   url: string;
   /** The other linked night and whether the member can still answer both (SYNC-SPEC §4). */
-  linked: { id: string; name: string; startsAt: string; night: 'first' | 'follow_up'; bothOpen: boolean } | null;
+  linked: { id: string; name: string; startsAt: string; night: 'first' | 'follow_up'; bothOpen: boolean; /** The two nights share one set of loot reserves (a pair scheduled after shared reserves shipped). */ sharedReserves: boolean } | null;
   /** Null when the viewer has no sign-up, which also means they cannot reserve. */
   /** `core`: the viewer's character on this raid's core list, `held` while the hold is active (SYNC-SPEC §4). */
   viewer: ({ standing: 'ROSTER' | 'BENCH'; response: RaidResponse | null; place: Place | null; placement: string | null; core: { characterId: string; characterName: string; held: boolean } | null; character: BroughtCharacter | null; role: CompositionRole | null; roleChosen: boolean; characters?: (BroughtCharacter & { isMain: boolean; roles: CompositionRole[] })[] } & ReturnType<typeof viewerReserves>) | null;
@@ -78,7 +78,8 @@ export async function loadRaidView(id: string, viewerDiscordId: string | null): 
     },
   });
   if (!r) return null;
-  const held = new Map((await db.reserve.groupBy({ by: ['userId'], where: { raidId: pair?.homeId ?? id }, _count: { _all: true } })).map((g) => [g.userId, g._count._all]));
+  // Only the viewer's own picks are reported (viewerReserves), so only theirs are counted.
+  const held = new Map(viewerDiscordId ? (await db.reserve.groupBy({ by: ['userId'], where: { raidId: pair?.homeId ?? id, user: { discordId: viewerDiscordId } }, _count: { _all: true } })).map((g) => [g.userId, g._count._all] as const) : []);
   const otherNight = linkedNight(r);
   // LINKED_NIGHTS is deliberately narrow for calendar reads; this endpoint alone needs
   // both stored sign-up closes and states to calculate `bothOpen`.
@@ -89,7 +90,7 @@ export async function loadRaidView(id: string, viewerDiscordId: string | null): 
     const requested = nights.find((night) => night.id === r.id);
     const other = nights.find((night) => night.id === otherNight.id);
     return requested && other
-      ? { id: otherNight.id, name: otherNight.name, startsAt: otherNight.startsAt, night: otherNight.night, bothOpen: bothNightsOpen(requested, other) }
+      ? { id: otherNight.id, name: otherNight.name, startsAt: otherNight.startsAt, night: otherNight.night, bothOpen: bothNightsOpen(requested, other), sharedReserves: pair?.shared ?? false }
       : null;
   }) : null;
   const rows = r.signups.map((s) => ({ userId: s.userId, characterId: characterBrought(s)?.id ?? null, standing: s.standing, response: (s.response?.toLowerCase() as RaidResponse | undefined) ?? null, role: signupRole(s.chosenRole, characterBrought(s)), chosenRole: s.chosenRole, attended: s.attended, character: characterBrought(s), discordId: s.user.discordId, rank: s.user.rank, movedOffAt: s.movedOffAt, trial: s.user.rank === 'TRIAL', held: held.get(s.userId) ?? 0 }));

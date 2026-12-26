@@ -7,7 +7,7 @@
  */
 import { db } from '@/lib/db';
 import type { Prisma } from '@/lib/generated/prisma/client';
-import { reservesLockAt, reservesLocked } from '@/lib/loot-rules';
+import { reserveLockMinutes, reservesLockAt, reservesLocked } from '@/lib/loot-rules';
 import { raidDate } from '@/lib/raids';
 
 type Client = Pick<Prisma.TransactionClient, 'raid'>;
@@ -88,6 +88,10 @@ export type ReservePairInfo = {
   followUp: boolean;
   /** The first night is cancelled: the lock moved to the follow-up and picks count for it alone. */
   firstCancelled: boolean;
+  /** The night the lock counts from, once the first night is cancelled; null otherwise. */
+  activeNight: string | null;
+  /** Minutes before the first night that reserves lock: 0 while OPEN_UNTIL_START is on. */
+  lockGap: number;
   /** A pair scheduled before shared reserves: the other night's date, whose reserves are separate. */
   older: string | null;
 };
@@ -99,6 +103,8 @@ export function pairInfo(pair: ReservePair): ReservePairInfo {
     nights: pair.shared ? `${raidDate(first.startsAt.toISOString())} and ${raidDate(second.startsAt.toISOString())}` : null,
     followUp: pair.shared && pair.raidId !== first.id,
     firstCancelled: pair.shared && first.cancelledAt !== null && second.cancelledAt === null,
+    activeNight: pair.shared && first.cancelledAt !== null && second.cancelledAt === null ? raidDate(second.startsAt.toISOString()) : null,
+    lockGap: reserveLockMinutes(),
     older: pair.olderPair && pair.other ? raidDate(pair.other.startsAt.toISOString()) : null,
   };
 }

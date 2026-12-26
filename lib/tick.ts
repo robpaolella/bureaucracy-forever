@@ -18,6 +18,7 @@ import { lockInRaid, unansweredCore } from '@/lib/core-lockin';
 import { reserveReminderDue, reserveReminderRecipients } from '@/lib/reserve-reminder';
 import { queueClosingPost } from '@/lib/officer-thread';
 import { postPingFor } from '@/lib/post-ping';
+import { lockReserveTier } from '@/lib/loot-blocks';
 import { loadPair, pairRaidIds } from '@/lib/reserve-pair';
 import { queueLinkedPostUpdate } from '@/lib/raid-link-outbox';
 import { WORKER_BUDGET_MS, runLootWorker } from '@/lib/loot-worker';
@@ -271,10 +272,14 @@ export async function runTick(now = new Date()): Promise<TickCounts> {
     });
     for (const raid of candidates) {
       if (!reserveReminderDue(raid, now, true, true)) continue;
-      // One reminder per shared pair, from the night its lock counts from; older pairs and single raids remind per raid.
-      const pair = await loadPair(raid.id);
-      if (!pair || (pair.shared && pair.lockNight.id !== raid.id)) continue;
       const sent = await db.$transaction(async (tx) => {
+        // The tier, then the pair's rows in id order, as linked edits take them; the pair, its count and its cancellations are read under them.
+        const linked = await tx.raid.findUnique({ where: { id: raid.id }, select: { templateId: true, firstNightId: true, followUp: { select: { id: true } } } });
+        if (linked?.templateId) await lockReserveTier(tx, linked.templateId);
+        for (const id of [raid.id, linked?.firstNightId ?? linked?.followUp?.id].filter((v): v is string => !!v).sort()) await tx.$queryRaw`SELECT id FROM "Raid" WHERE id = ${id} FOR NO KEY UPDATE`;
+        // One reminder per shared pair, from the night its lock counts from; older pairs and single raids remind per raid.
+        const pair = await loadPair(raid.id, tx);
+        if (!pair || !pair.reservesAllowed || (pair.shared && pair.lockNight.id !== raid.id)) return false;
         const marked = await tx.raid.updateMany({
           where: { id: raid.id, remindReservesAt: null, reservesAllowed: true, status: { in: ['SCHEDULED', 'LOCKED'] }, startsAt: raid.startsAt },
           data: { remindReservesAt: now },

@@ -21,17 +21,17 @@ const row = (name: string, wowClass: ReserveTargetRow['characters'][number]['wow
   userId: `user-${name}`, name, self: false,
   // The route lists the main first, as it orders characters.
   characters: [{ id: `main-${name}`, name, wowClass, isMain: true }, { id: `alt-${name}`, name: `${name}alt`, wowClass, isMain: false }],
-  current: { characterId: null, hr: null, sr: null, ...current }, blockedHr: {}, ...more,
+  current: { characterId: null, picks: [], slots: [null, null], ...current }, blockedHr: {}, ...more,
 });
 describe('verification reserve helper', () => {
   it('fills the empty slot on the character already chosen and keeps the other pick', () => {
-    expect(reserveSaves([row('auditrix', 'rogue', { characterId: 'alt-auditrix', sr: NETHERWIND_CROWN })], VISKAG, 'HR', [])).toEqual([
-      { name: 'auditrix', body: { characterId: 'alt-auditrix', forUserId: 'user-auditrix', hr: VISKAG, sr: NETHERWIND_CROWN } },
+    expect(reserveSaves([row('auditrix', 'rogue', { characterId: 'alt-auditrix', picks: [NETHERWIND_CROWN], slots: [null, NETHERWIND_CROWN] })], VISKAG, 'HR', [])).toEqual([
+      { name: 'auditrix', body: { characterId: 'alt-auditrix', forUserId: 'user-auditrix', picks: [VISKAG, NETHERWIND_CROWN] } },
     ]);
   });
   it('uses the main when nothing is picked yet', () => {
     expect(reserveSaves([row('ballot', 'rogue')], VISKAG, 'SR', [])).toEqual([
-      { name: 'ballot', body: { characterId: 'main-ballot', forUserId: 'user-ballot', hr: null, sr: VISKAG } },
+      { name: 'ballot', body: { characterId: 'main-ballot', forUserId: 'user-ballot', picks: [VISKAG] } },
     ]);
   });
   it('leaves out the officer, the stub members, a filled slot, the same item in the other slot and a win-limit block', () => {
@@ -39,8 +39,8 @@ describe('verification reserve helper', () => {
       row('ledgerline', 'warrior', {}, { self: true }),
       row('redtape', 'warrior'),
       row('paperclip', 'priest'),
-      row('charter', 'warrior', { hr: NETHERWIND_CROWN }),
-      row('codicil', 'warrior', { sr: VISKAG }),
+      row('charter', 'warrior', { picks: [NETHERWIND_CROWN], slots: [NETHERWIND_CROWN, null] }),
+      row('codicil', 'warrior', { picks: [VISKAG], slots: [null, VISKAG] }),
       row('decree', 'rogue', {}, { blockedHr: { 'main-decree': [VISKAG] } }),
       row('dossier', 'shaman', {}, { characters: [] }),
       row('gazette', 'mage'),

@@ -1,6 +1,6 @@
 # Loot reserves
 
-Members pick two equal loot reserves for a raid in the reserve window, from the raid page's
+Members pick equal loot reserves for a raid in the reserve window, up to the number officers set for that raid (one to five, two by default; a two-night raid shares one set), from the raid page's
 `Loot reserves` section or straight after answering; officers pick for others and, on a loot
 table, open an item's `Reserves` window to block it or set its win limit. This map reaches
 every state of the approved designs `design/118-reserve-picker` (picker) and
@@ -91,10 +91,32 @@ After the captures, continue with fixture setup steps 4–5. If a different meth
 recorded, it may not count toward the win limit. Never use a real raid, account, database or
 Discord bot for this recipe.
 
+## Reserve count and shared nights (design 891)
+
+As `officer` on `/officers/raids`, with the loot import from Fixture setup. Dates and ids follow
+the day you seed; record them in `$EVIDENCE/notes.md`.
+
+- **count-3.** `Edit raid` on an *open raid* → set `Reserves per member` to 3 (it sits under
+  `Reserves allowed` and hides when that is off) → `Save`. As `member` the picker shows
+  `RESERVE 1` to `RESERVE 3` and `0 of 3 picked`; fill all three → `3 of 3 picked` and, on an
+  unpicked item, "This raid allows 3 reserves." with the swap choice; run
+  `reserve … <raid id> <item id> HR 1` for sample holders (the helper fills Reserve 1 or 2 only).
+  Lowering to 2 while a member holds three is refused naming them.
+- **paired.** `Schedule raid` with a follow-up night (a Tuesday and the Thursday after). Set
+  3 on either night: both change. As `member` accept both nights, pick on night 2, open night 1:
+  the same picks, `both nights` badge, lock "two hours before the first night". `Cancel`
+  night 1: night 2 says "Your picks now count for <night 2> only" and the lock moves to it.
+  As officer, `By member` lists every holder on the pair, including someone signed up for
+  night 2 only. `Remove` a member from one night: the window says their reserves stay.
+- **legacy.** Only on this folder's local database (`npm run db:local`): set `"sharedReserves"`
+  to false on a pair's rows, reload both nights: each shows "This pair was scheduled before
+  reserves were shared" and its own picks; `Edit raid` then offers `Both nights` / `This night
+  only` for the count.
+
 ## Picker states (design 118)
 
 Sign in with `/dev/session?as=member&back=/members/calendar` unless a recipe says officer. The
-first slot is `RESERVE 1`, the second `RESERVE 2`. The helper's `HR` and `SR` arguments
+first slot is `RESERVE 1`, the second `RESERVE 2` (a raid with a higher count has `RESERVE 3` to `RESERVE 5`). The helper's `HR` and `SR` arguments
 identify those slots, not priority. Pick an item with: click the slot, `fill` the
 `Search items` combobox, click the item's `option`, then `Choose as reserve 1` /
 `Choose as reserve 2` in details. To clear the search, click it, `press Control+A`,

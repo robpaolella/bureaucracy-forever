@@ -220,10 +220,14 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
   // This page supplies that fact so opening the window never triggers another browser request.
   const otherNightMembers = plannerAccess ? linkedState : null;
   // "Remove" lasts until the raid is marked done, past its end (SYNC-SPEC §9.5); its window names each member's reserves.
+  // The pair is read once for everything below that needs it.
+  const pairLoaded = await loadPair(raid.id);
   const remove: RemoveInfo | null = plannerAccess && !card.cancelled && raid.status !== 'DONE'
     ? {
         started: now.getTime() >= raid.startsAt.getTime(),
-        reserves: Object.fromEntries((await db.reserve.groupBy({ by: ['userId'], where: { raidId: (await loadPair(raid.id))?.homeId ?? raid.id }, _count: { _all: true } })).map((g) => [g.userId, g._count._all])),
+        reserves: Object.fromEntries((await db.reserve.groupBy({ by: ['userId'], where: { raidId: pairLoaded?.homeId ?? raid.id }, _count: { _all: true } })).map((g) => [g.userId, g._count._all])),
+        sharedReserves: pairLoaded?.shared ?? false,
+        otherNightSignups: Object.fromEntries((linkedState?.signups ?? []).map(({ userId }) => [userId, true] as const)),
         otherNightMembers: Object.fromEntries([...(otherNightMembers?.signups ?? []), ...(otherNightMembers?.core ?? [])].map(({ userId }) => [userId, true] as const)),
       }
     : null;
@@ -235,16 +239,17 @@ export default async function RaidDetailPage({ params, searchParams }: Props) {
     ? await Promise.all([
         // Officers get the empty view too, so the loot log can add a tier's first item.
         loadLootTable(raid.templateId!, { allowEmpty: plannerAccess }),
-        loadActiveReserves(raid.id),
-        loadReserveTargets(raid.id, session.discordId, plannerAccess),
+        // Officers see every member holding picks on the pair, not only those signed up for this night.
+        loadActiveReserves(raid.id, { pair: pairLoaded, stored: plannerAccess }),
+        loadReserveTargets(raid.id, session.discordId, plannerAccess, pairLoaded),
         plannerAccess ? loadAwards(raid.id) : Promise.resolve([]),
-        plannerAccess ? loadLootLogContext(raid.id) : Promise.resolve(null),
+        plannerAccess ? loadLootLogContext(raid.id, pairLoaded) : Promise.resolve(null),
       ])
     : [null, [], null, [], null];
   // The reserves window and the member loot list keep their rule: a table with items.
   const table = loadedTable && Object.keys(loadedTable.items).length > 0 ? loadedTable : null;
   const memberLoot = table && reserveTargets && !plannerAccess && session.role === 'member' ? await loadMemberRaidLoot(raid.id) : null;
-  const reservePair = showLoot ? await loadPair(raid.id) : null;
+  const reservePair = showLoot ? pairLoaded : null;
   const locked = reservePair ? pairLocked(reservePair, now) : reservesLocked(raid.startsAt, now);
   // The bot's reserves link (SYNC-SPEC §4) opens the viewer's own window, when they could open it themselves.
   const reserveWindow = table && reserveTargets && raid.reservesAllowed

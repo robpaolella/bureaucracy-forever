@@ -31,7 +31,7 @@ vi.mock('@/lib/loot-data', async () => {
   const real = await vi.importActual<typeof import('@/lib/loot-data')>('@/lib/loot-data');
   return { signupAnswer: real.signupAnswer, tableItemIds: mocks.items, hrAwardsFor: mocks.awards, loadLootTable: mocks.table, loadActiveReserves: mocks.reserves, loadReserveTargets: mocks.targets };
 });
-// A single raid's pair, built from the raid row each test sets; pairs are exercised against Postgres in route.integration.test.ts.
+// A single raid's pair, built from the raid row each test sets; pairs are exercised against Postgres in lib/reserve-pair.integration.test.ts.
 vi.mock('@/lib/reserve-pair', async () => {
   const real = await vi.importActual<typeof import('@/lib/reserve-pair')>('@/lib/reserve-pair');
   return {
@@ -381,7 +381,7 @@ describe('GET /api/raids/[id]/reserves', () => {
     mocks.raid.mockResolvedValue({ startsAt: new Date(Date.now() + HOUR), cancelledAt: null, templateId: 't1', reservesAllowed: true });
     mocks.user.mockImplementation(async (args: { select?: { rank?: boolean }; where: { id?: string } }) => (args.select?.rank ? { rank: 'RAID_LEAD', inGuild: true } : { id: args.where.id ?? 'u1', discordId: args.where.id ? 'd2' : 'd9', characters: [{ id: 'c1' }] }));
     expect(await (await get()).json()).toMatchObject({ locked: true });
-    expect(mocks.targets).toHaveBeenCalledWith('r1', 'd9', true);
+    expect(mocks.targets).toHaveBeenCalledWith('r1', 'd9', true, expect.objectContaining({ homeId: 'r1' }));
     expect((await call({ ...BODY, forUserId: 'u2' })).status).toBe(200);
     expect(mocks.createMany.mock.calls[0][0].data[0]).toMatchObject({ userId: 'u2', setById: 'officer-user' });
     expect((await call(BODY)).status).toBe(200);
@@ -396,7 +396,7 @@ describe('GET /api/raids/[id]/reserves', () => {
     expect(body).toMatchObject({ table: TABLE, reserves: [{ itemId: 100 }], targets: [{ userId: 'u1', self: true }], locked: false, cancelled: false, reservesAllowed: true });
     expect(Date.parse(body.lockAt)).toBeGreaterThan(Date.now());
     expect(mocks.table).toHaveBeenCalledWith('t1');
-    expect(mocks.targets).toHaveBeenCalledWith('r1', 'd1', false);
+    expect(mocks.targets).toHaveBeenCalledWith('r1', 'd1', false, expect.objectContaining({ homeId: 'r1' }));
   });
 
   it('reports reserves switched off, with what the loaders return for that raid', async () => {
@@ -411,7 +411,7 @@ describe('GET /api/raids/[id]/reserves', () => {
     mocks.session = { role: 'officer', discordId: 'd9' };
     mocks.raid.mockResolvedValue({ startsAt: new Date(Date.now() + HOUR), cancelledAt: null, templateId: 't1', reservesAllowed: true });
     expect(await (await get()).json()).toMatchObject({ locked: true });
-    expect(mocks.targets).toHaveBeenCalledWith('r1', 'd9', true);
+    expect(mocks.targets).toHaveBeenCalledWith('r1', 'd9', true, expect.objectContaining({ homeId: 'r1' }));
   });
 
   it.each([

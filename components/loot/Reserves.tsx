@@ -11,7 +11,7 @@ import { cn } from '@/lib/cn';
 import { CLASS_COLORS } from '@/lib/design/class-colors';
 import { itemSources, sourceLabel } from '@/lib/item-search';
 import type { LootTableView, ReserveTargetRow, ReserveView } from '@/lib/loot-data';
-import { reserveHolders, RESERVE_KINDS } from '@/lib/loot-rules';
+import { reserveHolders, reserveSlots } from '@/lib/loot-rules';
 import { ItemName } from './ItemName';
 import { useOptionalReservesOpen } from './ReservesOpen';
 import { ReserverCount, type OwnMark } from './ReservePicker';
@@ -59,7 +59,7 @@ export function Reserves({ raid, pair, table, reserves, lockAt, locked, cancelle
   const holders = useMemo(() => reserveHolders(reserves), [reserves]);
   const sources = useMemo(() => itemSources(table.bosses), [table.bosses]);
   const mark = target && { userId: target.userId, label: target.self ? RESERVES.yours : RESERVES.editing };
-  const picks = target && Array.from({ length: pair.count }, (_, i) => target.current.picks[i] ?? null);
+  const picks = target && target.current.slots;
   const character = target?.characters.find((c) => c.id === target.current.characterId);
   const button = (label: string, primary: boolean) => canChange && (
     <Button variant={primary ? 'primary' : 'secondary'} size={primary ? 'md' : 'sm'} onClick={() => setOpen(true)}>{label}</Button>
@@ -91,19 +91,19 @@ export function Reserves({ raid, pair, table, reserves, lockAt, locked, cancelle
       </h2>
       {pair.firstCancelled && !cancelled && (
         <p className="max-w-[720px] rounded-control border border-warn/40 bg-ink-900 px-3 py-2 text-sm text-warn">
-          <b>{RESERVES.firstCancelledTitle}</b> {RESERVES.firstCancelled} <LocalTime startsAt={lockAt} durationMin={0} className="whitespace-nowrap" />{RESERVES.ledeTail(true)}
+          <b>{RESERVES.firstCancelledTitle}</b> {RESERVES.firstCancelled(pair.activeNight ?? RESERVES.thisNight)} <LocalTime startsAt={lockAt} durationMin={0} className="whitespace-nowrap" />{RESERVES.ledeTail(false, pair.lockGap)}
         </p>
       )}
       {pair.older && (
         <p className="max-w-[720px] rounded-control border border-warn/40 bg-ink-900 px-3 py-2 text-sm text-warn">{RESERVES.olderPair(pair.older)}</p>
       )}
       <p className="max-w-[720px] text-sm text-fg-2">
-        {RESERVES.lede(pair.count, pair.firstCancelled ? null : pair.nights, pair.older !== null)} <LocalTime startsAt={lockAt} durationMin={0} className="whitespace-nowrap" />{RESERVES.ledeTail(pair.followUp && pair.nights !== null && !pair.firstCancelled)}
+        {RESERVES.lede(pair.count, pair.firstCancelled ? null : pair.nights, pair.older !== null)} <LocalTime startsAt={lockAt} durationMin={0} className="whitespace-nowrap" />{RESERVES.ledeTail(pair.followUp && pair.nights !== null && !pair.firstCancelled, pair.lockGap)}
       </p>
       {cancelled ? (
         <p className="text-sm text-stop">{RESERVES.cancelled}</p>
       ) : locked ? (
-        <p className="text-sm text-warn">{officer ? RESERVES.lockedOfficer : pair.nights && !pair.firstCancelled ? (target && target.current.picks.length === 0 ? RESERVES.lockedLate : RESERVES.lockedPair) : RESERVES.locked}</p>
+        <p className="text-sm text-warn">{officer ? RESERVES.lockedOfficer : pair.nights && !pair.firstCancelled ? (target && target.current.picks.length === 0 ? RESERVES.lockedLate(pair.lockGap) : RESERVES.lockedPair(pair.lockGap)) : RESERVES.locked}</p>
       ) : null}
       {cancelled ? null : !target || !picks ? (
         reason && (
@@ -237,18 +237,17 @@ function MemberItemTabs({ tab, onChange }: { tab: 'member' | 'item'; onChange: (
   );
 }
 
-/** Officers' view: one row per member, one column per reserve slot, in the order each member's picks are stored. */
+/** Officers' view: one row per member, one column per reserve slot, each pick under the number it was saved with. */
 function MemberTable({ table, holders, count }: { table: LootTableView; holders: Holders; count: number }) {
-  const members = new Map<string, { name: string; character: string; picks: { itemId: number; slot: number }[] }>();
+  const members = new Map<string, { name: string; character: string; rows: { kind: ReserveView['kind']; itemId: number }[] }>();
   for (const [itemId, list] of holders) {
     for (const r of list) {
-      const row = members.get(r.userId) ?? { name: r.name, character: r.characterName, picks: [] };
-      row.picks.push({ itemId, slot: RESERVE_KINDS.indexOf(r.kind) });
+      const row = members.get(r.userId) ?? { name: r.name, character: r.characterName, rows: [] };
+      row.rows.push({ kind: r.kind, itemId });
       members.set(r.userId, row);
     }
   }
-  for (const m of members.values()) m.picks.sort((a, b) => a.slot - b.slot);
-  const rows = [...members.values()].sort((a, b) => a.name.localeCompare(b.name));
+  const rows = [...members.values()].map((m) => ({ ...m, slots: reserveSlots(m.rows, count) })).sort((a, b) => a.name.localeCompare(b.name));
   return (
     <div className="overflow-x-auto rounded-card border border-line-faint">
       <table className="w-full min-w-[480px] text-left text-sm">
@@ -263,7 +262,7 @@ function MemberTable({ table, holders, count }: { table: LootTableView; holders:
             <tr key={m.name} className="border-b border-line-faint last:border-0">
               <th scope="row" className="px-3 py-2 font-semibold">{m.name}<span className="block text-xs font-normal text-fg-3">{m.character}</span></th>
               {Array.from({ length: count }, (_, i) => {
-                const item = m.picks[i] === undefined ? null : table.items[m.picks[i].itemId];
+                const item = m.slots[i] === null ? null : table.items[m.slots[i]!];
                 return <td key={i} className="px-3 py-2">{item ? <ItemName item={item} className="text-sm" /> : <span className="text-fg-3">{RESERVES.notPicked}</span>}</td>;
               })}
             </tr>

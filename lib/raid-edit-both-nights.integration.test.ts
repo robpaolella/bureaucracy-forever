@@ -208,4 +208,56 @@ describe.skipIf(process.env.RAID_EDIT_BOTH_NIGHTS_INTEGRATION !== '1')('linked r
       expect((await db.raid.findMany({ select: { reserveCount: true } })).map((r) => r.reserveCount)).toEqual([3, 3]);
     });
   });
+
+  // Review findings: refusals are atomic, an older pair's nights are judged one by one, and a skipped night writes no shared setting.
+  describe('reserve settings edge cases', () => {
+    const picks = async (raidId: string, n: number, base: number) => {
+      await db.lootItem.createMany({ data: Array.from({ length: n }, (_, i) => ({ id: base + i, name: `Item ${base + i}`, quality: 4, icon: 'sample', tooltipHtml: '', source: 'FOREVER' as const, fetchedAt: new Date() })) });
+      await db.reserve.createMany({ data: ['HR', 'SR', 'SLOT_3'].slice(0, n).map((kind, i) => ({ raidId, userId: 'member', characterId: 'member', itemId: base + i, kind: kind as 'HR' })) });
+    };
+    it('a refused lowering writes nothing else from the same single-raid edit', async () => {
+      const startsAt = new Date('2099-07-08T03:00:00Z');
+      await db.raid.create({ data: { id: 'solo', templateId: 'tier', name: 'Onyxia — Tue Jul 7', startsAt, durationMin: 180, locksAt: new Date(startsAt.getTime() - 120 * 60_000), lockInHours: 24, requirements: form.requirements, reserveCount: 3 } });
+      await picks('solo', 3, 200);
+      const before = await raid('solo');
+      const res = await PATCH(new Request('http://localhost', { method: 'PATCH', body: JSON.stringify({ ...form, date: '2099-07-07', notes: 'Changed under refusal', durationMin: 240, reserveCount: 2 }) }), { params: Promise.resolve({ id: 'solo' }) });
+      expect(res.status).toBe(409);
+      expect(await raid('solo')).toEqual(before);
+    });
+    it('an older pair judges each night alone: two picks on each night do not add up to three', async () => {
+      await db.raid.updateMany({ data: { reserveCount: 3 } });
+      await picks('z-first', 2, 300); await picks('a-follow', 2, 310);
+      const res = await patch({ reserveCount: 2, scope: 'both' });
+      expect(res.status).toBe(200);
+      expect((await db.raid.findMany({ select: { reserveCount: true } })).map((r) => r.reserveCount)).toEqual([2, 2]);
+    });
+    it('an older pair refuses only the night that holds more than the new number, and changes neither', async () => {
+      await db.raid.updateMany({ data: { reserveCount: 3 } });
+      await picks('a-follow', 3, 320);
+      const res = await patch({ reserveCount: 2, scope: 'both' });
+      expect(res.status).toBe(409);
+      expect((await db.raid.findMany({ select: { reserveCount: true } })).map((r) => r.reserveCount)).toEqual([3, 3]);
+    });
+    it('a shared pair edit on a cancelled night is refused and writes no pair setting', async () => {
+      await db.raid.updateMany({ data: { sharedReserves: true } });
+      await db.raid.update({ where: { id: 'z-first' }, data: { cancelledAt: new Date(), status: 'CANCELLED' } });
+      const res = await patch({ reserveCount: 4, scope: 'this' });
+      expect(res.status).toBe(409);
+      expect((await db.raid.findMany({ select: { reserveCount: true } })).map((r) => r.reserveCount)).toEqual([2, 2]);
+    });
+    it('a scoped shared edit whose requested night is skipped writes no pair setting', async () => {
+      await db.raid.updateMany({ data: { sharedReserves: true } });
+      await db.raid.update({ where: { id: 'z-first' }, data: { cancelledAt: new Date(), status: 'CANCELLED' } });
+      const res = await patch({ notes: 'Changed', reserveCount: 4, scope: 'this' });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ results: [{ raidId: 'z-first', outcome: 'skipped' }] });
+      expect((await db.raid.findMany({ select: { reserveCount: true } })).map((r) => r.reserveCount)).toEqual([2, 2]);
+    });
+    it('a pair-wide change queues a post refresh for both nights even when scoped to one', async () => {
+      await db.raid.updateMany({ data: { sharedReserves: true } });
+      await patch({ reserveCount: 4, scope: 'this' });
+      const jobs = await db.outboxJob.findMany({ where: { type: 'raid.update' } });
+      expect(jobs.map((j) => (j.payload as { raidId: string }).raidId).sort()).toEqual(['a-follow', 'z-first']);
+    });
+  });
 });

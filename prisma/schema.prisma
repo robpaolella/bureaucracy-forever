@@ -408,9 +408,9 @@ model Raid {
   /// The officers' raid thread in #officer-chat, from the first raid.officers.post ack (SYNC-SPEC §8).
   officerThreadId  String?       @unique
   core             RaidCore[]
-  /// Off: nobody reserves and stored reserves are hidden, not deleted. Set only under the tier lock (lib/loot-blocks.ts setReservesAllowed).
+  /// Off: nobody reserves and stored reserves are hidden, not deleted. Set only under the tier lock (lib/loot-blocks.ts setReserveSettings).
   reservesAllowed  Boolean       @default(true)
-  /// Reserves each member picks for this raid, 1 to 5 (CHECK in the database). Both nights of a linked pair carry the same number.
+  /// Reserves each member picks for this raid, 1 to 5 (CHECK in the database). Both nights of a shared pair carry the same number; a pair scheduled before shared reserves keeps its own number on each night.
   reserveCount     Int           @default(2)
   /// True on a linked pair scheduled after shared reserves shipped: the follow-up's picks live on its first night (lib/reserve-pair.ts). False keeps one set per night.
   sharedReserves   Boolean       @default(false)
@@ -821,8 +821,8 @@ model LootTableFind {
   @@unique([templateId, itemId])
 }
 
-/// A member's loot reserve for one raid. Each slot is unique per member and raid,
-/// and the two slots cannot contain the same item.
+/// A member's loot reserve: up to the raid's reserveCount per member, one per slot kind (HR and SR are slots 1 and 2),
+/// never the same item twice. A shared pair's picks sit on its first night; a single raid or an older pair keeps its own.
 model Reserve {
   id          String      @id @default(cuid())
   raidId      String

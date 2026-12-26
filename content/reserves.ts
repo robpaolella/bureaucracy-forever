@@ -1,6 +1,9 @@
 /** Copy for the reserves section of the raid detail page. */
 import { REASONS } from '@/lib/loot-rules';
 
+/** The reserve lock's gap before the first night, in words; nothing when reserves stay open until the start. */
+const gapBefore = (minutes: number) => (minutes <= 0 ? 'when the first night started' : `${minutes === 120 ? 'two hours' : minutes % 60 === 0 ? `${minutes / 60} hours` : `${minutes} minutes`} before the first night`);
+
 const pickUpTo = (count: number) => `Pick up to ${count === 1 ? '1 item' : `${count} different items`}.`;
 
 export const RESERVES = {
@@ -12,17 +15,21 @@ export const RESERVES = {
    */
   lede: (count: number, nights: string | null, older = false) => `${pickUpTo(count)} All your picks are equal. ${nights ? `Your picks cover both nights, ${nights}. Reserves lock at` : older ? 'Reserves for this night lock at' : 'Reserves for this raid will lock at'}`,
   /** After the lock time: the follow-up night's page also says why the lock is early. */
-  ledeTail: (sharedFollowUp: boolean) => (sharedFollowUp ? ', two hours before the first night.' : '.'),
+  ledeTail: (sharedFollowUp: boolean, lockGap: number) => (sharedFollowUp ? `, ${gapBefore(lockGap).replace('started', 'starts')}.` : '.'),
   locked: 'Reserves are locked. Please contact an officer to request a change.',
   /** Locked on a shared pair: the lock counted from the first night. */
-  lockedPair: 'Reserves are locked. They locked two hours before the first night. Please contact an officer to request a change.',
+  lockedPair: (lockGap: number) => `Reserves are locked. They locked ${gapBefore(lockGap)}. Please contact an officer to request a change.`,
   /** Locked, a shared pair, and the member holds none: they joined after the first night's lock. */
-  lockedLate: 'Reserves are locked. They locked two hours before the first night. Please contact an officer to add yours.',
+  lockedLate: (lockGap: number) => `Reserves are locked. They locked ${gapBefore(lockGap)}. Please contact an officer to add yours.`,
+  thisNight: 'this night',
   firstCancelledTitle: 'The first night was cancelled.',
-  firstCancelled: 'Your picks now count for this night only, and reserves lock at',
+  /** `night` is the night the lock now counts from, named on either night's page. */
+  firstCancelled: (night: string) => `Your picks now count for ${night} only, and reserves lock at`,
   olderPair: (other: string) => `This pair was scheduled before reserves were shared. Your reserves for this night are separate from ${other}'s.`,
   sharedBadge: 'both nights',
   pickedOf: (picked: number, count: number) => `${picked} of ${count} picked`,
+  /** Every slot is filled and an item not yet picked is open: choosing it swaps the selected reserve. */
+  atLimit: (count: number, slot: number) => `This raid allows ${count} reserve${count === 1 ? '' : 's'}. Choosing this item replaces Reserve ${slot + 1}, or remove one first.`,
   allowed: (count: number) => `This raid allows ${count} reserve${count === 1 ? '' : 's'} per member.`,
   officerLede: 'Officers see every member’s picks for both nights.',
   byMember: 'By member',

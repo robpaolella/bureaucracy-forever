@@ -111,7 +111,16 @@ describe('loadReserveTargets', () => {
     const { targets, reason } = await loadReserveTargets('r1', 'd1', true);
     expect(reason).toBeNull();
     expect(targets.map((t) => t.name)).toEqual(['me', 'zed']);
-    expect(targets[1]).toMatchObject({ current: { characterId: 'zed-c', picks: [5] }, blockedHr: { 'zed-c': [9] }, characters: [{ wowClass: 'mage' }] });
+    expect(targets[1]).toMatchObject({ current: { characterId: 'zed-c', picks: [5], slots: [null, 5] }, blockedHr: { 'zed-c': [9] }, characters: [{ wowClass: 'mage' }] });
+  });
+
+  // Review finding: the picker defaulted to the character last saved on the shared rows, so keeping it silently changed the night's sign-up.
+  it('offers the character brought on the night, not the one last saved on the shared picks', async () => {
+    mocks.signups.mockResolvedValue([{ response: 'ACCEPT', character: { id: 'main' }, user: user('me', 'd1', [
+      { id: 'main', name: 'Main', class: 'MAGE', isMain: true },
+      { id: 'alt', name: 'Alt', class: 'MAGE', isMain: false },
+    ], [{ characterId: 'alt', itemId: 7, kind: 'HR' }]) }]);
+    expect((await loadReserveTargets('r1', 'd1', false)).targets[0].current).toMatchObject({ characterId: 'main', picks: [7] });
   });
 
   it.each(['alt', null])('defaults empty reserves to the brought character (%s), not always the main', async (characterId) => {
@@ -119,7 +128,7 @@ describe('loadReserveTargets', () => {
       { id: 'main', name: 'Main', class: 'MAGE', isMain: true },
       { id: 'alt', name: 'Alt', class: 'MAGE', isMain: false },
     ]) }]);
-    expect((await loadReserveTargets('r1', 'd1', false)).targets[0].current).toEqual({ characterId: characterId ?? 'main', picks: [] });
+    expect((await loadReserveTargets('r1', 'd1', false)).targets[0].current).toEqual({ characterId: characterId ?? 'main', picks: [], slots: [null, null] });
     expect(mocks.signups.mock.calls[0][0].select.character).toEqual({ select: { id: true } });
   });
 

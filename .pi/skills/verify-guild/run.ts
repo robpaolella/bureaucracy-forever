@@ -65,15 +65,18 @@ type Kind = 'HR' | 'SR';
 /**
  * The officer saves that make sample holders of `itemId`: members other than the officer and
  * `skip` (the stub users whose own picks the recipes drive), with that slot empty, not holding
- * the item in their other slot and not barred from it by a win. The other slot is kept.
+ * the item in another slot and not barred from it by a win. Their other picks are kept, from the
+ * `current.slots` the reserves API returns (one entry per slot, in slot order).
  */
 export function reserveSaves(targets: ReserveTargetRow[], itemId: number, kind: Kind, skip: string[]) {
   const skipped = new Set(skip.map((name) => name.toLowerCase()));
+  const index = kind === 'HR' ? 0 : 1;
   return targets.flatMap((t) => {
     const characterId = t.current.characterId ?? (t.characters.find((c) => c.isMain) ?? t.characters[0])?.id;
-    const [slot, other] = kind === 'HR' ? [t.current.hr, t.current.sr] : [t.current.sr, t.current.hr];
-    if (t.self || skipped.has(t.name.toLowerCase()) || !characterId || slot !== null || other === itemId || t.blockedHr[characterId]?.includes(itemId)) return [];
-    return [{ name: t.name, body: { characterId, forUserId: t.userId, hr: kind === 'HR' ? itemId : t.current.hr, sr: kind === 'SR' ? itemId : t.current.sr } }];
+    const slots = t.current.slots;
+    if (t.self || skipped.has(t.name.toLowerCase()) || !characterId || slots[index] !== null || slots.includes(itemId) || t.blockedHr[characterId]?.includes(itemId)) return [];
+    const picks = slots.map((pick, i) => (i === index ? itemId : pick)).filter((pick): pick is number => pick !== null);
+    return [{ name: t.name, body: { characterId, forUserId: t.userId, picks } }];
   });
 }
 // Sends the window's own Save request as the officer stub to the Doctor-checked server, so the route applies every reserve rule.

@@ -1,6 +1,6 @@
 import { after, NextResponse } from 'next/server';
 import { applySeriesCore, coreCandidates, coreListError, editCoreList, lockCoreRaids, overlapWarnings, overWarnings, sameCoreList, seriesRaidsAfter, type CoreCandidate, type CoreWarning } from '@/lib/core-list';
-import { setReserveSettings } from '@/lib/loot-blocks';
+import { applyReserveSettings, lockReserveTier, type ReserveSettingsResult } from '@/lib/loot-blocks';
 import { enqueue } from '@/lib/outbox';
 import { queueLinkedPostUpdate } from '@/lib/raid-link-outbox';
 import { queueClosingPost } from '@/lib/officer-thread';
@@ -16,6 +16,7 @@ import { getSession } from '@/lib/session';
 const NO_STORE = { 'Cache-Control': 'private, no-store' };
 const STARTED = "This raid has already started, so its core list can't change.";
 class RaidStarted extends Error {}
+class ReserveSettingsRefused extends Error { constructor(readonly refusal: Extract<ReserveSettingsResult, { ok: false }>) { super(refusal.error); } }
 const LOOT_RECORDED = 'This raid has loot recorded. Cancel it instead.';
 
 /**
@@ -138,6 +139,11 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   // changes first, so that fill sees the slots it holds, and its messages commit with the edit (finding 9).
   let edited: CoreWarning[] = [];
   const updated = await db.$transaction(async (tx) => {
+    // The reserve settings go first, under the tier lock, and a refusal rolls back everything below; left out, the stored values stay.
+    if (value.reservesAllowed !== undefined || value.reserveCount !== undefined) {
+      const set = await applyReserveSettings(tx, raid.id, { allowed: value.reservesAllowed, count: value.reserveCount });
+      if (!set.ok) throw new ReserveSettingsRefused(set);
+    }
     // Lock this raid (and with "future" every later one) before changing any, slot locks then rows (lockRaidSlots),
     // and read each again: a raid that started or was cancelled while this request waited is not changed.
     const later = listChanges && scope === 'future' && raid.seriesId ? await seriesRaidsAfter(tx, raid.seriesId, raid.startsAt) : [];
@@ -166,14 +172,11 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     });
   }, { isolationLevel: 'ReadCommitted' }).catch((error) => {
     if (error instanceof RaidStarted) return null;
+    if (error instanceof ReserveSettingsRefused) return error;
     throw error;
   });
   if (!updated) return NextResponse.json({ error: STARTED }, { status: 409, headers: NO_STORE });
-  // Through the setter, which takes the reserve lock so a save in flight commits first or is refused. Left out, the stored value stays.
-  if (value.reservesAllowed !== undefined || value.reserveCount !== undefined) {
-    const set = await setReserveSettings(raid.id, { allowed: value.reservesAllowed, count: value.reserveCount });
-    if (!set.ok) return NextResponse.json({ error: set.error }, { status: set.status, headers: NO_STORE });
-  }
+  if (updated instanceof ReserveSettingsRefused) return NextResponse.json({ error: updated.refusal.error }, { status: updated.refusal.status, headers: NO_STORE });
   if (updated.discordThreadId) after(() => enqueue('raid.update', { raidId: raid.id }));
   // Left out, the stored list is still warned about against the new time and numbers.
   const listed = core ?? await coreCandidates(db, (await db.raidCore.findMany({ where: { raidId: raid.id }, select: { characterId: true } })).map((c) => c.characterId));
@@ -192,7 +195,7 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
   if (!(await canAccessOfficerArea(session))) return NextResponse.json({ error: 'Officers and Raid Leads manage raids.' }, { status: 403, headers: NO_STORE });
 
   const { id } = await params;
-  const raid = await db.raid.findUnique({ where: { id }, select: { id: true, name: true, startsAt: true, seriesId: true } });
+  const raid = await db.raid.findUnique({ where: { id }, select: { id: true, name: true, startsAt: true, seriesId: true, templateId: true } });
   if (!raid) return NextResponse.json({ error: 'No such raid.' }, { status: 404, headers: NO_STORE });
   // Loot records are never deleted, so neither is their raid (the foreign key restricts it too).
   if ((await db.lootAward.count({ where: { raidId: raid.id } })) > 0) return NextResponse.json({ error: LOOT_RECORDED }, { status: 409, headers: NO_STORE });
@@ -211,7 +214,9 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
       // other raid job that fails against the missing raid is closed rather than retried.
       await tx.outboxJob.updateMany({ where: { status: 'PENDING', type: { startsWith: 'raid.' }, payload: { path: ['raidId'], equals: raid.id } }, data: { status: 'DONE', lastError: 'raid deleted' } });
       // A shared pair keeps its picks on the first night. Deleting that night hands them to the follow-up in the same transaction, so nobody loses a reserve.
+      // Under the reserve lock, so a save in flight commits to the old home before the handoff or waits and lands on the new one.
       const next = await tx.raid.findFirst({ where: { firstNightId: raid.id, sharedReserves: true }, select: { id: true } });
+      if (next && raid.templateId) await lockReserveTier(tx, raid.templateId);
       if (next) await tx.reserve.updateMany({ where: { raidId: raid.id }, data: { raidId: next.id } });
       await queueLinkedPostUpdate(tx, raid.id);
       // The ids as deleted, not as first read: an ack that stored one in between is kept.

@@ -534,7 +534,8 @@ directly from the click; it may reply ephemerally ("You're set to Accept") immed
     "name": "Onyxia's Lair — Thu Dec 17",
     "startsAt": "2026-12-18T04:00:00.000Z",
     "night": "first",
-    "bothOpen": true
+    "bothOpen": true,
+    "sharedReserves": true
   }
 }
 ```
@@ -544,7 +545,9 @@ directly from the click; it may reply ephemerally ("You're set to Accept") immed
 accept a member's answer under the site's actual single-night write rule: neither cancelled
 nor done, and neither past its effective sign-up closing time, including the site's
 `OPEN_UNTIL_START` setting. It is not an officer override or a prediction from the bot's clock.
-The site computes it even without `?discordId=`. A bot from before 810 ignores `linked`;
+The site computes it even without `?discordId=`. **New (reserve count):** `sharedReserves` is true when the two nights share one set of loot
+reserves, and false for a pair scheduled before shared reserves, which keeps one set per night until it ends. A bot names both nights in a
+reserve message only when it is true, and treats a missing value as false. A bot from before 810 ignores `linked`;
 a new bot treats a missing or null block as unlinked and never guesses a pair.
 
 **`POST /raids/:id/respond`** adds optional `bothNights` (boolean; other types are 400).
@@ -2153,7 +2156,7 @@ are in §13 Rendering, so the contract reads in one place.
    **New (734):** with **Manage sign-ups** on, officers or Raid Leads also get **Remove** (a × at the row's end) on
    every row: roster, core "Not answered", stand-by and Absent. It opens "Remove <name> from this
    raid?" saying which list they come off, that their slot stays open, that a core member's core slot ends for this raid only, how many loot
-   reserves are deleted, and that they aren't told. **Remove** sends `DELETE
+   reserves are deleted (or that a shared pair's reserves stay while the member is signed up on the other night), and that they aren't told. **Remove** sends `DELETE
    /api/raids/:id/signups/:userId` (§7); a refusal shows inside the window. **Keep them**, Escape and
    the backdrop write nothing. Unlike Add someone and the moves, which end with the raid, Remove lasts
    until the raid is marked done, so the **Manage sign-ups** switch stays on offer after the raid ends,
@@ -2657,7 +2660,7 @@ unchanged and the bot needs no change.
 
 ## Contract follow-ups
 
-- **Per-raid reserve count shared across linked nights:** `reservesComplete` and `reservesLocked` follow the pair, and the reserve reminder is one per pair with count-neutral wording. `bureaucracy-forever-discord-bot` mirrors this contract: it reads `reservesComplete` as sent, shows the reminder and removed-reserve wording without a slot count or kind, and adds no field. The site may merge first; payloads are unchanged. The add-on is a separate part (see ADDON-SPEC.md); the helper does not consume it.
+- **Per-raid reserve count shared across linked nights:** `reservesComplete` and `reservesLocked` follow the pair, and the reserve reminder is one per pair with count-neutral wording. `bureaucracy-forever-discord-bot` mirrors this contract: it reads `reservesComplete` as sent, shows the reminder and removed-reserve wording without a slot count or kind, and reads the new `linked.sharedReserves` (§4) to name both nights only when it is true; missing counts as false. The site may merge first: the field is additive and a bot that ignores it keeps working. The add-on is a separate part (see ADDON-SPEC.md); the helper does not consume it.
 
 - **Equal loot reserves:** `bureaucracy-forever-discord-bot` mirrors this contract and removes slot-kind wording from removed-reserve messages. The site may merge first; payloads are unchanged. The add-on and helper do not consume this contract.
 

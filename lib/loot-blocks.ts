@@ -69,18 +69,26 @@ export type ReserveSettingsResult = { ok: true } | { ok: false; status: 404 | 40
  * holds more picks than the new number; nothing is removed.
  */
 export async function setReserveSettings(raidId: string, settings: { allowed?: boolean; count?: number }): Promise<ReserveSettingsResult> {
-  return db.$transaction(async (tx) => {
-    const pair = await loadPair(raidId, tx);
-    if (!pair) return { ok: false, status: 404, error: 'No such raid.' } as const;
-    if (pair.templateId) await lockReserveTier(tx, pair.templateId);
-    if (settings.count !== undefined && settings.count < pair.reserveCount) {
-      const over = await membersOverCount(tx, [pair.homeId], settings.count);
-      if (over.length > 0) return { ok: false, status: 409, error: overCountMessage(over, settings.count) } as const;
-    }
-    const data = { ...(settings.allowed === undefined ? {} : { reservesAllowed: settings.allowed }), ...(settings.count === undefined ? {} : { reserveCount: settings.count }) };
-    await tx.raid.updateMany({ where: { id: { in: pairRaidIds(pair) } }, data });
-    return { ok: true } as const;
-  }, { isolationLevel: 'ReadCommitted' });
+  return db.$transaction((tx) => applyReserveSettings(tx, raidId, settings), { isolationLevel: 'ReadCommitted' });
+}
+
+/**
+ * setReserveSettings inside the caller's transaction, so a refusal can roll back the caller's other writes. The tier
+ * lock comes before the pair and its count are read: a waiting edit judges the count and picks the owner before it left.
+ */
+export async function applyReserveSettings(tx: Prisma.TransactionClient, raidId: string, settings: { allowed?: boolean; count?: number }): Promise<ReserveSettingsResult> {
+  const head = await tx.raid.findUnique({ where: { id: raidId }, select: { templateId: true } });
+  if (!head) return { ok: false, status: 404, error: 'No such raid.' };
+  if (head.templateId) await lockReserveTier(tx, head.templateId);
+  const pair = await loadPair(raidId, tx);
+  if (!pair) return { ok: false, status: 404, error: 'No such raid.' };
+  if (settings.count !== undefined && settings.count < pair.reserveCount) {
+    const over = await membersOverCount(tx, [pair.homeId], settings.count);
+    if (over.length > 0) return { ok: false, status: 409, error: overCountMessage(over, settings.count) };
+  }
+  const data = { ...(settings.allowed === undefined ? {} : { reservesAllowed: settings.allowed }), ...(settings.count === undefined ? {} : { reserveCount: settings.count }) };
+  await tx.raid.updateMany({ where: { id: { in: pairRaidIds(pair) } }, data });
+  return { ok: true };
 }
 
 /**

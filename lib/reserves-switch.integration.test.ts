@@ -97,11 +97,12 @@ describe.skipIf(process.env.RESERVES_SWITCH_INTEGRATION !== '1')('the per-raid r
     const window = (await (await get()).json()) as ReserveWindowData;
     expect(window.reservesAllowed).toBe(true);
     expect(window.reserves).toHaveLength(2);
-    expect(window.targets.find((t) => t.self)?.current).toEqual({ characterId: 'member-main', picks: [1, 2] });
+    expect(window.targets.find((t) => t.self)?.current).toEqual({ characterId: 'member-main', picks: [1, 2], slots: [1, 2] });
     expect((await put({ characterId: 'member-main', hr: 3, sr: 2 })).status).toBe(200);
     as('officer');
     expect((await put({ characterId: 'member-main', hr: 1, sr: 3, forUserId: 'member' })).status).toBe(200);
-    expect((await stored()).map((r) => r.itemId)).toEqual([1, 3]);
+    // Item 3 was already saved and keeps its slot; the new item 1 takes the free one.
+    expect((await stored()).map((r) => r.itemId)).toEqual([3, 1]);
   });
 
   it.each(['member', 'officer'] as const)('off: GET for a %s returns the off state, no reserves and no current picks', async (who) => {
@@ -144,7 +145,7 @@ describe.skipIf(process.env.RESERVES_SWITCH_INTEGRATION !== '1')('the per-raid r
     await setReservesAllowed('raid', false);
     expect(await loadActiveReserves('raid')).toEqual([]);
     const { targets, trialClear } = await loadReserveTargets('raid', 'd-officer', true);
-    expect(targets.find((t) => t.userId === 'member')?.current).toEqual({ characterId: 'member-main', picks: [] });
+    expect(targets.find((t) => t.userId === 'member')?.current).toEqual({ characterId: 'member-main', picks: [], slots: [null, null] });
     expect(trialClear).toBeNull();
     expect(Object.keys((await loadLootTable('tier', { allowEmpty: true }))!.items).map(Number)).toEqual([1, 2, 3]);
     expect(await unlockedHolders(db, 'tier', 1, new Date('2099-05-01'))).toEqual([]);

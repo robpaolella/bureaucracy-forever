@@ -10,10 +10,10 @@ import type { WowClass } from '@/lib/design/class-colors';
 import { blockedItemIds, winLimits } from '@/lib/loot-blocks';
 import { toItemView, type ItemView } from '@/lib/loot-items';
 import type { LoggedAward, LoggedHr } from '@/lib/loot-log-state';
-import { hrBlocked, isEligible, winLimitOf, type LootMethod, type ReserveKind, type WinLimits } from '@/lib/loot-rules';
+import { hrBlocked, isEligible, reserveSlots, winLimitOf, type LootMethod, type ReserveKind, type WinLimits } from '@/lib/loot-rules';
 import type { RaidResponse } from '@/lib/raids';
 import { characterBrought, MAIN_CHARACTER } from '@/lib/signup-character';
-import { loadPair, pairRaidIds, type ReservePairInfo } from '@/lib/reserve-pair';
+import { loadPair, pairRaidIds, type ReservePair, type ReservePairInfo } from '@/lib/reserve-pair';
 
 export type LootTableView = {
   bosses: { id: string; name: string; isTrash: boolean; itemIds: number[] }[];
@@ -64,13 +64,14 @@ const lower = <T extends string>(v: T) => v.toLowerCase() as Lowercase<T>;
 /**
  * The reserves this raid's page shows, in a stable order: the pair's picks (lib/reserve-pair.ts)
  * of members whose sign-up on THIS night is Accept or Tentative, each under the character they
- * bring this night. None while the pair's reserves are off.
+ * bring this night. None while the pair's reserves are off. `stored` is the officers' list: every
+ * member holding picks on the pair, under the character saved when they have no sign-up here.
  */
-export async function loadActiveReserves(raidId: string): Promise<ReserveView[]> {
-  const pair = await loadPair(raidId);
+export async function loadActiveReserves(raidId: string, opts: { pair?: ReservePair | null; stored?: boolean } = {}): Promise<ReserveView[]> {
+  const pair = opts.pair === undefined ? await loadPair(raidId) : opts.pair;
   if (!pair || !pair.reservesAllowed) return [];
   const rows = await db.reserve.findMany({
-    where: { raidId: pair.homeId, user: { signups: { some: { raidId, response: { in: ['ACCEPT', 'TENTATIVE'] } } } } },
+    where: { raidId: pair.homeId, ...(opts.stored ? {} : { user: { signups: { some: { raidId, response: { in: ['ACCEPT', 'TENTATIVE'] } } } } }) },
     orderBy: [{ itemId: 'asc' }, { kind: 'asc' }, { userId: 'asc' }],
     select: {
       userId: true, characterId: true, itemId: true, kind: true, user: { select: { discordName: true, rank: true, characters: MAIN_CHARACTER, signups: { where: { raidId }, select: { character: { select: { id: true, name: true, class: true } } } } } },
@@ -79,7 +80,7 @@ export async function loadActiveReserves(raidId: string): Promise<ReserveView[]>
   });
   return rows.map((r) => {
     // A pair's picks count for the character brought on the viewed night; a single raid's row already names it.
-    const brought = pair.shared ? (r.user.signups[0]?.character ?? r.user.characters[0] ?? null) : null;
+    const brought = pair.shared && r.user.signups.length > 0 ? (r.user.signups[0].character ?? r.user.characters[0] ?? null) : null;
     const character = brought ?? { id: r.characterId, name: r.character.name, class: r.character.class };
     return { userId: r.userId, name: r.user.discordName, characterId: 'id' in character ? character.id : r.characterId, characterName: character.name, wowClass: lower(character.class) as WowClass, itemId: r.itemId, kind: r.kind, onTrial: r.user.rank === 'TRIAL' };
   });
@@ -105,7 +106,7 @@ export type ReserveTargetRow = {
   self: boolean;
   characters: { id: string; name: string; wowClass: WowClass; isMain: boolean }[];
   /** The member's picks in slot order, at most the raid's count. */
-  current: { characterId: string | null; picks: number[] };
+  current: { characterId: string | null; picks: number[]; /** One entry per slot of the raid's count, each pick under the number it was saved with. */ slots: (number | null)[] };
   /** Items won as many times as their win limit, blocked for both HR and SR; legacy field name. */
   blockedHr: Record<string, number[]>;
 };
@@ -115,8 +116,8 @@ export type ReserveTargetRow = {
  * and they have a character; an officer also everyone else who is eligible. `reason` says
  * why the viewer has nothing to set. While the raid's reserves are off, no one has current picks.
  */
-export async function loadReserveTargets(raidId: string, viewerDiscordId: string, officer: boolean): Promise<{ targets: ReserveTargetRow[]; reason: 'notEligible' | 'noCharacter' | 'trial' | null; trialClear: { characterId: string } | null }> {
-  const pair = await loadPair(raidId);
+export async function loadReserveTargets(raidId: string, viewerDiscordId: string, officer: boolean, loaded?: ReservePair | null): Promise<{ targets: ReserveTargetRow[]; reason: 'notEligible' | 'noCharacter' | 'trial' | null; trialClear: { characterId: string } | null }> {
+  const pair = loaded === undefined ? await loadPair(raidId) : loaded;
   const raid = pair && { templateId: pair.templateId };
   // A shared pair's picks are the same on both nights: Accept or Tentative on either night opens them.
   const signupRows = await db.signup.findMany({
@@ -165,8 +166,10 @@ export async function loadReserveTargets(raidId: string, viewerDiscordId: string
         self: s.user.discordId === viewerDiscordId,
         characters: s.user.characters.map((c) => ({ id: c.id, name: c.name, wowClass: lower(c.class) as WowClass, isMain: c.isMain })),
         current: {
-          characterId: s.user.reserves[0]?.characterId ?? characterBrought({ character: s.character, user: { characters: s.user.characters.filter((c) => c.isMain) } })?.id ?? null,
+          // The character brought on the night the picks are saved against (the viewed night, else the other eligible one), not the one last saved on the shared rows.
+          characterId: characterBrought({ character: s.character, user: { characters: s.user.characters.filter((c) => c.isMain) } })?.id ?? s.user.reserves[0]?.characterId ?? null,
           picks: s.user.reserves.map((r) => r.itemId),
+          slots: reserveSlots(s.user.reserves, pair?.reserveCount ?? 2),
         },
         blockedHr,
       };
@@ -243,8 +246,8 @@ export type Candidate = { userId: string; name: string; characters: { id: string
  * For the loot log: everyone eligible on the raid with their characters, the non-voided
  * awards on it and, for a shared pair, on its other night (who already got what), and HR/SR wins for resolveDrop.
  */
-export async function loadLootLogContext(raidId: string): Promise<{ candidates: Candidate[]; raidAwards: LoggedAward[]; hrAwards: LoggedHr[] }> {
-  const pair = await loadPair(raidId);
+export async function loadLootLogContext(raidId: string, loaded?: ReservePair | null): Promise<{ candidates: Candidate[]; raidAwards: LoggedAward[]; hrAwards: LoggedHr[] }> {
+  const pair = loaded === undefined ? await loadPair(raidId) : loaded;
   const [signups, awards] = await Promise.all([
     db.signup.findMany({
       where: { raidId, response: { in: ['ACCEPT', 'TENTATIVE'] } },

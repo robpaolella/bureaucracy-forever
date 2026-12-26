@@ -25,6 +25,24 @@ export function parseReserveCount(value: unknown): { ok: true; value: number } |
 export function freeKinds(taken: readonly ReserveKind[], needed: number): ReserveKind[] {
   return RESERVE_KINDS.filter((k) => !taken.includes(k)).slice(0, needed);
 }
+/**
+ * A member's picks by slot number: each sits under the kind it was saved with, so a lone second
+ * reserve stays Reserve 2. A pick whose kind lies past `count` (the count was lowered) takes the first free slot.
+ */
+export function reserveSlots(rows: readonly { kind: ReserveKind; itemId: number }[], count: number): (number | null)[] {
+  const slots: (number | null)[] = Array.from({ length: count }, () => null);
+  const spare: number[] = [];
+  for (const r of rows) {
+    const slot = RESERVE_KINDS.indexOf(r.kind);
+    if (slot < count && slots[slot] === null) slots[slot] = r.itemId;
+    else spare.push(r.itemId);
+  }
+  for (const itemId of spare) {
+    const free = slots.indexOf(null);
+    if (free >= 0) slots[free] = itemId;
+  }
+  return slots;
+}
 export type LootMethod = 'HR' | 'SR' | 'MAIN_SPEC' | 'OFF_SPEC' | 'OPEN_ROLL' | 'DISENCHANT_BANK' | 'LOOT_COUNCIL';
 export const LOOT_METHODS: readonly LootMethod[] = ['HR', 'SR', 'MAIN_SPEC', 'OFF_SPEC', 'OPEN_ROLL', 'DISENCHANT_BANK', 'LOOT_COUNCIL'];
 /** Methods officers can select for new loot-log records. Legacy records still use LOOT_METHODS. */

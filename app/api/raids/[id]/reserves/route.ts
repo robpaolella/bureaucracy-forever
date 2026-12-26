@@ -4,7 +4,7 @@ import { switchCharacterInTransaction, type RemovedReserve } from '@/lib/charact
 import { characterBrought, MAIN_CHARACTER } from '@/lib/signup-character';
 import { lootEnabled } from '@/lib/flags';
 import { hrAwardsFor, loadActiveReserves, loadLootTable, loadReserveTargets, signupAnswer, tableItemIds, type ReserveWindowData } from '@/lib/loot-data';
-import { decideReserve, freeKinds, REASONS, RESERVE_COUNT_MAX } from '@/lib/loot-rules';
+import { decideReserve, freeKinds, REASONS, RESERVE_COUNT_MAX, RESERVE_KINDS } from '@/lib/loot-rules';
 import { loadPair, pairRaidIds, pairWindow } from '@/lib/reserve-pair';
 import { blockedItemIds, lockReserveTier, winLimits } from '@/lib/loot-blocks';
 import { canAccessOfficerArea } from '@/lib/raid-lead';
@@ -36,7 +36,8 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   const pair = lootEnabled() ? await loadPair(raidId) : null;
   const table = pair?.templateId ? await loadLootTable(pair.templateId) : null;
   if (!pair || !table) return NextResponse.json({ error: 'Not found.' }, { status: 404, headers: NO_STORE });
-  const [reserves, { targets }] = await Promise.all([loadActiveReserves(raidId), loadReserveTargets(raidId, session.discordId, await canAccessOfficerArea(session))]);
+  const officer = await canAccessOfficerArea(session);
+  const [reserves, { targets }] = await Promise.all([loadActiveReserves(raidId, { pair, stored: officer }), loadReserveTargets(raidId, session.discordId, officer, pair)]);
   const now = new Date();
   return NextResponse.json(
     { table, reserves, targets, ...pairWindow(pair, now), reservesAllowed: pair.reservesAllowed } satisfies ReserveWindowData,
@@ -65,7 +66,8 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
   let picks: number[] | undefined;
   if (Array.isArray(body.picks)) {
     picks = body.picks.length <= RESERVE_COUNT_MAX && body.picks.every((v) => typeof v === 'number' && Number.isSafeInteger(v)) ? (body.picks as number[]) : undefined;
-  } else {
+  } else if (body.picks === undefined) {
+    // Only a request with no picks at all is the legacy hr/sr form; a malformed picks value must not read as a clear.
     const hr = itemOrNull(body.hr);
     const sr = itemOrNull(body.sr);
     picks = hr === undefined || sr === undefined ? undefined : [hr, sr].filter((v): v is number => v !== null);
@@ -122,11 +124,17 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
         elevated,
       );
       if (!result.ok) throw new ReserveRefusal(result.status, result.reason);
-      // Do not recreate kept rows: preserve their identity, setter and timestamp.
-      const kept = existing.filter((r) => blocked.has(r.itemId) && r.characterId === characterId && picks.includes(r.itemId));
+      // Rows that stay as they are keep their identity, setter, timestamp and slot number, so a save that changes one pick leaves the others
+      // under the numbers they had; a blocked item's row stays even past the count, as no new reserve may take it.
+      const kept = existing.filter((r) => r.characterId === characterId && picks.includes(r.itemId) && (blocked.has(r.itemId) || RESERVE_KINDS.indexOf(r.kind) < pair.reserveCount));
       await tx.reserve.deleteMany({ where: { raidId: pair.homeId, userId: target.id, ...(kept.length ? { id: { notIn: kept.map((r) => r.id) } } : {}) } });
       const fresh = picks.filter((id) => !kept.some((k) => k.itemId === id));
-      const kinds = freeKinds(kept.map((k) => k.kind), fresh.length);
+      // A pick moved to another character keeps its old number when that is still free, the rest take the lowest free ones.
+      const taken = kept.map((k) => k.kind);
+      const wanted = fresh.map((id) => { const was = existing.find((r) => r.itemId === id)?.kind; return was && RESERVE_KINDS.indexOf(was) < pair.reserveCount && !taken.includes(was) ? was : null; });
+      const claimed = [...taken, ...wanted.filter((k): k is NonNullable<typeof k> => k !== null)];
+      const spare = freeKinds(claimed, fresh.length);
+      const kinds = wanted.map((k) => k ?? spare.shift()!);
       await tx.reserve.createMany({ data: fresh.map((itemId, i) => ({ raidId: pair.homeId, userId: target.id, characterId, itemId, kind: kinds[i], setById })) });
       return removed;
     }, { isolationLevel: 'ReadCommitted' });

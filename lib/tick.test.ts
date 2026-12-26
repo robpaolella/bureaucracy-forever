@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-  raid: { findMany: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn(), create: vi.fn(), update: vi.fn() }, character: { findMany: vi.fn() }, outboxJob: { count: vi.fn() },
+  $queryRaw: vi.fn().mockResolvedValue([]), raid: { findMany: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn(), create: vi.fn(), update: vi.fn() }, character: { findMany: vi.fn() }, outboxJob: { count: vi.fn() },
   signup: { findMany: vi.fn(), createMany: vi.fn(), deleteMany: vi.fn() }, raidCore: { findMany: vi.fn(), count: vi.fn() }, reserve: { findMany: vi.fn() },
   user: { findMany: vi.fn() }, raidSeries: { findMany: vi.fn() },
   application: { findMany: vi.fn(), updateMany: vi.fn() }, interview: { findMany: vi.fn(), updateMany: vi.fn() }, botRequest: { findUnique: vi.fn(), create: vi.fn() },

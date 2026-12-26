@@ -178,7 +178,7 @@ export async function loadSnapshot(raidId: string, now: Date = new Date(), optio
   const nightIds = pair ? pairRaidIds(pair) : [raid.id];
   const [table, reserves, awards, addon, people, officers] = await Promise.all([
     raid.templateId ? loadLootTable(raid.templateId, { allowEmpty: true }) : null,
-    loadActiveReserves(raid.id),
+    loadActiveReserves(raid.id, { pair }),
     db.lootAward.findMany({
       where: { raidId: { in: nightIds } },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],

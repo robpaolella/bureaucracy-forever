@@ -103,13 +103,14 @@ export function ReservePicker({ table, holders, mark, won, picks, forName, onCha
 
   const details = preview ? (
     <ItemDetails key={`${preview.id}-${slot}`} item={preview} sources={sources.get(preview.id) ?? []}
-      slot={slot} picked={picked(preview.id) === slot} reason={reason(preview.id)} forName={forName}
+      slot={slot} full={picks.every((p) => p !== null)} count={picks.length} picked={picked(preview.id) === slot} reason={reason(preview.id)} forName={forName}
       holders={holders.get(preview.id) ?? NO_HOLDERS} mark={mark}
       onChoose={() => choose(preview.id)} onRemove={() => choose(null)} />
   ) : <p className="text-sm text-fg-2">{RESERVES.detailsEmpty}</p>;
 
   return (
     <div className="flex min-w-0 flex-col gap-3.5">
+      <p role="status" aria-live="polite" className="text-label font-semibold uppercase tracking-[0.12em] text-fg-3">{RESERVES.pickedOf(picks.filter((p) => p !== null).length, picks.length)}</p>
       <div role="radiogroup" aria-label={RESERVES.choosingSlot} className="flex flex-col gap-2">
         {picks.map((itemId, index) => {
           const item = itemId === null ? null : table.items[itemId];
@@ -188,8 +189,8 @@ export function ReservePicker({ table, holders, mark, won, picks, forName, onCha
   );
 }
 
-function ItemDetails({ item, sources, slot, picked, reason, forName, holders, mark, onChoose, onRemove }: {
-  item: LootTableView['items'][number]; sources: string[]; slot: number; picked: boolean; reason: Unavailable | null;
+function ItemDetails({ item, sources, slot, full, count, picked, reason, forName, holders, mark, onChoose, onRemove }: {
+  item: LootTableView['items'][number]; sources: string[]; slot: number; full: boolean; count: number; picked: boolean; reason: Unavailable | null;
   forName: string | null; holders: Holders; mark: OwnMark; onChoose: () => void; onRemove: () => void;
 }) {
   const id = useId();
@@ -209,7 +210,11 @@ function ItemDetails({ item, sources, slot, picked, reason, forName, holders, ma
           <span role="tooltip" className="pointer-events-none absolute bottom-full left-0 z-10 mb-2 hidden w-64 max-w-[calc(100vw-72px)] rounded-control border border-line-strong bg-ink-800 p-3 text-sm text-fg shadow-pop group-hover:block group-focus-within:block">{RESERVES.ineligible} {reason.text}.</span>
         </span>
         <p id={id} className={cn('text-sm', REASON_TONE[reason.kind])}><span className="sr-only">{RESERVES.ineligible} </span>{reason.text}</p>
-      </> : <Button onClick={onChoose}>{RESERVES.choose(slot)}</Button>}
+      </> : <>
+        <Button onClick={onChoose}>{RESERVES.choose(slot)}</Button>
+        {/* Every slot is filled: choosing swaps the selected one, so say so rather than leave the member to find the limit. */}
+        {full && <p className="basis-full text-sm text-warn">{RESERVES.atLimit(count, slot)}</p>}
+      </>}
     </div>
     <p className="text-sm"><b className="tabular">{holders.length}</b> <span className="text-fg-3">{RESERVES.reservedForRaid}</span></p>
     {holders.length ? <div className="flex flex-col gap-2">

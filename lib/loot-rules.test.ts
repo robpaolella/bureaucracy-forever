@@ -6,6 +6,7 @@ import {
   defaultMethodFor,
   draftPickFor,
   hrBlocked,
+  reserveSlots,
   isEligible,
   LOOT_LOG_METHODS,
   parseAwardInput,
@@ -478,5 +479,16 @@ describe('decideVoid', () => {
   it('voids once', () => {
     expect(decideVoid({ voidedAt: null })).toEqual({ ok: true });
     expect(decideVoid({ voidedAt: now })).toEqual({ ok: false, status: 409, reason: REASONS.alreadyVoided });
+  });
+});
+
+// Design 891 maps the old HR and SR to Reserve 1 and 2: a pick keeps the number it was saved with.
+describe('reserveSlots', () => {
+  it('keeps a lone second reserve as Reserve 2 and a third after an empty second as Reserve 3', () => {
+    expect(reserveSlots([{ kind: 'SR', itemId: 9 }], 2)).toEqual([null, 9]);
+    expect(reserveSlots([{ kind: 'HR', itemId: 1 }, { kind: 'SLOT_3', itemId: 3 }], 3)).toEqual([1, null, 3]);
+  });
+  it('moves a pick whose number is past a lowered count into the first free slot', () => {
+    expect(reserveSlots([{ kind: 'SLOT_4', itemId: 4 }], 2)).toEqual([4, null]);
   });
 });

@@ -268,7 +268,8 @@ export type RemoveResult = { ok: true; removed: boolean } | { ok: false; status:
 /**
  * An officer's removal (SYNC-SPEC §7, Officers), until the raid is marked done: the member's
  * sign-up, their reserves and their core entry on this raid go (the series' list and other raids
- * are untouched), quietly. A slot they held stays open, and an occupying core
+ * are untouched), quietly. A shared pair's reserves are the pair's: they go only when the member has no
+ * sign-up left on the other night. A slot they held stays open, and an occupying core
  * hold gets the officers' `core_slot` post (`removed`). Nothing on the raid: `removed: false`.
  * Takes the member's sign-up lock, the reserve tier lock and the raid slot lock, in that order.
  */

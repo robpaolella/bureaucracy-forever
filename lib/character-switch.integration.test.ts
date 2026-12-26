@@ -71,8 +71,8 @@ describe.skipIf(process.env.CHARACTER_SWITCH_INTEGRATION !== '1')('character swi
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ characterId: 'alt', picks: [2], removed: [{ kind: 'HR', itemId: 1, itemName: 'Item 1', reason: 'This character already won that item.' }] });
     expect((await signup()).characterId).toBe('alt');
-    // Reserves are equal, so a lone pick is stored in the first slot whichever slot it came in.
-    expect(await reserves()).toMatchObject([{ characterId: 'alt', kind: 'HR', itemId: 2 }]);
+    // The item was Reserve 2 and stays Reserve 2 when the character changes: slot numbers are kept.
+    expect(await reserves()).toMatchObject([{ characterId: 'alt', kind: 'SR', itemId: 2 }]);
   });
   it('a member\'s own slot-losing reserve save asks first, changing nothing until confirmed', async () => {
     // The raid has no healer slots, so bringing the healer alt gives up the tank's slot.
@@ -123,7 +123,7 @@ describe.skipIf(process.env.CHARACTER_SWITCH_INTEGRATION !== '1')('character swi
     await db.raid.update({ where: { id: 'raid' }, data: { locksAt: new Date(0) } });
     const before = await signup();
     const { targets } = await loadReserveTargets('raid', 'member', false);
-    expect(targets[0].current).toEqual({ characterId: 'alt', picks: [] });
+    expect(targets[0].current).toEqual({ characterId: 'alt', picks: [], slots: [null, null] });
     expect((await save({ characterId: targets[0].current.characterId, hr: 1, sr: 2 })).status).toBe(200);
     expect(await signup()).toEqual(before);
     expect((await reserves()).map((r) => r.characterId)).toEqual(['alt', 'alt']);

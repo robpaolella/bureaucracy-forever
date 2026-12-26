@@ -37,8 +37,18 @@ it.each([
     { id: 'other', status: 'SCHEDULED', locksAt: new Date('2099-01-02'), startsAt: new Date('2099-01-02'), durationMin: 180, cancelledAt: null },
   ]);
   const linked = (await loadRaidView('raid', null))?.linked;
-  expect(linked).toEqual({ id: 'other', name: relations.firstNight?.name ?? relations.followUp!.name, startsAt: (relations.firstNight?.startsAt ?? relations.followUp!.startsAt).toISOString(), night, bothOpen: true });
-  expect(Object.keys(linked ?? {}).sort()).toEqual(['bothOpen', 'id', 'name', 'night', 'startsAt']);
+  expect(linked).toEqual({ id: 'other', name: relations.firstNight?.name ?? relations.followUp!.name, startsAt: (relations.firstNight?.startsAt ?? relations.followUp!.startsAt).toISOString(), night, bothOpen: true, sharedReserves: false });
+  expect(Object.keys(linked ?? {}).sort()).toEqual(['bothOpen', 'id', 'name', 'night', 'sharedReserves', 'startsAt']);
+});
+
+// SYNC-SPEC §4: the bot names both nights in a reserve message only for a pair that shares its reserves; an older pair keeps one set per night.
+it.each([[true], [false]])('reports sharedReserves %s from the requested night', async (sharedReserves) => {
+  mocks.raid.mockResolvedValue({ ...raid(), sharedReserves, firstNight: null, followUp: { id: 'other', name: 'Second', startsAt: new Date('2099-01-02'), durationMin: 180, cancelledAt: null, sharedReserves } });
+  mocks.linked.mockResolvedValue([
+    { id: 'raid', status: 'SCHEDULED', locksAt: new Date('2099-01-01'), startsAt: new Date('2099-01-01'), durationMin: 180, cancelledAt: null },
+    { id: 'other', status: 'SCHEDULED', locksAt: new Date('2099-01-02'), startsAt: new Date('2099-01-02'), durationMin: 180, cancelledAt: null },
+  ]);
+  expect((await loadRaidView('raid', null))?.linked?.sharedReserves).toBe(sharedReserves);
 });
 
 it.each([

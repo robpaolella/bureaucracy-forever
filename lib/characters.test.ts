@@ -87,7 +87,7 @@ it('does not swallow unexpected database failures', async () => {
 
 describe('member.classes.sync', () => {
   const tx = {
-    user: { findUnique: vi.fn(), findUniqueOrThrow: vi.fn() }, signup: { updateMany: vi.fn(), count: vi.fn() }, outboxJob: { create: vi.fn() }, $queryRaw: vi.fn(),
+    user: { findUnique: vi.fn(), findUniqueOrThrow: vi.fn() }, signup: { updateMany: vi.fn(), count: vi.fn() }, reserve: { updateMany: vi.fn() }, outboxJob: { create: vi.fn() }, $queryRaw: vi.fn(),
     character: { findUnique: vi.fn(), findFirst: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn(), count: vi.fn() },
   };
   const druidMain = { id: 'main', userId: 'member', name: 'Main Name', class: 'DRUID', isMain: true, raidRole: 'TANK' };
@@ -238,7 +238,7 @@ describe('member.classes.sync', () => {
 
 describe('level lookups (#569)', () => {
   const tx = {
-    user: { findUnique: vi.fn(), findUniqueOrThrow: vi.fn() }, signup: { updateMany: vi.fn(), count: vi.fn() }, outboxJob: { create: vi.fn() }, $queryRaw: vi.fn(),
+    user: { findUnique: vi.fn(), findUniqueOrThrow: vi.fn() }, signup: { updateMany: vi.fn(), count: vi.fn() }, reserve: { updateMany: vi.fn() }, outboxJob: { create: vi.fn() }, $queryRaw: vi.fn(),
     character: { findUnique: vi.fn(), findFirst: vi.fn(), create: vi.fn(), update: vi.fn() },
   };
   const main = { id: 'main', userId: 'member', name: 'Sample Name', class: 'PALADIN', spec: 'Protection', isMain: true, raidRole: 'TANK' };

@@ -14,6 +14,10 @@ vi.mock('@/lib/flags', () => ({ lootEnabled: () => true, openUntilStart: () => f
 vi.mock('@/lib/addon-release', async (real) => ({ ...(await real<typeof import('@/lib/addon-release')>()), getAddonRelease: async () => ({ status: 'none' }) }));
 import { GET, PUT } from '@/app/api/raids/[id]/reserves/route';
 import { DELETE } from '@/app/api/raids/[id]/route';
+import { writeOperationBatch } from './addon-batch';
+import { parseOperation, type Operation } from './addon-operations';
+import { PATCH as voidAward } from '@/app/api/raids/[id]/loot/[awardId]/route';
+import { GET as snapshotRoute } from '@/app/api/raids/[id]/snapshot/route';
 import { loadSnapshot } from './addon-snapshot';
 import { loadActiveReserves, loadLootLogContext, type ReserveWindowData } from './loot-data';
 import { setReserveSettings } from './loot-blocks';
@@ -26,6 +30,11 @@ const as = (who: 'ana' | 'bo' | 'cy' | 'officer') => { state.session = { discord
 const ctx = (id: string) => ({ params: Promise.resolve({ id }) });
 const put = (raid: string, body: unknown) => PUT(new Request('http://localhost', { method: 'PUT', body: JSON.stringify(body) }), ctx(raid));
 const get = (raid: string) => GET(new Request('http://localhost'), ctx(raid));
+const op = (input: Record<string, unknown>): Operation => {
+  const parsed = parseOperation({ formatVersion: 1, env: 'staging', at: 1_790_000_000, ...input });
+  if (!parsed.ok) throw new Error(parsed.error);
+  return parsed.value;
+};
 const items = (rows: { itemId: number }[]) => rows.map((r) => r.itemId).sort();
 
 // RESERVE_PAIR_INTEGRATION=1 npx vitest run lib/reserve-pair.integration.test.ts
@@ -121,7 +130,8 @@ describe.skipIf(process.env.RESERVE_PAIR_INTEGRATION !== '1')('per-raid reserve 
     for (const raidId of ['night1', 'night2']) {
       const window = (await (await get(raidId)).json()) as ReserveWindowData;
       expect(items(window.reserves)).toEqual([2, 3, 4]);
-      expect(window.targets.find((t) => t.self)?.current.picks).toEqual([2, 3, 4]);
+      // Item 2 was saved as Reserve 2 and keeps that number; the two new picks take Reserves 1 and 3.
+      expect(window.targets.find((t) => t.self)?.current.slots).toEqual([3, 2, 4]);
       expect(window.pair).toMatchObject({ count: 3 });
     }
     expect(await db.reserve.count({ where: { raidId: 'night2' } })).toBe(0);
@@ -236,10 +246,137 @@ describe.skipIf(process.env.RESERVE_PAIR_INTEGRATION !== '1')('per-raid reserve 
     expect(snapshot?.reserves['1']).toEqual([{ user: 'ana', char: 'ana Main', kind: 'HR', trial: false, class: 'warrior' }]);
     expect(snapshot?.reserves['2']?.map((h) => [h.user, h.kind, h.blocked]).sort()).toEqual([['ana', 'HR', undefined], ['bo', 'HR', undefined]]);
     expect(snapshot?.awards.map((a) => [a.user, a.item, a.voided]).sort()).toEqual([['ana', 1, true], ['bo', 2, false]].sort());
-    expect(new Set(snapshot?.awards.map((a) => a.key)).size).toBe(2);
-    expect([live.id, voided.id]).toHaveLength(2);
+    expect(snapshot?.awards.map((a) => a.key).sort()).toEqual([`site-${live.id}`, `site-${voided.id}`].sort());
     expect(snapshot?.reservesLockAt).toBe(Math.floor((FIRST.getTime() - 120 * 60_000) / 1000));
     // A pair's snapshot never marks a holder blocked from the other night; the add-on subtracts that night's awards.
     expect(Object.values(snapshot?.reserves ?? {}).flat().some((h) => h.blocked)).toBe(false);
+  });
+
+  // Review findings: the plan's scenarios the first proof left out.
+  it('picks follow the character brought each night, and a win only blocks the character that won', async () => {
+    await seed();
+    await db.signup.update({ where: { raidId_userId: { raidId: 'night2', userId: 'ana' } }, data: { characterId: 'ana-alt' } });
+    await db.lootReserveSetting.create({ data: { templateId: 'tier', itemId: 3, winLimit: 2 } });
+    await db.lootAward.create({ data: { raidId: 'night1', itemId: 1, characterId: 'ana-main', characterName: 'ana Main', userId: 'ana', method: 'HR', recordedById: 'officer' } });
+    await db.lootAward.create({ data: { raidId: 'night1', itemId: 3, characterId: 'ana-main', characterName: 'ana Main', userId: 'ana', method: 'HR', recordedById: 'officer' } });
+    // Night one brings the main, who won item 1 (limit 1) but may take item 3 again (limit 2).
+    expect((await put('night1', { characterId: 'ana-main', picks: [1] })).status).toBe(409);
+    expect((await put('night1', { characterId: 'ana-main', picks: [3, 2] })).status).toBe(200);
+    // Night two brings the alt, who won nothing: the same picks count under the alt there, and item 1 is open to her.
+    expect((await loadActiveReserves('night1')).map((r) => r.characterName)).toEqual(['ana Main', 'ana Main']);
+    expect((await loadActiveReserves('night2')).map((r) => r.characterName)).toEqual(['ana Alt', 'ana Alt']);
+    expect((await put('night2', { characterId: 'ana-alt', picks: [1, 2] })).status).toBe(200);
+    const window = (await (await get('night2')).json()) as ReserveWindowData;
+    expect(window.targets.find((t) => t.self)?.current).toMatchObject({ characterId: 'ana-alt' });
+    expect((await db.signup.findUniqueOrThrow({ where: { raidId_userId: { raidId: 'night1', userId: 'ana' } } })).characterId).toBe('ana-main');
+  });
+
+  it('keeps the picker on the character brought on the viewed night when the stored picks name another', async () => {
+    await seed();
+    await put('night1', { characterId: 'ana-main', picks: [1, 2] });
+    await db.signup.update({ where: { raidId_userId: { raidId: 'night2', userId: 'ana' } }, data: { characterId: 'ana-alt' } });
+    const window = (await (await get('night2')).json()) as ReserveWindowData;
+    expect(window.targets.find((t) => t.self)?.current.characterId).toBe('ana-alt');
+    // Saving what the window offered changes no sign-up.
+    expect((await put('night2', { characterId: 'ana-alt', picks: [1, 2] })).status).toBe(200);
+    expect((await db.signup.findUniqueOrThrow({ where: { raidId_userId: { raidId: 'night2', userId: 'ana' } } })).characterId).toBe('ana-alt');
+  });
+
+  it('an officer saves picks for a member who joined only night two after the lock; the member cannot', async () => {
+    await seed();
+    await db.raid.update({ where: { id: 'night1' }, data: { startsAt: new Date(Date.now() + 60 * 60_000) } });
+    await db.signup.create({ data: { raidId: 'night2', userId: 'cy', characterId: 'cy-main', response: 'ACCEPT', source: 'WEB' } });
+    as('cy');
+    expect((await put('night2', { characterId: 'cy-main', picks: [4] })).status).toBe(409);
+    as('officer');
+    expect((await put('night2', { characterId: 'cy-main', picks: [4, 5], forUserId: 'cy' })).status).toBe(200);
+    expect(items(await db.reserve.findMany({ where: { raidId: 'night1', userId: 'cy' } }))).toEqual([4, 5]);
+    expect(items(await loadActiveReserves('night2'))).toEqual([4, 5]);
+    expect(await loadActiveReserves('night1')).toEqual([]);
+  });
+
+  it('officers list every holder on the pair, including a night-two-only member, without adding them to night one', async () => {
+    await seed();
+    await db.signup.create({ data: { raidId: 'night2', userId: 'cy', characterId: 'cy-main', response: 'ACCEPT', source: 'WEB' } });
+    as('cy');
+    await put('night2', { characterId: 'cy-main', picks: [5] });
+    expect((await loadActiveReserves('night1')).map((r) => r.userId)).toEqual([]);
+    expect((await loadActiveReserves('night1', { stored: true })).map((r) => r.userId)).toEqual(['cy']);
+    as('officer');
+    expect(((await (await get('night1')).json()) as ReserveWindowData).reserves.map((r) => r.userId)).toEqual(['cy']);
+    as('ana');
+    expect(((await (await get('night1')).json()) as ReserveWindowData).reserves).toEqual([]);
+  });
+
+  it('deleting the first night keeps every member\'s picks, whichever of a save and the delete commits first', async () => {
+    await seed();
+    await put('night1', { characterId: 'ana-main', picks: [1, 2, 3] });
+    as('bo');
+    await put('night1', { characterId: 'bo-main', picks: [4] });
+    as('ana');
+    const saving = put('night1', { characterId: 'ana-main', picks: [5, 6] });
+    as('officer');
+    const deleting = DELETE(new Request('http://localhost', { method: 'DELETE' }), ctx('night1'));
+    const [saved, deleted] = await Promise.all([saving, deleting]);
+    expect(deleted.status).toBe(200);
+    const ana = items(await db.reserve.findMany({ where: { raidId: 'night2', userId: 'ana' } }));
+    // The save either landed before the handoff (and moved with it) or was refused after it: never lost, never half-applied.
+    expect(ana).toEqual(saved.status === 200 ? [5, 6] : [1, 2, 3]);
+    expect(items(await db.reserve.findMany({ where: { raidId: 'night2', userId: 'bo' } }))).toEqual([4]);
+    expect(await db.reserve.count({ where: { raidId: 'night1' } })).toBe(0);
+  });
+
+  it('one reminder covers a pair: a member on both nights and one on night two alone are each named once', async () => {
+    await seed({ count: 2 });
+    await db.signup.create({ data: { raidId: 'night2', userId: 'cy', characterId: 'cy-main', response: 'ACCEPT', source: 'WEB' } });
+    as('ana');
+    await put('night1', { characterId: 'ana-main', picks: [1, 2] });
+    const now = new Date(FIRST.getTime() - 3 * 60 * 60_000);
+    expect((await runTick(now)).reservesReminded).toBe(1);
+    const jobs = await db.outboxJob.findMany({ where: { type: 'raid.reserves.remind' } });
+    expect(jobs).toHaveLength(1);
+    expect((jobs[0].payload as { discordIds: string[] }).discordIds.sort()).toEqual(['d-bo', 'd-cy']);
+  });
+
+  it('reads the same snapshot from either night through the officer copy route', async () => {
+    await seed();
+    await put('night1', { characterId: 'ana-main', picks: [1, 2] });
+    as('officer');
+    const parts = async (raidId: string) => (await (await snapshotRoute(new Request('http://localhost'), ctx(raidId))).json()) as { parts: string[] };
+    const first = await parts('night1'), second = await parts('night2');
+    expect(first.parts.length).toBeGreaterThan(0);
+    expect(second.parts.length).toBeGreaterThan(0);
+    const holders = (raidId: string) => loadSnapshot(raidId).then((snap) => Object.entries(snap?.reserves ?? {}).map(([item, list]) => [item, list.map((h) => h.user)]).sort());
+    expect(await holders('night1')).toEqual(await holders('night2'));
+  });
+
+  it('an award on night one stays spent on night two; a void sent for the wrong night changes nothing, the right night restores the pick', async () => {
+    await seed();
+    await put('night1', { characterId: 'ana-main', picks: [1, 2] });
+    as('officer');
+    const award = { type: 'award', id: 'aw-pair-one1', raid: 'night1', boss: 'boss', item: 1, char: 'ana Main', user: 'ana', method: 'HR', roll: null, note: null, sender: 'officer Main' };
+    const batch = (raidId: string, ops: Record<string, unknown>[]) => writeOperationBatch({ raidId, operations: ops.map(op), env: 'staging', officerId: 'officer', receivedAt: new Date(), via: 'helper' });
+    expect((await batch('night1', [award]))[0]).toMatchObject({ status: 'recorded' });
+    const manual = await db.lootAward.create({ data: { raidId: 'night1', itemId: 2, characterId: 'ana-main', characterName: 'ana Main', userId: 'ana', method: 'HR', recordedById: 'officer' } });
+    const awards = async () => (await loadSnapshot('night2'))?.awards.map((a) => [a.key, a.item, a.voided]).sort();
+    expect(await awards()).toEqual([['aw-pair-one1', 1, false], [`site-${manual.id}`, 2, false]]);
+
+    // The add-on on night two sees both awards, but a void reaching the site for night two names no award of that night.
+    const wrong = await batch('night2', [{ type: 'void', id: 'vd-wrong-1', raid: 'night2', key: 'aw-pair-one1', reason: 'mistake' }, { type: 'void', id: 'vd-wrong-2', raid: 'night2', key: `site-${manual.id}`, reason: 'mistake' }]);
+    expect(wrong.map((r) => r.status)).not.toContain('voided');
+    expect((await db.lootAward.findMany({ where: { voidedAt: { not: null } } }))).toEqual([]);
+    expect(await awards()).toEqual([['aw-pair-one1', 1, false], [`site-${manual.id}`, 2, false]]);
+    // Catch-up for night two is its own awards only, not night one's.
+    expect((await db.lootAward.count({ where: { raidId: 'night2' } }))).toBe(0);
+
+    // On the right night both voids take, and night two's snapshot lets the resolver offer the picks again.
+    expect((await batch('night1', [{ type: 'void', id: 'vd-right-1', raid: 'night1', key: 'aw-pair-one1', reason: 'mistake' }]))[0]).toMatchObject({ status: 'voided' });
+    const manualVoid = await voidAward(new Request('http://localhost', { method: 'PATCH', body: JSON.stringify({ reason: 'mistake' }) }), { params: Promise.resolve({ id: 'night1', awardId: manual.id }) });
+    expect(manualVoid.status).toBe(200);
+    expect(await awards()).toEqual([['aw-pair-one1', 1, true], [`site-${manual.id}`, 2, true]]);
+    const { raidAwards, hrAwards } = await loadLootLogContext('night2');
+    const holders = (await loadActiveReserves('night2')).map((r) => ({ userId: r.userId, characterId: r.characterId, itemId: r.itemId, kind: r.kind }));
+    expect(resolveDrop(1, holders, raidAwards, hrAwards)).toMatchObject({ mode: 'RESERVE', contenders: [{ userId: 'ana', itemId: 1 }] });
+    expect(resolveDrop(2, holders, raidAwards, hrAwards)).toMatchObject({ mode: 'RESERVE', contenders: [{ userId: 'ana', itemId: 2 }] });
   });
 });

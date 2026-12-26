@@ -90,10 +90,6 @@ export async function editLinkedNights(raidId: string, body: Record<string, unkn
         const over = await membersOverCount(tx, [nights[0].id], pairCount);
         if (over.length > 0) throw new EditRefusal(overCountMessage(over, pairCount), 409);
       }
-      if (!pairWide && touched.reserveCount && value.reserveCount! < current.reserveCount) {
-        const over = await membersOverCount(tx, (body.scope === 'both' ? nights : [current]).map((n) => n.id), value.reserveCount!);
-        if (over.length > 0) throw new EditRefusal(overCountMessage(over, value.reserveCount!), 409);
-      }
       const targets = body.scope === 'both' && shared ? nights : [current];
       const proposals = targets.map((night) => {
         const startsAt = night.id === raidId ? parsed.startsAt : night.startsAt;
@@ -137,7 +133,15 @@ export async function editLinkedNights(raidId: string, body: Record<string, unkn
         const ended = current.startsAt.getTime() + current.durationMin * 60_000 < Date.now();
         throw new EditRefusal(proposals[0].closed ? (!ended && current.cancelledAt ? 'Restore the raid before editing it.' : 'This raid has already happened.') : proposals[0].refusal, proposals[0].closed ? 409 : 400);
       }
-      const pairData = { ...(pairAllowed === undefined ? {} : { reservesAllowed: pairAllowed }), ...(pairCount === undefined ? {} : { reserveCount: pairCount }) };
+      // Older pairs keep one set per night, so each night judges its own picks against its own old and new limit.
+      for (const p of proposals) {
+        if (p.refusal || p.fields.reserveCount >= p.night.reserveCount) continue;
+        const over = await membersOverCount(tx, [p.night.id], p.fields.reserveCount);
+        if (over.length > 0) throw new EditRefusal(overCountMessage(over, p.fields.reserveCount), 409);
+      }
+      // The pair's shared settings follow the edit only when the requested night's own edit stands; a skipped night writes none.
+      const requested = proposals.find((p) => p.night.id === raidId);
+      const pairData = requested?.refusal ? {} : { ...(pairAllowed === undefined ? {} : { reservesAllowed: pairAllowed }), ...(pairCount === undefined ? {} : { reserveCount: pairCount }) };
       if (Object.keys(pairData).length > 0) await tx.raid.updateMany({ where: { id: { in: nights.map((n) => n.id) } }, data: pairData });
       const pairChanged = Object.keys(pairData).length > 0;
       const results: EditNightResult[] = [];
@@ -150,8 +154,7 @@ export async function editLinkedNights(raidId: string, body: Record<string, unkn
           const stored = await tx.raidCore.findMany({ where: { raidId: night.id }, select: { characterId: true } });
           listChanges = !sameCoreList(value.core!, stored.map((c) => c.characterId));
         }
-        if (pairChanged && !refusal && !changed && !listChanges && night.discordThreadId) refresh.add(night.id);
-        if (!refusal && (changed || listChanges)) {
+                if (!refusal && (changed || listChanges)) {
           await editRoleNumbers(tx, night.id, fields.requirements, async () => {
             await tx.raid.update({ where: { id: night.id }, data: fields });
             if (fields.locksAt.getTime() > Date.now()) await tx.raid.updateMany({ where: { id: night.id, status: 'LOCKED' }, data: { status: 'SCHEDULED', lockedAt: null } });
@@ -166,10 +169,12 @@ export async function editLinkedNights(raidId: string, body: Record<string, unkn
         const day = new Intl.DateTimeFormat('en-US', { timeZone: GUILD_TIMEZONE, weekday: 'long' }).format(night.startsAt);
         results.push({
           raidId: night.id, name: refusal ? night.name : fields.name, startsAt: (refusal ? night.startsAt : fields.startsAt).toISOString(),
-          outcome: refusal ? 'skipped' : changed || listChanges || (pairChanged && night.id === raidId) ? 'saved' : 'unchanged', reason: refusal ? closed ? 'closed' : 'refused' : null,
+          outcome: refusal ? 'skipped' : changed || listChanges || pairChanged ? 'saved' : 'unchanged', reason: refusal ? closed ? 'closed' : 'refused' : null,
           message: refusal ? `${day} wasn't changed: ${refusal.charAt(0).toLowerCase()}${refusal.slice(1)}` : null, warnings,
         });
       }
+      // A pair-wide setting redraws both posts, whichever night the scope reached.
+      if (pairChanged) for (const n of nights) if (n.discordThreadId) refresh.add(n.id);
       for (const id of [...refresh].sort()) await enqueue('raid.update', { raidId: id }, tx);
       results.sort((a, b) => a.startsAt.localeCompare(b.startsAt) || a.raidId.localeCompare(b.raidId));
       const own = results.find((r) => r.raidId === raidId)!;

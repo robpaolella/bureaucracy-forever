@@ -40,7 +40,7 @@ function draftFor(targets: ReserveTargetRow[], count: number, userId?: string): 
   const t = targets.find((x) => x.userId === userId) ?? targets.find((x) => x.self) ?? targets[0];
   if (!t) return null;
   const main = t.characters.find((c) => c.isMain) ?? t.characters[0];
-  return { userId: t.userId, characterId: t.current.characterId ?? main.id, picks: Array.from({ length: count }, (_, i) => t.current.picks[i] ?? null) };
+  return { userId: t.userId, characterId: t.current.characterId ?? main.id, picks: Array.from({ length: count }, (_, i) => t.current.slots[i] ?? null) };
 }
 
 const LABEL = 'text-xs font-semibold uppercase tracking-[0.08em] text-fg-2';
@@ -201,7 +201,7 @@ export function ReserveWindow({ open, onClose, raid, data, targetId, confirm, no
       intro={
         <div className="flex flex-col gap-1.5 text-[13px] leading-normal text-fg-2">
           <p>{raid.name} · {raidDate(raid.startsAt)}</p>
-          <p>{RESERVES.windowLede(count, pair.firstCancelled ? null : pair.nights)} <LocalTime startsAt={lockAt} durationMin={0} className="whitespace-nowrap text-[13px]" />{RESERVES.ledeTail(pair.followUp && pair.nights !== null && !pair.firstCancelled)}</p>
+          <p>{RESERVES.windowLede(count, pair.firstCancelled ? null : pair.nights)} <LocalTime startsAt={lockAt} durationMin={0} className="whitespace-nowrap text-[13px]" />{RESERVES.ledeTail(pair.followUp && pair.nights !== null && !pair.firstCancelled, pair.lockGap)}</p>
         </div>
       }
       actions={<>

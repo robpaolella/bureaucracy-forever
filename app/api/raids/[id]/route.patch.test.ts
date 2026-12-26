@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => ({
   findTemplate: vi.fn(),
   update: vi.fn(),
   updateMany: vi.fn(),
-  setReserveSettings: vi.fn(),
+  applyReserveSettings: vi.fn(),
   editRoleNumbers: vi.fn(),
   editCoreList: vi.fn(),
   applySeriesCore: vi.fn(),
@@ -20,7 +20,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/raid-edit-both-nights', () => ({ editLinkedNights: mocks.editLinkedNights }));
 vi.mock('@/lib/session', () => ({ getSession: async () => mocks.session }));
-vi.mock('@/lib/loot-blocks', () => ({ setReserveSettings: mocks.setReserveSettings }));
+vi.mock('@/lib/loot-blocks', () => ({ applyReserveSettings: mocks.applyReserveSettings, lockReserveTier: vi.fn() }));
 vi.mock('@/lib/outbox', () => ({ enqueue: vi.fn() }));
 vi.mock('next/server', async (orig) => ({ ...(await orig<typeof import('next/server')>()), after: vi.fn() }));
 vi.mock('@/lib/raid-edit', () => ({ editRoleNumbers: mocks.editRoleNumbers }));
@@ -54,7 +54,7 @@ describe('PATCH /api/raids/[id] (edit)', () => {
     mocks.session = { role: 'officer' };
     mocks.editLinkedNights.mockReset();
     mocks.findUnique.mockReset().mockResolvedValue(raid());
-    mocks.setReserveSettings.mockReset().mockResolvedValue({ ok: true });
+    mocks.applyReserveSettings.mockReset().mockResolvedValue({ ok: true });
     mocks.editRoleNumbers.mockReset().mockImplementation((_tx, _id, _after, write: () => unknown) => write());
     mocks.findTemplate.mockReset().mockResolvedValue({ name: 'Onyxia' });
     mocks.updateMany.mockReset().mockResolvedValue({ count: 0 });
@@ -78,7 +78,7 @@ describe('PATCH /api/raids/[id] (edit)', () => {
       expect(res.status).toBe(200); expect(await res.json()).toEqual(reply);
       expect(res.headers.get('Cache-Control')).toBe('private, no-store');
       expect(mocks.editLinkedNights).toHaveBeenCalledWith('r1', expect.objectContaining({ scope }));
-      expect(mocks.update).not.toHaveBeenCalled(); expect(mocks.setReserveSettings).not.toHaveBeenCalled();
+      expect(mocks.update).not.toHaveBeenCalled(); expect(mocks.applyReserveSettings).not.toHaveBeenCalled();
     });
     it.each([
       'Choose whether to change both nights or this night only.',
@@ -200,52 +200,54 @@ describe('PATCH /api/raids/[id] (edit)', () => {
   });
 
   describe('reserves allowed', () => {
-    it('switches it off through the setter, which takes the reserve lock', async () => {
+    it('switches it off through the setter, inside the edit transaction', async () => {
       expect((await patch({ reservesAllowed: false })).status).toBe(200);
-      expect(mocks.setReserveSettings).toHaveBeenCalledWith('r1', { allowed: false, count: undefined });
+      expect(mocks.applyReserveSettings).toHaveBeenCalledWith(expect.anything(), 'r1', { allowed: false, count: undefined });
       expect(mocks.update.mock.calls[0][0].data).not.toHaveProperty('reservesAllowed');
     });
 
     it('switches it on through the setter', async () => {
       await patch({ reservesAllowed: true });
-      expect(mocks.setReserveSettings).toHaveBeenCalledWith('r1', { allowed: true, count: undefined });
+      expect(mocks.applyReserveSettings).toHaveBeenCalledWith(expect.anything(), 'r1', { allowed: true, count: undefined });
     });
 
     it('keeps the stored value when the body leaves it out', async () => {
       expect((await patch()).status).toBe(200);
-      expect(mocks.setReserveSettings).not.toHaveBeenCalled();
+      expect(mocks.applyReserveSettings).not.toHaveBeenCalled();
     });
 
     it('refuses a value that is not on or off, and changes nothing', async () => {
       const res = await patch({ reservesAllowed: 'no' });
       expect(res.status).toBe(400);
       expect(mocks.update).not.toHaveBeenCalled();
-      expect(mocks.setReserveSettings).not.toHaveBeenCalled();
+      expect(mocks.applyReserveSettings).not.toHaveBeenCalled();
     });
 
     it('says so when the raid was deleted meanwhile', async () => {
-      mocks.setReserveSettings.mockResolvedValue({ ok: false, status: 404, error: 'No such raid.' });
+      mocks.applyReserveSettings.mockResolvedValue({ ok: false, status: 404, error: 'No such raid.' });
       expect((await patch({ reservesAllowed: false })).status).toBe(404);
     });
 
     // The captain's ask: the number of reserves is chosen per raid, and lowering it under saved picks is refused.
     it('sets the reserves per member through the setter, which holds the pair and the lock', async () => {
       expect((await patch({ reserveCount: 3 })).status).toBe(200);
-      expect(mocks.setReserveSettings).toHaveBeenCalledWith('r1', { allowed: undefined, count: 3 });
+      expect(mocks.applyReserveSettings).toHaveBeenCalledWith(expect.anything(), 'r1', { allowed: undefined, count: 3 });
     });
 
     it('refuses a count outside one to five without changing anything', async () => {
       for (const reserveCount of [0, 6, 2.5, '3']) expect((await patch({ reserveCount })).status).toBe(400);
       expect(mocks.update).not.toHaveBeenCalled();
-      expect(mocks.setReserveSettings).not.toHaveBeenCalled();
+      expect(mocks.applyReserveSettings).not.toHaveBeenCalled();
     });
 
     it('passes on the setter\'s refusal to lower the count, naming who holds more', async () => {
       const error = "Can't lower reserves per member to 2 while Ana (3) holds more. Ask them to remove reserves first.";
-      mocks.setReserveSettings.mockResolvedValue({ ok: false, status: 409, error });
+      mocks.applyReserveSettings.mockResolvedValue({ ok: false, status: 409, error });
       const res = await patch({ reserveCount: 2 });
       expect(res.status).toBe(409);
       expect(await res.json()).toEqual({ error });
+      // Settings go first and a refusal rolls the transaction back, so no other edit is written before it.
+      expect(mocks.update).not.toHaveBeenCalled();
     });
   });
 
@@ -559,6 +561,8 @@ describe('PATCH /api/raids/[id] (edit)', () => {
       const res = await patch({ core: ['c1'] });
       expect(res.status).toBe(409);
       expect(await res.json()).toEqual({ error });
+      // Settings go first and a refusal rolls the transaction back, so no other edit is written before it.
+      expect(mocks.update).not.toHaveBeenCalled();
       expect(mocks.editCoreList).not.toHaveBeenCalled();
     });
   });
