@@ -89,8 +89,11 @@ export function ReservePicker({ table, holders, mark, won, picks, forName, onCha
     list.current?.querySelector(`[data-item-id="${next.id}"]`)?.scrollIntoView({ block: 'nearest' });
   }
 
+  const full = picks.every((p) => p !== null);
   function choose(itemId: number | null) {
     if (itemId !== null && reason(itemId)) return;
+    // Design 891: with every number filled a new item is a fourth add and is refused; changing a pick is Remove, then add.
+    if (itemId !== null && full) return;
     onChange(slot, itemId);
     if (itemId !== null) {
       const next = picks.findIndex((p, i) => p === null && i !== slot);
@@ -103,7 +106,7 @@ export function ReservePicker({ table, holders, mark, won, picks, forName, onCha
 
   const details = preview ? (
     <ItemDetails key={`${preview.id}-${slot}`} item={preview} sources={sources.get(preview.id) ?? []}
-      slot={slot} full={picks.every((p) => p !== null)} count={picks.length} picked={picked(preview.id) === slot} reason={reason(preview.id)} forName={forName}
+      slot={slot} full={full} count={picks.length} picked={picked(preview.id) === slot} reason={reason(preview.id)} forName={forName}
       holders={holders.get(preview.id) ?? NO_HOLDERS} mark={mark}
       onChoose={() => choose(preview.id)} onRemove={() => choose(null)} />
   ) : <p className="text-sm text-fg-2">{RESERVES.detailsEmpty}</p>;
@@ -115,7 +118,8 @@ export function ReservePicker({ table, holders, mark, won, picks, forName, onCha
         {picks.map((itemId, index) => {
           const item = itemId === null ? null : table.items[itemId];
           return (
-            <button key={index} type="button" role="radio" aria-checked={slot === index} tabIndex={slot === index ? 0 : -1}
+            <div key={index} className="flex min-w-0 items-stretch gap-2">
+            <button type="button" role="radio" aria-checked={slot === index} tabIndex={slot === index ? 0 : -1}
               ref={(button) => { slotButtons.current[index] = button; }}
               onClick={() => setSlot(index)}
               onKeyDown={(e) => {
@@ -126,7 +130,7 @@ export function ReservePicker({ table, holders, mark, won, picks, forName, onCha
                 setSlot(next);
                 slotButtons.current[next]?.focus();
               }}
-              className={cn('flex min-h-11 w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-control border px-3 py-2 text-left',
+              className={cn('flex min-h-11 w-full min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 rounded-control border px-3 py-2 text-left',
                 slot === index ? 'border-teal bg-teal-wash' : 'border-line-strong bg-ink-900 hover:bg-ink-800')}
             >
               <span className="w-24 shrink-0 text-xs font-semibold uppercase tracking-[0.08em] text-fg-2">{RESERVES.slot(index)}</span>
@@ -134,6 +138,8 @@ export function ReservePicker({ table, holders, mark, won, picks, forName, onCha
                 : <span className="flex min-h-7 flex-1 items-center text-sm text-fg-muted">{RESERVES.notPicked}</span>}
               {slot === index && <span className="text-label font-semibold uppercase tracking-[0.12em] text-teal">{RESERVES.choosing}</span>}
             </button>
+            {item && <Button variant="ghost" className="shrink-0" aria-label={`${RESERVES.remove} ${RESERVES.slot(index)}`} onClick={() => { onChange(index, null); setSlot(index); }}>{RESERVES.remove}</Button>}
+            </div>
           );
         })}
       </div>
@@ -210,10 +216,12 @@ function ItemDetails({ item, sources, slot, full, count, picked, reason, forName
           <span role="tooltip" className="pointer-events-none absolute bottom-full left-0 z-10 mb-2 hidden w-64 max-w-[calc(100vw-72px)] rounded-control border border-line-strong bg-ink-800 p-3 text-sm text-fg shadow-pop group-hover:block group-focus-within:block">{RESERVES.ineligible} {reason.text}.</span>
         </span>
         <p id={id} className={cn('text-sm', REASON_TONE[reason.kind])}><span className="sr-only">{RESERVES.ineligible} </span>{reason.text}</p>
+      </> : full ? <>
+        {/* Design 891: a fourth add is refused; the member removes a reserve first. */}
+        <Button aria-disabled="true" aria-describedby={id} className="cursor-not-allowed bg-ink-700 text-fg-3 hover:brightness-100" onClick={() => {}}>{RESERVES.add}</Button>
+        <p id={id} className="basis-full text-sm text-warn">{RESERVES.atLimit(count)}</p>
       </> : <>
         <Button onClick={onChoose}>{RESERVES.choose(slot)}</Button>
-        {/* Every slot is filled: choosing swaps the selected one, so say so rather than leave the member to find the limit. */}
-        {full && <p className="basis-full text-sm text-warn">{RESERVES.atLimit(count, slot)}</p>}
       </>}
     </div>
     <p className="text-sm"><b className="tabular">{holders.length}</b> <span className="text-fg-3">{RESERVES.reservedForRaid}</span></p>

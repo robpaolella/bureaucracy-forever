@@ -99,7 +99,7 @@ the day you seed; record them in `$EVIDENCE/notes.md`.
 - **count-3.** `Edit raid` on an *open raid* → set `Reserves per member` to 3 (it sits under
   `Reserves allowed` and hides when that is off) → `Save`. As `member` the picker shows
   `RESERVE 1` to `RESERVE 3` and `0 of 3 picked`; fill all three → `3 of 3 picked` and, on an
-  unpicked item, "This raid allows 3 reserves." with the swap choice; run
+  unpicked item, "This raid allows 3 reserves." with a disabled `Add` and "Remove one to add another." (each filled row has its own `Remove`); run
   `reserve … <raid id> <item id> HR 1` for sample holders (the helper fills Reserve 1 or 2 only).
   Lowering to 2 while a member holds three is refused naming them.
 - **paired.** `Schedule raid` with a follow-up night (a Tuesday and the Thursday after). Set

@@ -29,7 +29,8 @@ export const RESERVES = {
   sharedBadge: 'both nights',
   pickedOf: (picked: number, count: number) => `${picked} of ${count} picked`,
   /** Every slot is filled and an item not yet picked is open: choosing it swaps the selected reserve. */
-  atLimit: (count: number, slot: number) => `This raid allows ${count} reserve${count === 1 ? '' : 's'}. Choosing this item replaces Reserve ${slot + 1}, or remove one first.`,
+  atLimit: (count: number) => `This raid allows ${count} reserve${count === 1 ? '' : 's'}. Remove one to add another.`,
+  add: 'Add',
   allowed: (count: number) => `This raid allows ${count} reserve${count === 1 ? '' : 's'} per member.`,
   officerLede: 'Officers see every member’s picks for both nights.',
   byMember: 'By member',
