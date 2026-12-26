@@ -35,7 +35,7 @@ export const SCHEDULE_FORM = {
   addFollowUp: 'Add a follow-up night',
   followUpHint: 'For a raid that carries on another night in the same raid week.',
   followUpTitle: 'Follow-up night',
-  followUpNote: 'Same raid, length, roles, core members and settings as the first night. Members answer each night.',
+  followUpNote: 'Same raid, length, roles, core members and settings as the first night. Members answer each night. Reserves are shared by both nights.',
   removeFollowUp: 'Remove',
   duration: 'Length',
   requirements: 'Needed',
