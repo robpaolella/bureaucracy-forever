@@ -275,12 +275,25 @@ describe.skipIf(process.env.RAID_EDIT_BOTH_NIGHTS_INTEGRATION !== '1')('linked r
       const tick = db.$transaction(async (tx) => {
         await lockRaidSlots(tx, 'solo');
         editing = PATCH(new Request('http://localhost', { method: 'PATCH', body: JSON.stringify({ ...form, date: '2099-07-07', reserveCount: 3 }) }), { params: Promise.resolve({ id: 'solo' }) });
-        await new Promise((r) => setTimeout(r, 800));
+        for (let i = 0; i < 200; i++) {
+          const { rows } = await pool.query(`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`);
+          if (rows[0].n >= 1) break;
+          await new Promise((r) => setTimeout(r, 25));
+        }
         await tx.raid.update({ where: { id: 'solo' }, data: { postedAt: new Date() } });
       }, { timeout: 20_000 });
       await tick;
       expect((await editing).status).toBe(200);
       expect((await raid('solo')).reserveCount).toBe(3);
+    });
+    it('a Both nights edit whose requested night is skipped saves the partner\'s note and no reserve setting', async () => {
+      await db.raid.updateMany({ data: { sharedReserves: true } });
+      await db.raid.update({ where: { id: 'z-first' }, data: { cancelledAt: new Date(), status: 'CANCELLED' } });
+      const res = await patch({ notes: 'Changed', reserveCount: 4, reservesAllowed: false, scope: 'both' });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ results: [{ raidId: 'z-first', outcome: 'skipped' }, { raidId: 'a-follow', outcome: 'saved' }] });
+      expect((await raid('a-follow')).notes).toBe('Changed');
+      expect((await db.raid.findMany({ select: { reserveCount: true, reservesAllowed: true } }))).toEqual([{ reserveCount: 2, reservesAllowed: true }, { reserveCount: 2, reservesAllowed: true }]);
     });
     it('a pair-wide change queues a post refresh for both nights even when scoped to one', async () => {
       await db.raid.updateMany({ data: { sharedReserves: true } });

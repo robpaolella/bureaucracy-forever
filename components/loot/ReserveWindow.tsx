@@ -36,14 +36,13 @@ type GiveUpAsk = { text: string; onKeep: () => void; onConfirm: () => void };
 
 type Draft = { userId: string; characterId: string; /** One entry per slot. */ picks: (number | null)[] };
 
-function draftFor(targets: ReserveTargetRow[], count: number, blocked: readonly number[], userId?: string): Draft | null {
+function draftFor(targets: ReserveTargetRow[], count: number, userId?: string): Draft | null {
   const t = targets.find((x) => x.userId === userId) ?? targets.find((x) => x.self) ?? targets[0];
   if (!t) return null;
   const main = t.characters.find((c) => c.isMain) ?? t.characters[0];
   const characterId = t.current.characterId ?? main.id;
-  // A saved pick on a blocked item belongs to the character it was saved with; the character brought tonight may be another.
-  const keep = (pick: number | null) => pick !== null && (t.current.savedCharacterId === characterId || !blocked.includes(pick)) ? pick : null;
-  return { userId: t.userId, characterId, picks: Array.from({ length: count }, (_, i) => keep(t.current.slots[i] ?? null)) };
+  // Saved picks stay in the draft whichever character is brought tonight; only an actual switch drops a blocked one (chooseCharacter).
+  return { userId: t.userId, characterId, picks: Array.from({ length: count }, (_, i) => t.current.slots[i] ?? null) };
 }
 
 const LABEL = 'text-xs font-semibold uppercase tracking-[0.08em] text-fg-2';
@@ -60,7 +59,7 @@ export function ReserveWindow({ open, onClose, raid, data, targetId, confirm, no
   const { table, reserves, targets, lockAt, pair } = data;
   const count = pair.count;
   const holders = useMemo(() => reserveHolders(reserves), [reserves]);
-  const [draft, setDraft] = useState(() => draftFor(targets, count, table.blocked, targetId));
+  const [draft, setDraft] = useState(() => draftFor(targets, count, targetId));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [lockedUser, setLockedUser] = useState<string | null>(null);
@@ -74,7 +73,7 @@ export function ReserveWindow({ open, onClose, raid, data, targetId, confirm, no
   if (open !== wasOpen) {
     setWasOpen(open);
     if (open) {
-      setDraft(draftFor(targets, count, table.blocked, targetId));
+      setDraft(draftFor(targets, count, targetId));
       setError(null);
       setLockedUser(null);
       setGiveUp(null);
@@ -102,13 +101,13 @@ export function ReserveWindow({ open, onClose, raid, data, targetId, confirm, no
     setBusy(true);
     setError(null);
     const cleared = picks.length === 0;
-    const originalCharacter = draftFor(targets, count, table.blocked, target.userId)!.characterId;
+    const originalCharacter = draftFor(targets, count, target.userId)!.characterId;
     const switchAfterClear = cleared && draft.characterId !== originalCharacter;
     let picksCleared = picksSaved;
     const fail = (reason: string, status?: number) => {
       if (status === 409 && /^(Sign-ups are (closed|locked)|Reserves are locked)\./.test(reason)) {
         setLockedUser(target.userId);
-        if (!picksCleared) setDraft(draftFor(targets, count, table.blocked, target.userId));
+        if (!picksCleared) setDraft(draftFor(targets, count, target.userId));
       }
       if (picksCleared) {
         setDraft({ ...draft, characterId: originalCharacter });
@@ -225,7 +224,7 @@ export function ReserveWindow({ open, onClose, raid, data, targetId, confirm, no
           <div className="flex flex-wrap gap-x-6 gap-y-3">
             {targets.length > 1 && (
               <Labelled label={RESERVES.forWhom}>
-                <select className={SELECT} value={target.userId} onChange={(e) => { setDraft(draftFor(targets, count, table.blocked, e.target.value)); setError(null); }}>
+                <select className={SELECT} value={target.userId} onChange={(e) => { setDraft(draftFor(targets, count, e.target.value)); setError(null); }}>
                   {targets.map((t) => <option key={t.userId} value={t.userId}>{t.self ? RESERVES.you(t.name) : t.name}</option>)}
                 </select>
               </Labelled>

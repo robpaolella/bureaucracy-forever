@@ -75,8 +75,11 @@ export function reserveSaves(targets: ReserveTargetRow[], itemId: number, kind: 
     const characterId = t.current.characterId ?? (t.characters.find((c) => c.isMain) ?? t.characters[0])?.id;
     const slots = t.current.slots;
     if (t.self || skipped.has(t.name.toLowerCase()) || !characterId || slots[index] !== null || slots.includes(itemId) || t.blockedHr[characterId]?.includes(itemId)) return [];
-    const picks = slots.map((pick, i) => (i === index ? itemId : pick)).filter((pick): pick is number => pick !== null);
-    return [{ name: t.name, body: { characterId, forUserId: t.userId, picks } }];
+    const filled = slots.map((pick, i) => (i === index ? itemId : pick));
+    const picks = filled.filter((pick): pick is number => pick !== null);
+    // The window sends each pick's zero-based Reserve number beside the compact list, so SR lands in Reserve 2.
+    const numbers = filled.flatMap((pick, i) => (pick === null ? [] : [i]));
+    return [{ name: t.name, body: { characterId, forUserId: t.userId, picks, slots: numbers } }];
   });
 }
 // Sends the window's own Save request as the officer stub to the Doctor-checked server, so the route applies every reserve rule.

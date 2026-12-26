@@ -65,13 +65,13 @@ describe('ReserveWindow character choice', () => {
     fetcher.mockResolvedValue(response()); await save();
     expect(fetcher.mock.calls.map(([url]) => url)).toEqual(['/api/raids/raid/reserves', '/api/raids/night-two/signup/character']);
   });
-  it('keeps a blocked pick saved with another character out of the draft, and puts it back when that character is chosen', async () => {
+  it('keeps a blocked pick saved with another character in the draft, so an unchanged save and an edit of another slot both send it', async () => {
     const data = fixture(); data.table.blocked = [7];
     data.targets[0].current = { characterId: 'alt', savedCharacterId: 'main', picks: [7], slots: [null, 7] };
-    await render(data); await click('Pick blade'); fetcher.mockResolvedValue(response()); await save();
-    expect(body(0)).toMatchObject({ characterId: 'alt', picks: [1], slots: [0] });
-    await render(data, false); await render(data); await choose('main'); await click('Pick blade'); fetcher.mockResolvedValue(response()); await save();
-    expect(body(1)).toMatchObject({ characterId: 'main', picks: [1, 7], slots: [0, 1] });
+    await render(data); fetcher.mockResolvedValue(response()); await save();
+    expect(body(0)).toMatchObject({ characterId: 'alt', picks: [7], slots: [1] });
+    await render(data, false); await render(data); await click('Pick blade'); await save();
+    expect(body(1)).toMatchObject({ characterId: 'alt', picks: [1, 7], slots: [0, 1] });
   });
   it('clears first, then switches, forwarding the officer target to both routes', async () => {
     const data = fixture(); data.targets[0].self = false; await render(data); await choose('alt'); await click('Clear first'); await click('Clear second');

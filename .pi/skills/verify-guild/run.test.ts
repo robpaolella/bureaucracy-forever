@@ -26,12 +26,12 @@ const row = (name: string, wowClass: ReserveTargetRow['characters'][number]['wow
 describe('verification reserve helper', () => {
   it('fills the empty slot on the character already chosen and keeps the other pick', () => {
     expect(reserveSaves([row('auditrix', 'rogue', { characterId: 'alt-auditrix', picks: [NETHERWIND_CROWN], slots: [null, NETHERWIND_CROWN] })], VISKAG, 'HR', [])).toEqual([
-      { name: 'auditrix', body: { characterId: 'alt-auditrix', forUserId: 'user-auditrix', picks: [VISKAG, NETHERWIND_CROWN] } },
+      { name: 'auditrix', body: { characterId: 'alt-auditrix', forUserId: 'user-auditrix', picks: [VISKAG, NETHERWIND_CROWN], slots: [0, 1] } },
     ]);
   });
   it('uses the main when nothing is picked yet', () => {
     expect(reserveSaves([row('ballot', 'rogue')], VISKAG, 'SR', [])).toEqual([
-      { name: 'ballot', body: { characterId: 'main-ballot', forUserId: 'user-ballot', picks: [VISKAG] } },
+      { name: 'ballot', body: { characterId: 'main-ballot', forUserId: 'user-ballot', picks: [VISKAG], slots: [1] } },
     ]);
   });
   it('leaves out the officer, the stub members, a filled slot, the same item in the other slot and a win-limit block', () => {

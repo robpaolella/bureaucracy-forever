@@ -102,8 +102,8 @@ export async function editLinkedNights(raidId: string, body: Record<string, unkn
           name: instanceName(night.template!.name, startsAt, addition), titleAddition: addition,
           startsAt, durationMin, requirements, locksAt, lockInHours,
           notes: touched.notes ? value.notes || null : night.notes,
-          reservesAllowed: touched.reservesAllowed ? value.reservesAllowed! : pairAllowed ?? night.reservesAllowed,
-          reserveCount: touched.reserveCount ? value.reserveCount! : pairCount ?? night.reserveCount,
+          reservesAllowed: touched.reservesAllowed ? value.reservesAllowed! : night.reservesAllowed,
+          reserveCount: touched.reserveCount ? value.reserveCount! : night.reserveCount,
           standbyAllowed: touched.standbyAllowed ? value.standbyAllowed! : night.standbyAllowed,
         };
         const closed = night.cancelledAt !== null || night.status === 'CANCELLED' || night.status === 'DONE' || night.startsAt.getTime() + night.durationMin * 60_000 < Date.now();

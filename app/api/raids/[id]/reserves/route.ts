@@ -49,7 +49,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
  * PUT /api/raids/[id]/reserves — set (or, with no picks, clear) a member's equal reserves for this
  * raid, up to its count. On a shared pair the picks are the pair's, stored on its first night
  * (lib/reserve-pair.ts), so a save from either night's page writes the same rows. Body
- * `{ characterId, picks: number[], forUserId?, confirm? }` (`hr` and `sr`, two item ids or null,
+ * `{ characterId, picks: number[], slots?: number[], forUserId?, confirm? }` (`slots` is the optional zero-based Reserve number of each pick, same length, distinct and under the raid's count, so a pick chosen as Reserve 2 stays Reserve 2; without it picks fill the lowest free numbers; `hr` and `sr`, two item ids or null,
  * still work as a two-item list); a member's own switch that gives up their slot is refused with 409 `{ error: <warning>, needsConfirm: true }` until `confirm: true` (SYNC-SPEC §7, Go-ahead); `forUserId` is an
  * officer setting someone else's, which also works after the reserve lock
  * (lib/loot-rules.ts decideReserve). The unique indexes on Reserve back the rules up. A raid with
@@ -106,6 +106,7 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
       const eligibleNights = nights.filter((n) => signupAnswer(n.response).eligible);
       const brought = eligibleNights.find((n) => n.raidId === raidId) ?? eligibleNights[0] ?? nights.find((n) => n.raidId === raidId);
       let removed: RemovedReserve[] = [];
+      let switchedNow = false;
       // Clearing picks changes no character; legacy mismatched reserves must remain clearable.
       if (picks.length > 0 && brought && signupAnswer(brought.response).eligible && characterBrought(brought)?.id !== characterId) {
         const switched = await switchCharacterInTransaction(tx, { raidId: brought.raidId, userId: target.id, characterId, actor: { role: elevated ? 'officer' : session.role }, officerOverride: elevated && !!forUserId && target.id !== setById,
@@ -113,6 +114,7 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
           goAhead: target.discordId === session.discordId ? { confirmed: body.confirm === true } : undefined });
         if (!switched.ok) throw new ReserveRefusal(switched.status, switched.reason, 'needsConfirm' in switched);
         removed = switched.removed;
+        switchedNow = true;
       }
       const response = eligibleNights.length ? signupAnswer(eligibleNights[0].response).response : signupAnswer(brought?.response).response;
       const hrAwards = await hrAwardsFor([characterId], tx);
@@ -125,7 +127,9 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
         { role: elevated ? 'officer' : session.role },
         { cancelled: pair.cancelled, startsAt: pair.lockNight.startsAt, hasLootTable: items.size > 0, reserveCount: pair.reserveCount },
         { characterId, picks },
-        { response, onTrial: rank?.rank === 'TRIAL', ownCharacterIds: target.characters.map((c) => c.id), tableItemIds: items, hrAwards, blockedItemIds: blocked, winLimits: limits, existingReserves: existing },
+        { response, onTrial: rank?.rank === 'TRIAL', ownCharacterIds: target.characters.map((c) => c.id), tableItemIds: items, hrAwards, blockedItemIds: blocked, winLimits: limits,
+          // Without a character switch the saved picks are the member's own whichever character they were stored under, so a blocked one stays.
+          existingReserves: switchedNow ? existing : existing.map((r) => ({ ...r, characterId })) },
         new Date(),
         elevated,
       );
@@ -134,7 +138,7 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
       // under the numbers they had; a blocked item's row stays even past the count, as no new reserve may take it.
       if (slots && slots.some((n) => n >= pair.reserveCount)) throw new ReserveRefusal(400, 'Pick a character and items.');
       const slotOf = new Map(picks.map((id, i) => [id, slots ? RESERVE_KINDS[slots[i]] : undefined] as const));
-      const kept = existing.filter((r) => r.characterId === characterId && picks.includes(r.itemId) && (blocked.has(r.itemId) || RESERVE_KINDS.indexOf(r.kind) < pair.reserveCount)
+      const kept = existing.filter((r) => (r.characterId === characterId || (!switchedNow && blocked.has(r.itemId))) && picks.includes(r.itemId) && (blocked.has(r.itemId) || RESERVE_KINDS.indexOf(r.kind) < pair.reserveCount)
         && (slotOf.get(r.itemId) === undefined || slotOf.get(r.itemId) === r.kind));
       await tx.reserve.deleteMany({ where: { raidId: pair.homeId, userId: target.id, ...(kept.length ? { id: { notIn: kept.map((r) => r.id) } } : {}) } });
       const fresh = picks.filter((id) => !kept.some((k) => k.itemId === id));
