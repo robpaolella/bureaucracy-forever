@@ -89,14 +89,15 @@ export function ReservePicker({ table, holders, mark, won, picks, forName, onCha
     list.current?.querySelector(`[data-item-id="${next.id}"]`)?.scrollIntoView({ block: 'nearest' });
   }
 
-  const full = picks.every((p) => p !== null);
+  // Design 891: adding only ever fills an empty number; changing a pick is Remove, then add.
+  const target = picks[slot] === null ? slot : picks.indexOf(null);
+  const full = target < 0;
   function choose(itemId: number | null) {
-    if (itemId !== null && reason(itemId)) return;
-    // Design 891: with every number filled a new item is a fourth add and is refused; changing a pick is Remove, then add.
-    if (itemId !== null && full) return;
-    onChange(slot, itemId);
-    if (itemId !== null) {
-      const next = picks.findIndex((p, i) => p === null && i !== slot);
+    if (itemId === null) onChange(slot, null);
+    else {
+      if (reason(itemId) || full) return;
+      onChange(target, itemId);
+      const next = picks.findIndex((p, i) => p === null && i !== target);
       if (next >= 0) setSlot(next);
     }
     setSheet(false);
@@ -106,7 +107,7 @@ export function ReservePicker({ table, holders, mark, won, picks, forName, onCha
 
   const details = preview ? (
     <ItemDetails key={`${preview.id}-${slot}`} item={preview} sources={sources.get(preview.id) ?? []}
-      slot={slot} full={full} count={picks.length} picked={picked(preview.id) === slot} reason={reason(preview.id)} forName={forName}
+      slot={full ? slot : target} full={full} count={picks.length} picked={picked(preview.id) === slot} reason={reason(preview.id)} forName={forName}
       holders={holders.get(preview.id) ?? NO_HOLDERS} mark={mark}
       onChoose={() => choose(preview.id)} onRemove={() => choose(null)} />
   ) : <p className="text-sm text-fg-2">{RESERVES.detailsEmpty}</p>;
@@ -138,7 +139,7 @@ export function ReservePicker({ table, holders, mark, won, picks, forName, onCha
                 : <span className="flex min-h-7 flex-1 items-center text-sm text-fg-muted">{RESERVES.notPicked}</span>}
               {slot === index && <span className="text-label font-semibold uppercase tracking-[0.12em] text-teal">{RESERVES.choosing}</span>}
             </button>
-            {item && <Button variant="ghost" className="shrink-0 self-end sm:self-auto" aria-label={`${RESERVES.remove} ${RESERVES.slot(index)}`} onClick={() => { onChange(index, null); setSlot(index); }}>{RESERVES.remove}</Button>}
+            {item && <Button variant="ghost" className="shrink-0 self-end sm:self-auto" aria-label={`${RESERVES.remove} ${RESERVES.slot(index)}`} onClick={() => { onChange(index, null); setSlot(index); slotButtons.current[index]?.focus(); }}>{RESERVES.remove}</Button>}
             </div>
           );
         })}

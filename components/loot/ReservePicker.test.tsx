@@ -60,5 +60,20 @@ describe('ReservePicker progress', () => {
       expect(onChange).toHaveBeenCalledExactlyOnceWith(1, 102);
       await done();
     });
+    // Design 891 / review of e5a67f5: a filled row selected while another number is empty must not be overwritten by Add.
+    it('adds into the empty number even when a filled row is selected, never over the saved pick', async () => {
+      const { host, onChange, done } = await mount([100, null, 101]);
+      await act(async () => { host.querySelector<HTMLElement>('[role="radio"]')!.click(); });
+      await act(async () => { host.querySelector<HTMLElement>('[data-item-id="102"]')!.click(); });
+      await act(async () => { [...host.querySelectorAll('button')].find((b) => b.textContent === 'Choose as reserve 2')!.click(); });
+      expect(onChange).toHaveBeenCalledExactlyOnceWith(1, 102);
+      await done();
+    });
+    it('puts keyboard focus on the emptied row when its Remove button goes away', async () => {
+      const { host, done } = await mount([100, 101]);
+      await act(async () => { host.querySelector<HTMLElement>('[aria-label="Remove Reserve 1"]')!.click(); });
+      expect(document.activeElement).toBe(host.querySelectorAll('[role="radio"]')[0]);
+      await done();
+    });
   });
 });

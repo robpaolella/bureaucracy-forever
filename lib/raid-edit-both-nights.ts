@@ -9,7 +9,7 @@ import { membersOverCount, overCountMessage } from '@/lib/reserve-pair';
 import { enqueue } from '@/lib/outbox';
 import { editRoleNumbers } from '@/lib/raid-edit';
 import { LINKED_NIGHTS, linkedNight, raidLinkEditError } from '@/lib/raid-link';
-import { lockInError, lockMinutesFor, lockOffsetMinutes, locksAtFor, neededError, parseRaidInput, toComposition } from '@/lib/raids';
+import { raidDate, lockInError, lockMinutesFor, lockOffsetMinutes, locksAtFor, neededError, parseRaidInput, toComposition } from '@/lib/raids';
 import { instanceName, raidNameError } from '@/lib/series';
 import { GUILD_TIMEZONE } from '@/lib/config';
 
@@ -137,7 +137,7 @@ export async function editLinkedNights(raidId: string, body: Record<string, unkn
       for (const p of proposals) {
         if (pairWide || p.refusal || p.fields.reserveCount >= p.night.reserveCount) continue;
         const over = await membersOverCount(tx, [p.night.id], p.fields.reserveCount);
-        if (over.length > 0) throw new EditRefusal(overCountMessage(over, p.fields.reserveCount), 409);
+        if (over.length > 0) throw new EditRefusal(overCountMessage(over, p.fields.reserveCount, raidDate(p.night.startsAt.toISOString())), 409);
       }
       // The pair's shared settings follow the edit only when the requested night's own edit stands; a skipped night writes none.
       const requested = proposals.find((p) => p.night.id === raidId);

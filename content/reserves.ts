@@ -28,7 +28,7 @@ export const RESERVES = {
   olderPair: (other: string) => `This pair was scheduled before reserves were shared. Your reserves for this night are separate from ${other}'s.`,
   sharedBadge: 'both nights',
   pickedOf: (picked: number, count: number) => `${picked} of ${count} picked`,
-  /** Every slot is filled and an item not yet picked is open: choosing it swaps the selected reserve. */
+  /** Every number is filled: a new item is refused until the member removes one. */
   atLimit: (count: number) => `This raid allows ${count} reserve${count === 1 ? '' : 's'}. Remove one to add another.`,
   add: 'Add',
   allowed: (count: number) => `This raid allows ${count} reserve${count === 1 ? '' : 's'} per member.`,

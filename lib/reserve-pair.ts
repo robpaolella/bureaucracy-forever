@@ -129,9 +129,11 @@ export async function membersOverCount(client: Pick<Prisma.TransactionClient, 'r
 }
 
 /** The refusal for lowering the count under saved picks: up to four names, then how many more. */
-export function overCountMessage(over: readonly OverCount[], count: number): string {
+export function overCountMessage(over: readonly OverCount[], count: number, night?: string): string {
   const shown = over.slice(0, 4).map((o) => o.name).join(', ');
   const more = over.length > 4 ? ` and ${over.length - 4} more` : '';
+  // An older pair keeps one set per night, so another night's count is no advice for this one.
+  if (night) return `Can’t lower to ${count} yet on ${night}. These members hold more than ${count} reserves that night: ${shown}${more}. Ask them to remove some first.`;
   const most = Math.max(...over.map((o) => o.picks));
   const holds = over.every((o) => o.picks === most) ? `hold ${most} reserves` : `hold more than ${count}`;
   return `Can’t lower to ${count} yet. These members ${holds}: ${shown}${more}. Ask them to remove ${most - count === 1 ? 'one' : 'some'}, or keep ${most}.`;

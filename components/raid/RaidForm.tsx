@@ -403,7 +403,7 @@ export function RaidForm({ initial, templates, templateLocked = false, lootOn = 
         <ReserveCountField value={input.reserveCount ?? DEFAULT_RESERVE_COUNT} onChange={(n) => set('reserveCount', n)} raisedFrom={raidId ? initial.reserveCount : undefined}
           badge={reservesPair === 'shared' ? RESERVE_COUNT.badgeShared : reservesPair === 'older' ? RESERVE_COUNT.badgeOlder : undefined}
           help={[reservesPair === 'shared' ? RESERVE_COUNT.helpShared : reservesPair === 'older' ? RESERVE_COUNT.helpOlder : followUp ? RESERVE_COUNT.helpFollowUp : RESERVE_COUNT.help,
-            raidId && reserveHolds && reserveHolds.length > 0 && initial.reserveCount !== undefined ? RESERVE_COUNT.holds(reserveHolds.length, reserveHolds.filter((n) => n >= initial.reserveCount!).length, initial.reserveCount) : null].filter(Boolean).join(' ')} />
+            raidId && reservesPair !== 'older' && reserveHolds && reserveHolds.length > 0 && initial.reserveCount !== undefined ? RESERVE_COUNT.holds(reserveHolds.length, reserveHolds.filter((n) => n >= initial.reserveCount!).length, initial.reserveCount) : null].filter(Boolean).join(' ')} />
       )}
       {lootOn && reservesPair === 'older' && <p className="text-small text-warn">{RESERVE_COUNT.olderNotice}</p>}
 

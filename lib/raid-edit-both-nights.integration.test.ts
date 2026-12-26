@@ -236,6 +236,10 @@ describe.skipIf(process.env.RAID_EDIT_BOTH_NIGHTS_INTEGRATION !== '1')('linked r
       await picks('a-follow', 3, 320);
       const res = await patch({ reserveCount: 2, scope: 'both' });
       expect(res.status).toBe(409);
+      // Names the night that blocks it and does not advise keeping one night's count for both.
+      const error: string = (await res.json()).error;
+      expect(error).toMatch(/^Can’t lower to 2 yet on [A-Z][a-z]+day, [A-Z][a-z]{2} \d+\. These members hold more than 2 reserves that night: /);
+      expect(error).not.toContain('keep');
       expect((await db.raid.findMany({ select: { reserveCount: true } })).map((r) => r.reserveCount)).toEqual([3, 3]);
     });
     it('a shared pair edit on a cancelled night is refused and writes no pair setting', async () => {
