@@ -275,11 +275,14 @@ describe.skipIf(process.env.RAID_EDIT_BOTH_NIGHTS_INTEGRATION !== '1')('linked r
       const tick = db.$transaction(async (tx) => {
         await lockRaidSlots(tx, 'solo');
         editing = PATCH(new Request('http://localhost', { method: 'PATCH', body: JSON.stringify({ ...form, date: '2099-07-07', reserveCount: 3 }) }), { params: Promise.resolve({ id: 'solo' }) });
-        for (let i = 0; i < 200; i++) {
-          const { rows } = await pool.query(`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`);
-          if (rows[0].n >= 1) break;
-          await new Promise((r) => setTimeout(r, 25));
+        // The edit must be queued behind this transaction's slot lock before the tick writes the row; a timeout fails the test.
+        const [{ pid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+        let blocked = 0;
+        for (let i = 0; i < 200 && blocked < 1; i++) {
+          blocked = (await pool.query(`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND $1 = ANY(pg_blocking_pids(pid))`, [pid])).rows[0].n;
+          if (blocked < 1) await new Promise((r) => setTimeout(r, 25));
         }
+        expect(blocked).toBeGreaterThanOrEqual(1);
         await tx.raid.update({ where: { id: 'solo' }, data: { postedAt: new Date() } });
       }, { timeout: 20_000 });
       await tick;

@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Pool } from 'pg';
 import { startTestDatabase } from '@/lib/test-db';
 import { PrismaPg } from '@prisma/adapter-pg';
@@ -310,23 +310,43 @@ describe.skipIf(process.env.RESERVE_PAIR_INTEGRATION !== '1')('per-raid reserve 
   });
 
   // The tier lock orders a save and the handoff; each order is pinned by holding the lock from an outside transaction.
-  // Resolves once `n` sessions are blocked on a lock, so a test releases its outside lock only when the contention it names exists.
-  const lockWaiters = async (n: number) => {
-    for (let i = 0; i < 200; i++) {
-      const { rows } = await pool.query(`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`);
+  // Resolves once `n` sessions are blocked by the transaction holding `holder`'s backend, and fails if they never are, so a test
+  // releases its outside lock only when the contention it names exists.
+  const lockWaiters = async (n: number, holder: number) => {
+    for (let i = 0; i < 120; i++) {
+      // A second request queues behind the first, so waiters are counted through the chain of blockers back to the holder.
+      const { rows } = await pool.query(`WITH RECURSIVE chain(pid) AS (
+          SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND $1 = ANY(pg_blocking_pids(pid))
+          UNION SELECT a.pid FROM pg_stat_activity a JOIN chain c ON c.pid = ANY(pg_blocking_pids(a.pid)) WHERE a.datname = current_database())
+        SELECT count(*)::int AS n FROM chain`, [holder]);
       if (rows[0].n >= n) return;
       await new Promise((r) => setTimeout(r, 25));
     }
-    throw new Error(`Fewer than ${n} sessions waited on a lock.`);
+    throw new Error(`Fewer than ${n} sessions waited on backend ${holder}.`);
   };
+  // Holds and requests still open when a test ends, released and drained even if an assertion threw.
+  const openHolds: Array<() => Promise<unknown>> = [];
+  const pendingRequests: Promise<unknown>[] = [];
+  const track = <T,>(request: Promise<T>) => { pendingRequests.push(request); return request; };
+  afterEach(async () => {
+    for (const release of openHolds.splice(0)) await release();
+    await Promise.allSettled(pendingRequests.splice(0));
+  });
   const holdTier = async () => {
     let release!: () => void;
     const held = new Promise<void>((r) => { release = r; });
-    let locked!: () => void;
-    const ready = new Promise<void>((r) => { locked = r; });
-    const tx = db.$transaction(async (t) => { await lockReserveTier(t, 'tier'); locked(); await held; }, { timeout: 30_000 });
-    await ready;
-    return { release, done: tx };
+    let locked!: (pid: number) => void;
+    const ready = new Promise<number>((r) => { locked = r; });
+    const tx = db.$transaction(async (t) => {
+      await lockReserveTier(t, 'tier');
+      const [{ pid }] = await t.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+      locked(pid);
+      await held;
+    }, { timeout: 30_000 });
+    const pid = await ready;
+    const done = tx.then(() => undefined);
+    openHolds.push(async () => { release(); await done.catch(() => undefined); });
+    return { release, done, pid };
   };
 
   it('save first, then delete the first night: the save moves to the surviving night with the other picks', async () => {
@@ -336,11 +356,11 @@ describe.skipIf(process.env.RESERVE_PAIR_INTEGRATION !== '1')('per-raid reserve 
     await put('night1', { characterId: 'bo-main', picks: [4] });
     as('ana');
     const hold = await holdTier();
-    const saving = put('night1', { characterId: 'ana-main', picks: [5, 6] });
-    await lockWaiters(1);
+    const saving = track(put('night1', { characterId: 'ana-main', picks: [5, 6] }));
+    await lockWaiters(1, hold.pid);
     as('officer');
-    const deleting = DELETE(new Request('http://localhost', { method: 'DELETE' }), ctx('night1'));
-    await lockWaiters(2);
+    const deleting = track(DELETE(new Request('http://localhost', { method: 'DELETE' }), ctx('night1')));
+    await lockWaiters(2, hold.pid);
     hold.release(); await hold.done;
     const saved = await saving;
     expect(saved.status).toBe(200);
@@ -364,11 +384,11 @@ describe.skipIf(process.env.RESERVE_PAIR_INTEGRATION !== '1')('per-raid reserve 
     await put('night1', { characterId: 'bo-main', picks: [4] });
     as('officer');
     const hold = await holdTier();
-    const deleting = DELETE(new Request('http://localhost', { method: 'DELETE' }), ctx('night1'));
-    await lockWaiters(1);
+    const deleting = track(DELETE(new Request('http://localhost', { method: 'DELETE' }), ctx('night1')));
+    await lockWaiters(1, hold.pid);
     as('ana');
-    const saving = put('night1', { characterId: 'ana-main', picks: [5, 6] });
-    await lockWaiters(2);
+    const saving = track(put('night1', { characterId: 'ana-main', picks: [5, 6] }));
+    await lockWaiters(2, hold.pid);
     hold.release(); await hold.done;
     expect((await deleting).status).toBe(200);
     expect((await saving).status).toBe(404);
@@ -399,17 +419,18 @@ describe.skipIf(process.env.RESERVE_PAIR_INTEGRATION !== '1')('per-raid reserve 
 
   it('a count edit that waited on the tier lock judges the count another edit set meanwhile, not the one it first read', async () => {
     await seed({ count: 2 });
-    let locked!: () => void;
-    const ready = new Promise<void>((r) => { locked = r; });
+    let locked!: (pid: number) => void;
+    const ready = new Promise<number>((r) => { locked = r; });
     const other = db.$transaction(async (tx) => {
       await lockReserveTier(tx, 'tier');
-      locked();
-      await lockWaiters(1);
+      const [{ pid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+      locked(pid);
+      await lockWaiters(1, pid);
       await tx.raid.updateMany({ data: { reserveCount: 5 } });
       await tx.reserve.createMany({ data: [1, 2, 3, 4].map((itemId, i) => ({ raidId: 'night1', userId: 'ana', characterId: 'ana-main', itemId, kind: (['HR', 'SR', 'SLOT_3', 'SLOT_4'] as const)[i] })) });
     }, { timeout: 20_000 });
     await ready;
-    const waiting = setReserveSettings('night1', { count: 3 });
+    const waiting = track(setReserveSettings('night1', { count: 3 }));
     await other;
     const result = await waiting;
     expect(result).toMatchObject({ ok: false, status: 409 });
@@ -438,6 +459,12 @@ describe.skipIf(process.env.RESERVE_PAIR_INTEGRATION !== '1')('per-raid reserve 
     const window = (await (await get('night2')).json()) as ReserveWindowData;
     expect(window.targets.find((t) => t.self)?.current).toMatchObject({ characterId: 'ana-alt', savedCharacterId: 'ana-main', slots: [null, 3, null] });
     expect((await put('night2', { characterId: 'ana-alt', picks: [3], slots: [1] })).status).toBe(200);
+    expect(await db.reserve.findMany({ where: { raidId: 'night1', userId: 'ana' }, select: { characterId: true, itemId: true, kind: true } })).toEqual([{ characterId: 'ana-main', itemId: 3, kind: 'SR' }]);
+    // The compact form keeps the stored number; an explicit move to Reserve 1 is refused and leaves the row alone.
+    expect((await put('night2', { characterId: 'ana-alt', picks: [3] })).status).toBe(200);
+    const moved = await put('night2', { characterId: 'ana-alt', picks: [3], slots: [0] });
+    expect(moved.status).toBe(409);
+    expect(((await moved.json()) as { error: string }).error).toBe('A blocked item can stay only in the reserve it was saved in.');
     expect(await db.reserve.findMany({ where: { raidId: 'night1', userId: 'ana' }, select: { characterId: true, itemId: true, kind: true } })).toEqual([{ characterId: 'ana-main', itemId: 3, kind: 'SR' }]);
     expect((await put('night2', { characterId: 'ana-alt', picks: [3, 1], slots: [1, 0] })).status).toBe(200);
     expect((await db.reserve.findMany({ where: { raidId: 'night1', userId: 'ana' }, select: { characterId: true, itemId: true, kind: true }, orderBy: { kind: 'asc' } })))
@@ -508,8 +535,10 @@ describe.skipIf(process.env.RESERVE_PAIR_INTEGRATION !== '1')('per-raid reserve 
     expect(await awards()).toEqual([['aw-pair-one1', 1, true], [`site-${manual.id}`, 2, true]]);
     expect((await loadCatchup('night1'))?.awards.map((a) => a.voided)).toEqual([true, true]);
     // The stray void stays on night two alone; the right-night void moves nothing onto it.
-    expect((await loadCatchup('night2'))?.awards).toEqual([]);
-    expect((await loadCatchup('night1'))?.voids).toEqual([]);
+    const [afterOne, afterTwo] = [await loadCatchup('night1'), await loadCatchup('night2')];
+    expect(afterTwo?.awards).toEqual([]);
+    expect(afterTwo?.voids.map((v) => v.key)).toEqual([`site-${manual.id}`]);
+    expect(afterOne?.voids).toEqual([]);
     const { raidAwards, hrAwards } = await loadLootLogContext('night2');
     const holders = (await loadActiveReserves('night2')).map((r) => ({ userId: r.userId, characterId: r.characterId, itemId: r.itemId, kind: r.kind }));
     expect(resolveDrop(1, holders, raidAwards, hrAwards)).toMatchObject({ mode: 'RESERVE', contenders: [{ userId: 'ana', itemId: 1 }] });

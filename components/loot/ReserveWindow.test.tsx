@@ -73,6 +73,28 @@ describe('ReserveWindow character choice', () => {
     await render(data, false); await render(data); await click('Pick blade'); await save();
     expect(body(1)).toMatchObject({ characterId: 'alt', picks: [1, 7], slots: [0, 1] });
   });
+  describe('previewing a character with a blocked pick saved under another', () => {
+    const blocked = () => {
+      const data = fixture(); data.table.blocked = [7];
+      data.targets[0].characters.push({ id: 'third', name: 'Duplicate', wowClass: 'rogue', isMain: false });
+      data.targets[0].current = { characterId: 'alt', savedCharacterId: 'main', picks: [7], slots: [null, 7] };
+      return data;
+    };
+    it('restores the pick when the member returns to the character brought tonight, so an unchanged save still sends it', async () => {
+      await render(blocked()); await choose('third'); await choose('alt'); fetcher.mockResolvedValue(response()); await save();
+      expect(body(0)).toMatchObject({ characterId: 'alt', picks: [7], slots: [1] });
+    });
+    it('sends no pick for a character actually switched to, and the saved character gets it back', async () => {
+      await render(blocked()); await choose('third'); fetcher.mockResolvedValue(response()); await save();
+      expect(body(0)).toMatchObject({ characterId: 'third', picks: [] });
+      await render(blocked(), false); await render(blocked()); expect(select().value).toBe('alt'); await choose('main'); expect(select().value).toBe('main'); await save();
+      expect(body(2)).toMatchObject({ characterId: 'main', picks: [7], slots: [1] });
+    });
+    it('does not bring back a pick the member emptied on purpose', async () => {
+      await render(blocked()); await click('Clear second'); await choose('third'); await choose('alt'); fetcher.mockResolvedValue(response()); await save();
+      expect(body(0)).toMatchObject({ characterId: 'alt', picks: [] });
+    });
+  });
   it('clears first, then switches, forwarding the officer target to both routes', async () => {
     const data = fixture(); data.targets[0].self = false; await render(data); await choose('alt'); await click('Clear first'); await click('Clear second');
     fetcher.mockResolvedValue(response()); await save();

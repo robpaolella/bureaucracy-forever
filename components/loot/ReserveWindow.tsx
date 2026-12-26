@@ -34,7 +34,7 @@ type Props = {
 /** A character change the server won't make without the member's go-ahead: the warning, and what Keep and Confirm do. */
 type GiveUpAsk = { text: string; onKeep: () => void; onConfirm: () => void };
 
-type Draft = { userId: string; characterId: string; /** One entry per slot. */ picks: (number | null)[] };
+type Draft = { userId: string; characterId: string; /** One entry per slot. */ picks: (number | null)[]; /** Slots the member emptied on purpose; a character preview never refills them. */ emptied: number[] };
 
 function draftFor(targets: ReserveTargetRow[], count: number, userId?: string): Draft | null {
   const t = targets.find((x) => x.userId === userId) ?? targets.find((x) => x.self) ?? targets[0];
@@ -42,7 +42,7 @@ function draftFor(targets: ReserveTargetRow[], count: number, userId?: string): 
   const main = t.characters.find((c) => c.isMain) ?? t.characters[0];
   const characterId = t.current.characterId ?? main.id;
   // Saved picks stay in the draft whichever character is brought tonight; only an actual switch drops a blocked one (chooseCharacter).
-  return { userId: t.userId, characterId, picks: Array.from({ length: count }, (_, i) => t.current.slots[i] ?? null) };
+  return { userId: t.userId, characterId, picks: Array.from({ length: count }, (_, i) => t.current.slots[i] ?? null), emptied: [] };
 }
 
 const LABEL = 'text-xs font-semibold uppercase tracking-[0.08em] text-fg-2';
@@ -180,9 +180,12 @@ export function ReserveWindow({ open, onClose, raid, data, targetId, confirm, no
   function chooseCharacter(characterId: string) {
     if (!draft || !target) return;
     // Neither reserve may select an item this character already won through HR or SR,
-    // and a pick on a blocked item is kept only for the character it was saved with.
-    const rules = { won: target.blockedHr[characterId] ?? [], blocked: table.blocked, saved: { characterId: target.current.savedCharacterId, picks: target.current.slots } };
-    setDraft({ ...draft, characterId, picks: draft.picks.map((pick, slot) => draftPickFor(slot, pick, characterId, rules)) });
+    // and a pick on a blocked item is kept only for the character it was saved with. Previewing is not switching:
+    // the character brought tonight keeps it too, since saving as that character commits no switch.
+    const brought = draftFor(targets, count, target.userId)!.characterId;
+    const saved = { characterId: characterId === brought ? characterId : target.current.savedCharacterId, picks: target.current.slots };
+    const rules = { won: target.blockedHr[characterId] ?? [], blocked: table.blocked, saved };
+    setDraft({ ...draft, characterId, picks: draft.picks.map((pick, slot) => (pick === null && draft.emptied.includes(slot) ? null : draftPickFor(slot, pick, characterId, rules))) });
   }
 
   return (
@@ -239,7 +242,7 @@ export function ReserveWindow({ open, onClose, raid, data, targetId, confirm, no
             mark={{ userId: target.userId, label: target.self ? RESERVES.yours : RESERVES.editing }}
             won={new Set(target.blockedHr[draft.characterId] ?? [])} picks={draft.picks}
             forName={target.self ? null : target.name}
-            onChange={(slot, itemId) => setDraft({ ...draft, picks: draft.picks.map((p, i) => (i === slot ? itemId : p)) })} />
+            onChange={(slot, itemId) => setDraft({ ...draft, picks: draft.picks.map((p, i) => (i === slot ? itemId : p)), emptied: itemId === null ? [...draft.emptied, slot] : draft.emptied.filter((n) => n !== slot) })} />
           </fieldset>
         </form>
       )}
