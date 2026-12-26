@@ -597,6 +597,29 @@ describe.skipIf(process.env.RESERVE_PAIR_INTEGRATION !== '1')('per-raid reserve 
     expect((await loadActiveReserves('night2')).map((r) => r.characterName)).toEqual(['ana Alt', 'ana Alt']);
   });
 
+  it('a single night rebinds an unchanged pick to the character brought now, as the same row: after the other night is deleted, and in an older pair', async () => {
+    await seed();
+    await db.signup.update({ where: { raidId_userId: { raidId: 'night1', userId: 'ana' } }, data: { characterId: 'ana-alt' } });
+    expect((await put('night1', { characterId: 'ana-alt', picks: [1, 2], slots: [0, 1] })).status).toBe(200);
+    const kept = await db.reserve.findMany({ where: { raidId: 'night1', userId: 'ana' }, orderBy: { kind: 'asc' } });
+    // The alt's night is deleted; the pick moves to the main's night, which is now alone.
+    as('officer');
+    expect((await DELETE(new Request('http://localhost', { method: 'DELETE' }), ctx('night1'))).status).toBe(200);
+    as('ana');
+    const handed = await db.reserve.findMany({ where: { raidId: 'night2', userId: 'ana' }, orderBy: { kind: 'asc' } });
+    expect((await put('night2', { characterId: 'ana-main', picks: [1, 2], slots: [0, 1] })).status).toBe(200);
+    const survivors = await db.reserve.findMany({ where: { raidId: 'night2', userId: 'ana' }, orderBy: { kind: 'asc' } });
+    expect(survivors.map(({ characterId, itemId }) => ({ characterId, itemId }))).toEqual([{ characterId: 'ana-main', itemId: 1 }, { characterId: 'ana-main', itemId: 2 }]);
+    expect(survivors.map((r) => r.id)).toEqual(kept.map((r) => r.id));
+    expect(survivors.map((r) => r.updatedAt)).toEqual(handed.map((r) => r.updatedAt));
+
+    await seed({ shared: false });
+    await db.reserve.create({ data: { raidId: 'night1', userId: 'ana', characterId: 'ana-alt', itemId: 4, kind: 'HR', setById: 'officer' } });
+    const older = await db.reserve.findFirstOrThrow({ where: { raidId: 'night1', userId: 'ana' } });
+    expect((await put('night1', { characterId: 'ana-main', picks: [4], slots: [0] })).status).toBe(200);
+    expect(await db.reserve.findFirstOrThrow({ where: { raidId: 'night1', userId: 'ana' } })).toEqual({ ...older, characterId: 'ana-main' });
+  });
+
   it('two picks saved past a lowered count show in their stored order on both nights, save unchanged, and a stale removal writes nothing', async () => {
     await seed({ count: 5 });
     await db.lootReserveSetting.createMany({ data: [{ templateId: 'tier', itemId: 3, blocked: true }, { templateId: 'tier', itemId: 1, blocked: true }] });

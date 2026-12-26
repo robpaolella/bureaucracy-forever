@@ -49,7 +49,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
  * PUT /api/raids/[id]/reserves — set (or, with no picks, clear) a member's equal reserves for this
  * raid, up to its count. On a shared pair the picks are the pair's, stored on its first night
  * (lib/reserve-pair.ts), so a save from either night's page writes the same rows. Body
- * `{ characterId, picks: number[], slots?: number[], forUserId?, confirm? }` (`slots` is the optional zero-based Reserve number of each pick, same length, distinct and under the raid's count, so a pick chosen as Reserve 2 stays Reserve 2; without it picks fill the lowest free numbers; `hr` and `sr`, two item ids or null,
+ * `{ characterId, picks: number[], slots?: number[], forUserId?, confirm? }` (`slots` is the optional zero-based Reserve number of each pick, same length, distinct and under the raid's count, so a pick chosen as Reserve 2 stays Reserve 2; without it a pick already held keeps the number it is shown under and new picks fill the lowest free numbers; `hr` and `sr`, two item ids or null,
  * still work as a two-item list). `{ characterId, remove: [{ slot, itemId }], forUserId? }` instead of picks deletes only the row holding that item under that zero-based Reserve number as shown now (a pick saved past a lowered count is shown in a free number), and never deletes another row or a newer item in that number; a click that matches nothing writes nothing, and a successful one may only pin a surviving displaced pick to its shown number by updating its stored kind; a member's own switch that gives up their slot is refused with 409 `{ error: <warning>, needsConfirm: true }` until `confirm: true` (SYNC-SPEC §7, Go-ahead); `forUserId` is an
  * officer setting someone else's, which also works after the reserve lock
  * (lib/loot-rules.ts decideReserve). The unique indexes on Reserve back the rules up. A raid with
@@ -168,8 +168,10 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
       const kept = existing.filter((r) => (!switchedNow || r.characterId === characterId) && wantPicks.includes(r.itemId)
         && (slotOf.get(r.itemId) === undefined || slotOf.get(r.itemId) === shownKind(r)));
       await tx.reserve.deleteMany({ where: { raidId: pair.homeId, userId: target.id, ...(kept.length ? { id: { notIn: kept.map((r) => r.id) } } : {}) } });
-      // A kept pick saved past a lowered count moves, as the same row, to the number it was shown under, so reopening shows it where it was saved; a row saved under the other night's character stays under it, as a blocked one must.
-      for (const k of kept) if (k.kind !== shownKind(k)) await tx.reserve.update({ where: { id: k.id }, data: { kind: shownKind(k), updatedAt: k.updatedAt } });
+      // A kept pick saved past a lowered count moves, as the same row, to the number it was shown under, so reopening shows it where it was saved.
+      // Rows are rebound to the character brought now unless they are the pair's (one set for two nights, each night counting it for its own character) or blocked (they stay with the character that saved them); a single night's row left on a character that is gone from it would use that character's win limit.
+      const rebind = (k: { itemId: number; characterId: string }) => !pair.shared && !blocked.has(k.itemId) && k.characterId !== characterId;
+      for (const k of kept) if (k.kind !== shownKind(k) || rebind(k)) await tx.reserve.update({ where: { id: k.id }, data: { kind: shownKind(k), ...(rebind(k) && { characterId }), updatedAt: k.updatedAt } });
       const fresh = wantPicks.filter((id) => !kept.some((k) => k.itemId === id));
       // A pick moved to another character keeps its old number when that is still free, the rest take the lowest free ones.
       const taken = kept.map(shownKind);
