@@ -645,6 +645,9 @@ describe.skipIf(process.env.RESERVE_PAIR_INTEGRATION !== '1')('per-raid reserve 
     await db.signup.update({ where: { raidId_userId: { raidId: 'night2', userId: 'ana' } }, data: { characterId: 'ana-alt' } });
     expect((await put('night2', { characterId: 'ana-alt', picks: [1, 2], slots: [0, 1] })).status).toBe(200);
     await db.lootReserveSetting.create({ data: { templateId: 'tier', itemId: 2, blocked: true } });
+    as('bo');
+    expect((await put('night1', { characterId: 'bo-main', picks: [4] })).status).toBe(200);
+    const boBefore = await db.reserve.findMany({ where: { userId: 'bo' }, orderBy: { id: 'asc' } });
     const before = await db.reserve.findMany({ where: { userId: 'ana' }, orderBy: { itemId: 'asc' } });
     expect(before.map((r) => [r.raidId, r.characterId])).toEqual([['night1', 'ana-alt'], ['night1', 'ana-alt']]);
     as('officer');
@@ -652,9 +655,27 @@ describe.skipIf(process.env.RESERVE_PAIR_INTEGRATION !== '1')('per-raid reserve 
     const after = await db.reserve.findMany({ where: { userId: 'ana' }, orderBy: { itemId: 'asc' } });
     expect(after.map((r) => r.id)).toEqual(before.map((r) => r.id));
     expect(after.map((r) => [r.raidId, r.characterId])).toEqual([['night1', 'ana-main'], ['night1', 'ana-main']]);
-    expect((await loadActiveReserves('night1')).map((r) => r.characterName)).toEqual(['ana Main', 'ana Main']);
+    expect((await loadActiveReserves('night1')).map((r) => r.characterName)).toEqual(['ana Main', 'ana Main', 'bo Main']);
+    // A holder whose picks were already on the first night under the right character is not rewritten.
+    expect(await db.reserve.findMany({ where: { userId: 'bo' }, orderBy: { id: 'asc' } })).toEqual(boBefore);
     expect((await removeCharacter('ana', 'ana-alt')).status).toBe(200);
     expect(await db.reserve.count({ where: { raidId: 'night1', userId: 'ana' } })).toBe(2);
+  });
+
+  // Both deletions are queued on the tier lock; the one that runs second reads the pair after the first and must not hand picks to a night that is gone.
+  it.each([['follow-up first', 'night2', 'night1'], ['first night first', 'night1', 'night2']])('both nights deleted together, %s: both succeed with no false recorded-loot refusal', async (_name, firstId, secondId) => {
+    await seed();
+    expect((await put('night1', { characterId: 'ana-main', picks: [1, 2] })).status).toBe(200);
+    as('officer');
+    const hold = await holdTier();
+    const first = track(DELETE(new Request('http://localhost', { method: 'DELETE' }), ctx(firstId)));
+    await lockWaiters(1, hold.pid);
+    const second = track(DELETE(new Request('http://localhost', { method: 'DELETE' }), ctx(secondId)));
+    await lockWaiters(2, hold.pid);
+    hold.release(); await hold.done;
+    expect((await first).status).toBe(200);
+    expect((await second).status).toBe(200);
+    expect(await db.raid.count({ where: { id: { in: ['night1', 'night2'] } } })).toBe(0);
   });
 
   it('a character removed while the first night is being deleted does not fail the handoff: the picks go to the main', async () => {

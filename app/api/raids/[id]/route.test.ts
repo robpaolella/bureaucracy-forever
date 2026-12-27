@@ -8,15 +8,17 @@ const mocks = vi.hoisted(() => ({
   lootCount: vi.fn(),
   deleteRaid: vi.fn(),
   followUp: vi.fn(),
+  loadPair: vi.fn(),
   moveReserves: vi.fn(),
   pickRows: vi.fn(),
   enqueue: vi.fn(),
 }));
 
 vi.mock('@/lib/session', () => ({ getSession: async () => mocks.session }));
+vi.mock('@/lib/reserve-pair', () => ({ loadPair: mocks.loadPair }));
 vi.mock('@/lib/outbox', () => ({ enqueue: mocks.enqueue }));
 vi.mock('@/lib/db', () => {
-  const tx = { raidSeries: { findUnique: vi.fn(), update: vi.fn() }, outboxJob: { updateMany: vi.fn() }, reserve: { updateMany: mocks.moveReserves }, signup: { findMany: vi.fn().mockResolvedValue([]) }, $queryRaw: mocks.pickRows, raid: { delete: mocks.deleteRaid, findUnique: mocks.findUnique, findFirst: mocks.followUp } };
+  const tx = { raidSeries: { findUnique: vi.fn(), update: vi.fn() }, outboxJob: { updateMany: vi.fn() }, reserve: { updateMany: mocks.moveReserves }, signup: { findMany: vi.fn().mockResolvedValue([]) }, $queryRaw: mocks.pickRows, raid: { delete: mocks.deleteRaid, findUnique: mocks.findUnique, count: mocks.followUp } };
   return {
     db: {
       user: { findUnique: mocks.rank },
@@ -38,7 +40,8 @@ describe('DELETE /api/raids/[id]', () => {
     mocks.findUnique.mockReset().mockResolvedValue(RAID);
     mocks.lootCount.mockReset().mockResolvedValue(0);
     mocks.deleteRaid.mockReset().mockResolvedValue(RAID);
-    mocks.followUp.mockReset().mockResolvedValue(null);
+    mocks.followUp.mockReset().mockResolvedValue(0);
+    mocks.loadPair.mockReset().mockResolvedValue(null);
     mocks.moveReserves.mockReset();
     mocks.pickRows.mockReset().mockResolvedValue([]);
     mocks.enqueue.mockReset();
@@ -53,10 +56,11 @@ describe('DELETE /api/raids/[id]', () => {
 
   // A shared pair keeps its picks on the first night; deleting that night must hand them over, not drop them.
   it('hands a deleted first night\'s picks to its follow-up before deleting it', async () => {
-    mocks.followUp.mockResolvedValue({ id: 'r2' });
+    mocks.followUp.mockResolvedValue(1);
+    mocks.loadPair.mockResolvedValue({ shared: true, homeId: 'r1', nights: [{ id: 'r1' }, { id: 'r2' }] });
     mocks.pickRows.mockResolvedValueOnce([{ id: 'p1', userId: 'u1', characterId: 'c1' }]);
     expect((await call()).status).toBe(200);
-    expect(mocks.followUp).toHaveBeenCalledWith({ where: { firstNightId: 'r1', sharedReserves: true }, select: { id: true } });
+    expect(mocks.loadPair).toHaveBeenCalledWith('r1', expect.anything());
     expect(mocks.moveReserves).toHaveBeenCalledWith({ where: { id: { in: ['p1'] } }, data: { raidId: 'r2' } });
     expect(mocks.moveReserves.mock.invocationCallOrder[0]).toBeLessThan(mocks.deleteRaid.mock.invocationCallOrder[0]);
   });

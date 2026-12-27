@@ -2,6 +2,7 @@ import { after, NextResponse } from 'next/server';
 import { Prisma } from '@/lib/generated/prisma/client';
 import { applySeriesCore, coreCandidates, coreListError, editCoreList, lockCoreRaids, overlapWarnings, overWarnings, sameCoreList, seriesRaidsAfter, type CoreCandidate, type CoreWarning } from '@/lib/core-list';
 import { checkReserveSettings, writeReserveSettings, lockReserveTier, type ReserveSettingsResult } from '@/lib/loot-blocks';
+import { loadPair } from '@/lib/reserve-pair';
 import { enqueue } from '@/lib/outbox';
 import { queueLinkedPostUpdate } from '@/lib/raid-link-outbox';
 import { queueClosingPost } from '@/lib/officer-thread';
@@ -220,11 +221,13 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
       await tx.outboxJob.updateMany({ where: { status: 'PENDING', type: { startsWith: 'raid.' }, payload: { path: ['raidId'], equals: raid.id } }, data: { status: 'DONE', lastError: 'raid deleted' } });
       // A shared pair keeps its picks on the first night. Deleting that night hands them to the follow-up in the same transaction, so nobody loses a reserve.
       // Deleting the follow-up leaves them on the first night, which is alone from then on and counts them for the character brought to it.
-      // Under the reserve lock, so a save in flight commits to the old home before the handoff or waits and lands on the new one.
-      const follower = await tx.raid.findFirst({ where: { firstNightId: raid.id, sharedReserves: true }, select: { id: true } });
-      const next = follower ?? (raid.firstNightId && raid.sharedReserves ? { id: raid.firstNightId } : null);
-      const homeId = follower ? raid.id : raid.firstNightId;
-      if (next && raid.templateId) await lockReserveTier(tx, raid.templateId);
+      // The pair is read under the reserve lock: a request queued behind the other night's deletion sees it gone and hands nothing to a vanished night.
+      const linked = !!raid.firstNightId || (await tx.raid.count({ where: { firstNightId: raid.id } })) > 0;
+      if (linked && raid.templateId) await lockReserveTier(tx, raid.templateId);
+      const pair = linked ? await loadPair(raid.id, tx) : null;
+      const next = pair?.shared ? pair.nights.find((n) => n.id !== raid.id) ?? null : null;
+      const homeId = pair?.homeId ?? raid.id;
+      const deletingFirst = homeId === raid.id;
       if (next) {
         // The link is gone after the delete, so each pick is its own night's: it moves as the same row and names the character brought to the surviving night now, a blocked pick included, since the loot log and win limit count it for that character.
         // Locks are taken in the order removeCharacter takes them: the picks first, then the characters. The picks are read after their lock, so a removal that rehomed them first is seen.
@@ -241,8 +244,9 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
           if (!target || target === r.characterId) unchanged.push(r.id);
           else rebinds.set(target, [...(rebinds.get(target) ?? []), r.id]);
         }
-        if (unchanged.length) await tx.reserve.updateMany({ where: { id: { in: unchanged } }, data: { raidId: next.id } });
-        for (const [characterId, ids] of rebinds) await tx.reserve.updateMany({ where: { id: { in: ids } }, data: { raidId: next.id, characterId } });
+        // Picks already on the surviving night and already under the right character are left alone, so their timestamps and the tier lock's hold time stay as they were.
+        if (deletingFirst && unchanged.length) await tx.reserve.updateMany({ where: { id: { in: unchanged } }, data: { raidId: next.id } });
+        for (const [characterId, ids] of rebinds) await tx.reserve.updateMany({ where: { id: { in: ids } }, data: deletingFirst ? { raidId: next.id, characterId } : { characterId } });
       }
       await queueLinkedPostUpdate(tx, raid.id);
       // The ids as deleted, not as first read: an ack that stored one in between is kept.
