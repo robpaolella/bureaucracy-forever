@@ -224,18 +224,22 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
       if (next && raid.templateId) await lockReserveTier(tx, raid.templateId);
       if (next) {
         // The link is gone after the delete, so each pick is its own night's: it moves as the same row and names the character brought to the surviving night now, a blocked pick included, since the loot log and win limit count it for that character.
-        const moved = await tx.reserve.findMany({ where: { raidId: raid.id }, select: { id: true, userId: true, characterId: true } });
+        // Locks are taken in the order removeCharacter takes them: the picks first, then the characters. The picks are read after their lock, so a removal that rehomed them first is seen.
+        const moved = await tx.$queryRaw<{ id: string; userId: string; characterId: string }[]>`SELECT "id", "userId", "characterId" FROM "Reserve" WHERE "raidId" = ${raid.id} ORDER BY "id" FOR UPDATE`;
         const signups = await tx.signup.findMany({ where: { raidId: next.id, userId: { in: [...new Set(moved.map((r) => r.userId))] } }, select: { userId: true, character: { select: { id: true } }, user: { select: { characters: MAIN_CHARACTER } } } });
-        // Candidates in order: the character brought, the main, the one that saved the pick. A key-share lock keeps a character removed in the meantime from failing the write, and one already gone is skipped.
-        const candidates = new Map(signups.map((s) => [s.userId, [characterBrought(s)?.id, s.user.characters[0]?.id]]));
-        const wanted = [...new Set([...candidates.values()].flat().filter((id): id is string => !!id))];
-        const alive = new Set(wanted.length ? (await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "Character" WHERE "id" IN (${Prisma.join(wanted)}) FOR KEY SHARE`).map((c) => c.id) : []);
-        const byTarget = new Map<string, string[]>();
+        const candidates = new Map(signups.map((s) => [s.userId, [characterBrought(s)?.id, s.user.characters[0]?.id].filter((id): id is string => !!id)]));
+        const wanted = [...new Set([...candidates.values()].flat())].sort();
+        // A key-share lock keeps a character from being removed before the write, and one already gone is skipped; a pick with no such character keeps the one it has.
+        const alive = new Set(wanted.length ? (await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "Character" WHERE "id" IN (${Prisma.join(wanted)}) ORDER BY "id" FOR KEY SHARE`).map((c) => c.id) : []);
+        const rebinds = new Map<string, string[]>();
+        const unchanged: string[] = [];
         for (const r of moved) {
-          const target = [...(candidates.get(r.userId) ?? []), r.characterId].find((id) => id && (id === r.characterId || alive.has(id))) ?? r.characterId;
-          byTarget.set(target, [...(byTarget.get(target) ?? []), r.id]);
+          const target = (candidates.get(r.userId) ?? []).find((id) => alive.has(id));
+          if (!target || target === r.characterId) unchanged.push(r.id);
+          else rebinds.set(target, [...(rebinds.get(target) ?? []), r.id]);
         }
-        for (const [characterId, ids] of byTarget) await tx.reserve.updateMany({ where: { id: { in: ids } }, data: { raidId: next.id, characterId } });
+        if (unchanged.length) await tx.reserve.updateMany({ where: { id: { in: unchanged } }, data: { raidId: next.id } });
+        for (const [characterId, ids] of rebinds) await tx.reserve.updateMany({ where: { id: { in: ids } }, data: { raidId: next.id, characterId } });
       }
       await queueLinkedPostUpdate(tx, raid.id);
       // The ids as deleted, not as first read: an ack that stored one in between is kept.

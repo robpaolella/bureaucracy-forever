@@ -667,6 +667,50 @@ describe.skipIf(process.env.RESERVE_PAIR_INTEGRATION !== '1')('per-raid reserve 
     expect(handed.map(({ itemId, characterId }) => ({ itemId, characterId }))).toEqual([{ itemId: 1, characterId: 'ana-main' }, { itemId: 2, characterId: 'ana-main' }]);
   });
 
+  // The alt both saved the picks and is brought to night two. removeCharacter locks the picks, then the character; the handoff takes them in that order, so neither request can deadlock the other.
+  describe.each([['removal first', true], ['delete first', false]])('the alt that saved the picks is removed while night one is deleted: %s', (_name, removalFirst) => {
+    it('both succeed, with no failed write', async () => {
+      await seed();
+      await db.signup.updateMany({ where: { userId: 'ana' }, data: { characterId: 'ana-alt' } });
+      expect((await put('night1', { characterId: 'ana-alt', picks: [1, 2], slots: [0, 1] })).status).toBe(200);
+      const ids = (await db.reserve.findMany({ where: { userId: 'ana' }, orderBy: { itemId: 'asc' } })).map((r) => r.id);
+      const hold = await (async () => {
+        let release!: () => void;
+        const held = new Promise<void>((r) => { release = r; });
+        let locked!: (pid: number) => void;
+        const ready = new Promise<number>((r) => { locked = r; });
+        const tx = db.$transaction(async (t) => {
+          await t.$queryRaw`SELECT "id" FROM "Reserve" WHERE "userId" = 'ana' FOR UPDATE`;
+          const [{ pid }] = await t.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+          locked(pid);
+          await held;
+        }, { timeout: 30_000 });
+        const pid = await ready;
+        openHolds.push(async () => { release(); await tx.catch(() => undefined); });
+        return { release, done: tx, pid };
+      })();
+      const remove = () => track(removeCharacter('ana', 'ana-alt'));
+      as('officer');
+      const del = () => track(DELETE(new Request('http://localhost', { method: 'DELETE' }), ctx('night1')));
+      const first = removalFirst ? remove() : del();
+      await lockWaiters(1, hold.pid);
+      const second = removalFirst ? del() : remove();
+      await lockWaiters(2, hold.pid);
+      hold.release(); await hold.done;
+      const [removed, deleted] = removalFirst ? [await first, await second] : [await second, await first];
+      expect((removed as { status: number }).status).toBe(200);
+      expect((deleted as Response).status).toBe(200);
+      const after = await db.reserve.findMany({ where: { raidId: 'night2', userId: 'ana' }, orderBy: { itemId: 'asc' } });
+      // Removal first rehomes the picks to the main before the handoff reads them; a removal after the handoff finds a single night, whose picks go with the character.
+      if (removalFirst) {
+        expect(after.map((r) => r.id)).toEqual(ids);
+        expect(after.map((r) => r.characterId)).toEqual(['ana-main', 'ana-main']);
+      } else {
+        expect(after).toEqual([]);
+      }
+    });
+  });
+
   it('two picks saved past a lowered count show in their stored order on both nights, save unchanged, and a stale removal writes nothing', async () => {
     await seed({ count: 5 });
     await db.lootReserveSetting.createMany({ data: [{ templateId: 'tier', itemId: 3, blocked: true }, { templateId: 'tier', itemId: 1, blocked: true }] });
