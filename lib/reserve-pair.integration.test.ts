@@ -640,6 +640,23 @@ describe.skipIf(process.env.RESERVE_PAIR_INTEGRATION !== '1')('per-raid reserve 
     expect(await db.reserve.count({ where: { raidId: 'night2', userId: 'ana' } })).toBe(2);
   });
 
+  it('deleting the follow-up night leaves the picks on the first night under the character brought there, before any save', async () => {
+    await seed();
+    await db.signup.update({ where: { raidId_userId: { raidId: 'night2', userId: 'ana' } }, data: { characterId: 'ana-alt' } });
+    expect((await put('night2', { characterId: 'ana-alt', picks: [1, 2], slots: [0, 1] })).status).toBe(200);
+    await db.lootReserveSetting.create({ data: { templateId: 'tier', itemId: 2, blocked: true } });
+    const before = await db.reserve.findMany({ where: { userId: 'ana' }, orderBy: { itemId: 'asc' } });
+    expect(before.map((r) => [r.raidId, r.characterId])).toEqual([['night1', 'ana-alt'], ['night1', 'ana-alt']]);
+    as('officer');
+    expect((await DELETE(new Request('http://localhost', { method: 'DELETE' }), ctx('night2'))).status).toBe(200);
+    const after = await db.reserve.findMany({ where: { userId: 'ana' }, orderBy: { itemId: 'asc' } });
+    expect(after.map((r) => r.id)).toEqual(before.map((r) => r.id));
+    expect(after.map((r) => [r.raidId, r.characterId])).toEqual([['night1', 'ana-main'], ['night1', 'ana-main']]);
+    expect((await loadActiveReserves('night1')).map((r) => r.characterName)).toEqual(['ana Main', 'ana Main']);
+    expect((await removeCharacter('ana', 'ana-alt')).status).toBe(200);
+    expect(await db.reserve.count({ where: { raidId: 'night1', userId: 'ana' } })).toBe(2);
+  });
+
   it('a character removed while the first night is being deleted does not fail the handoff: the picks go to the main', async () => {
     await seed();
     await db.character.create({ data: { id: 'ana-third', userId: 'ana', name: 'ana Third', isMain: false, raidRole: 'HEALER', class: 'PRIEST', spec: 'Sample' } });

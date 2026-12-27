@@ -200,7 +200,7 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
   if (!(await canAccessOfficerArea(session))) return NextResponse.json({ error: 'Officers and Raid Leads manage raids.' }, { status: 403, headers: NO_STORE });
 
   const { id } = await params;
-  const raid = await db.raid.findUnique({ where: { id }, select: { id: true, name: true, startsAt: true, seriesId: true, templateId: true } });
+  const raid = await db.raid.findUnique({ where: { id }, select: { id: true, name: true, startsAt: true, seriesId: true, templateId: true, firstNightId: true, sharedReserves: true } });
   if (!raid) return NextResponse.json({ error: 'No such raid.' }, { status: 404, headers: NO_STORE });
   // Loot records are never deleted, so neither is their raid (the foreign key restricts it too).
   if ((await db.lootAward.count({ where: { raidId: raid.id } })) > 0) return NextResponse.json({ error: LOOT_RECORDED }, { status: 409, headers: NO_STORE });
@@ -219,13 +219,16 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
       // other raid job that fails against the missing raid is closed rather than retried.
       await tx.outboxJob.updateMany({ where: { status: 'PENDING', type: { startsWith: 'raid.' }, payload: { path: ['raidId'], equals: raid.id } }, data: { status: 'DONE', lastError: 'raid deleted' } });
       // A shared pair keeps its picks on the first night. Deleting that night hands them to the follow-up in the same transaction, so nobody loses a reserve.
+      // Deleting the follow-up leaves them on the first night, which is alone from then on and counts them for the character brought to it.
       // Under the reserve lock, so a save in flight commits to the old home before the handoff or waits and lands on the new one.
-      const next = await tx.raid.findFirst({ where: { firstNightId: raid.id, sharedReserves: true }, select: { id: true } });
+      const follower = await tx.raid.findFirst({ where: { firstNightId: raid.id, sharedReserves: true }, select: { id: true } });
+      const next = follower ?? (raid.firstNightId && raid.sharedReserves ? { id: raid.firstNightId } : null);
+      const homeId = follower ? raid.id : raid.firstNightId;
       if (next && raid.templateId) await lockReserveTier(tx, raid.templateId);
       if (next) {
         // The link is gone after the delete, so each pick is its own night's: it moves as the same row and names the character brought to the surviving night now, a blocked pick included, since the loot log and win limit count it for that character.
         // Locks are taken in the order removeCharacter takes them: the picks first, then the characters. The picks are read after their lock, so a removal that rehomed them first is seen.
-        const moved = await tx.$queryRaw<{ id: string; userId: string; characterId: string }[]>`SELECT "id", "userId", "characterId" FROM "Reserve" WHERE "raidId" = ${raid.id} ORDER BY "id" FOR UPDATE`;
+        const moved = await tx.$queryRaw<{ id: string; userId: string; characterId: string }[]>`SELECT "id", "userId", "characterId" FROM "Reserve" WHERE "raidId" = ${homeId} ORDER BY "id" FOR UPDATE`;
         const signups = await tx.signup.findMany({ where: { raidId: next.id, userId: { in: [...new Set(moved.map((r) => r.userId))] } }, select: { userId: true, character: { select: { id: true } }, user: { select: { characters: MAIN_CHARACTER } } } });
         const candidates = new Map(signups.map((s) => [s.userId, [characterBrought(s)?.id, s.user.characters[0]?.id].filter((id): id is string => !!id)]));
         const wanted = [...new Set([...candidates.values()].flat())].sort();
