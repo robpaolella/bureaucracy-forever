@@ -180,7 +180,11 @@ describe('member.classes.sync', () => {
     tx.character.delete.mockResolvedValue(druidMain);
     await removeCharacter('member', 'main');
     expect(tx.signup.updateMany).toHaveBeenCalledExactlyOnceWith({ where: { ...mine, chosenRole: { not: null } }, data: { chosenRole: null } });
+    // The character's picks are locked before the character is deleted, the order the first-night handoff takes them in.
+    expect(tx.$queryRaw).toHaveBeenCalledOnce();
+    expect(tx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(tx.character.delete.mock.invocationCallOrder[0]);
     tx.signup.updateMany.mockClear();
+    tx.$queryRaw.mockClear();
     mocks.settled.mockClear();
     // Druid tank to Warrior tank: Healer is no longer playable. No such choice stored: nothing cleared or settled.
     const unfit = { ...mine, chosenRole: { not: null, notIn: ['TANK', 'DPS'] } };

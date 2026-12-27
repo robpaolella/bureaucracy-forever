@@ -696,6 +696,8 @@ describe.skipIf(process.env.RESERVE_PAIR_INTEGRATION !== '1')('per-raid reserve 
       const del = () => track(DELETE(new Request('http://localhost', { method: 'DELETE' }), ctx('night1')));
       const first = removalFirst ? remove() : del();
       await lockWaiters(1, hold.pid);
+      // A removal waiting on the held picks has not yet locked its character: an independent key-share lock on it is granted at once.
+      if (removalFirst) await expect(db.$queryRaw`SELECT "id" FROM "Character" WHERE "id" = ${saver} FOR KEY SHARE NOWAIT`).resolves.toHaveLength(1);
       const second = removalFirst ? del() : remove();
       await lockWaiters(2, hold.pid);
       hold.release(); await hold.done;
