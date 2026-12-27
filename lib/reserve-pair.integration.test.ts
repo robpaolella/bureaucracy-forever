@@ -624,15 +624,47 @@ describe.skipIf(process.env.RESERVE_PAIR_INTEGRATION !== '1')('per-raid reserve 
     expect(await db.reserve.findFirstOrThrow({ where: { raidId: 'night1', userId: 'ana' } })).toEqual({ ...older, characterId: 'ana-main' });
   });
 
-  it('deleting the first night leaves a blocked pick with the character that saved it', async () => {
+  it('deleting the first night puts a blocked pick under the character brought to the surviving night too, before any save', async () => {
     await seed();
     await db.signup.update({ where: { raidId_userId: { raidId: 'night1', userId: 'ana' } }, data: { characterId: 'ana-alt' } });
     expect((await put('night1', { characterId: 'ana-alt', picks: [1, 2], slots: [0, 1] })).status).toBe(200);
     await db.lootReserveSetting.create({ data: { templateId: 'tier', itemId: 2, blocked: true } });
+    const before = await db.reserve.findMany({ where: { raidId: 'night1', userId: 'ana' }, orderBy: { itemId: 'asc' } });
     as('officer');
     expect((await DELETE(new Request('http://localhost', { method: 'DELETE' }), ctx('night1'))).status).toBe(200);
     const handed = await db.reserve.findMany({ where: { raidId: 'night2', userId: 'ana' }, orderBy: { itemId: 'asc' } });
-    expect(handed.map(({ itemId, characterId }) => ({ itemId, characterId }))).toEqual([{ itemId: 1, characterId: 'ana-main' }, { itemId: 2, characterId: 'ana-alt' }]);
+    expect(handed.map((r) => r.id)).toEqual(before.map((r) => r.id));
+    expect(handed.map(({ itemId, characterId }) => ({ itemId, characterId }))).toEqual([{ itemId: 1, characterId: 'ana-main' }, { itemId: 2, characterId: 'ana-main' }]);
+    // The unused alt can go without taking the picks with it.
+    expect((await removeCharacter('ana', 'ana-alt')).status).toBe(200);
+    expect(await db.reserve.count({ where: { raidId: 'night2', userId: 'ana' } })).toBe(2);
+  });
+
+  it('a character removed while the first night is being deleted does not fail the handoff: the picks go to the main', async () => {
+    await seed();
+    await db.character.create({ data: { id: 'ana-third', userId: 'ana', name: 'ana Third', isMain: false, raidRole: 'HEALER', class: 'PRIEST', spec: 'Sample' } });
+    await db.signup.update({ where: { raidId_userId: { raidId: 'night2', userId: 'ana' } }, data: { characterId: 'ana-alt' } });
+    await db.reserve.createMany({ data: [1, 2].map((itemId, i) => ({ raidId: 'night1', userId: 'ana', characterId: 'ana-third', itemId, kind: i ? 'SR' : 'HR', setById: 'officer' })) });
+    // An outside transaction is removing the character brought to night two when the delete reads it.
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    let locked!: (pid: number) => void;
+    const ready = new Promise<number>((r) => { locked = r; });
+    const removing = db.$transaction(async (t) => {
+      await t.character.delete({ where: { id: 'ana-alt' } });
+      const [{ pid }] = await t.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+      locked(pid);
+      await held;
+    }, { timeout: 30_000 });
+    openHolds.push(async () => { release(); await removing.catch(() => undefined); });
+    const pid = await ready;
+    as('officer');
+    const deleting = track(DELETE(new Request('http://localhost', { method: 'DELETE' }), ctx('night1')));
+    await lockWaiters(1, pid);
+    release(); await removing;
+    expect((await deleting).status).toBe(200);
+    const handed = await db.reserve.findMany({ where: { raidId: 'night2', userId: 'ana' }, orderBy: { itemId: 'asc' } });
+    expect(handed.map(({ itemId, characterId }) => ({ itemId, characterId }))).toEqual([{ itemId: 1, characterId: 'ana-main' }, { itemId: 2, characterId: 'ana-main' }]);
   });
 
   it('two picks saved past a lowered count show in their stored order on both nights, save unchanged, and a stale removal writes nothing', async () => {

@@ -16,7 +16,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/lib/session', () => ({ getSession: async () => mocks.session }));
 vi.mock('@/lib/outbox', () => ({ enqueue: mocks.enqueue }));
 vi.mock('@/lib/db', () => {
-  const tx = { raidSeries: { findUnique: vi.fn(), update: vi.fn() }, outboxJob: { updateMany: vi.fn() }, reserve: { findMany: mocks.pickRows, update: mocks.moveReserves }, signup: { findMany: vi.fn().mockResolvedValue([]) }, raid: { delete: mocks.deleteRaid, findUnique: mocks.findUnique, findFirst: mocks.followUp } };
+  const tx = { raidSeries: { findUnique: vi.fn(), update: vi.fn() }, outboxJob: { updateMany: vi.fn() }, reserve: { findMany: mocks.pickRows, updateMany: mocks.moveReserves }, signup: { findMany: vi.fn().mockResolvedValue([]) }, $queryRaw: vi.fn().mockResolvedValue([]), raid: { delete: mocks.deleteRaid, findUnique: mocks.findUnique, findFirst: mocks.followUp } };
   return {
     db: {
       user: { findUnique: mocks.rank },
@@ -57,7 +57,7 @@ describe('DELETE /api/raids/[id]', () => {
     mocks.pickRows.mockResolvedValue([{ id: 'p1', userId: 'u1', itemId: 7, characterId: 'c1' }]);
     expect((await call()).status).toBe(200);
     expect(mocks.followUp).toHaveBeenCalledWith({ where: { firstNightId: 'r1', sharedReserves: true }, select: { id: true } });
-    expect(mocks.moveReserves).toHaveBeenCalledWith({ where: { id: 'p1' }, data: { raidId: 'r2' } });
+    expect(mocks.moveReserves).toHaveBeenCalledWith({ where: { id: { in: ['p1'] } }, data: { raidId: 'r2', characterId: 'c1' } });
     expect(mocks.moveReserves.mock.invocationCallOrder[0]).toBeLessThan(mocks.deleteRaid.mock.invocationCallOrder[0]);
   });
 

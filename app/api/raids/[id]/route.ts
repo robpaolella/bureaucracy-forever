@@ -1,6 +1,7 @@
 import { after, NextResponse } from 'next/server';
+import { Prisma } from '@/lib/generated/prisma/client';
 import { applySeriesCore, coreCandidates, coreListError, editCoreList, lockCoreRaids, overlapWarnings, overWarnings, sameCoreList, seriesRaidsAfter, type CoreCandidate, type CoreWarning } from '@/lib/core-list';
-import { blockedItemIds, checkReserveSettings, writeReserveSettings, lockReserveTier, type ReserveSettingsResult } from '@/lib/loot-blocks';
+import { checkReserveSettings, writeReserveSettings, lockReserveTier, type ReserveSettingsResult } from '@/lib/loot-blocks';
 import { enqueue } from '@/lib/outbox';
 import { queueLinkedPostUpdate } from '@/lib/raid-link-outbox';
 import { queueClosingPost } from '@/lib/officer-thread';
@@ -222,16 +223,19 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
       const next = await tx.raid.findFirst({ where: { firstNightId: raid.id, sharedReserves: true }, select: { id: true } });
       if (next && raid.templateId) await lockReserveTier(tx, raid.templateId);
       if (next) {
-        // The link is gone after the delete, so each pick is its own night's: it moves as the same row and names the character brought to the surviving night now, except a blocked pick, which stays with the character that saved it.
-        const moved = await tx.reserve.findMany({ where: { raidId: raid.id }, select: { id: true, userId: true, itemId: true, characterId: true } });
-        const blocked = raid.templateId ? await blockedItemIds(raid.templateId, tx) : new Set<number>();
+        // The link is gone after the delete, so each pick is its own night's: it moves as the same row and names the character brought to the surviving night now, a blocked pick included, since the loot log and win limit count it for that character.
+        const moved = await tx.reserve.findMany({ where: { raidId: raid.id }, select: { id: true, userId: true, characterId: true } });
         const signups = await tx.signup.findMany({ where: { raidId: next.id, userId: { in: [...new Set(moved.map((r) => r.userId))] } }, select: { userId: true, character: { select: { id: true } }, user: { select: { characters: MAIN_CHARACTER } } } });
-        const brought = new Map(signups.map((s) => [s.userId, characterBrought(s)?.id]));
+        // Candidates in order: the character brought, the main, the one that saved the pick. A key-share lock keeps a character removed in the meantime from failing the write, and one already gone is skipped.
+        const candidates = new Map(signups.map((s) => [s.userId, [characterBrought(s)?.id, s.user.characters[0]?.id]]));
+        const wanted = [...new Set([...candidates.values()].flat().filter((id): id is string => !!id))];
+        const alive = new Set(wanted.length ? (await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "Character" WHERE "id" IN (${Prisma.join(wanted)}) FOR KEY SHARE`).map((c) => c.id) : []);
+        const byTarget = new Map<string, string[]>();
         for (const r of moved) {
-          const characterId = brought.get(r.userId);
-          const rebind = characterId && characterId !== r.characterId && !blocked.has(r.itemId);
-          await tx.reserve.update({ where: { id: r.id }, data: { raidId: next.id, ...(rebind && { characterId }) } });
+          const target = [...(candidates.get(r.userId) ?? []), r.characterId].find((id) => id && (id === r.characterId || alive.has(id))) ?? r.characterId;
+          byTarget.set(target, [...(byTarget.get(target) ?? []), r.id]);
         }
+        for (const [characterId, ids] of byTarget) await tx.reserve.updateMany({ where: { id: { in: ids } }, data: { raidId: next.id, characterId } });
       }
       await queueLinkedPostUpdate(tx, raid.id);
       // The ids as deleted, not as first read: an ack that stored one in between is kept.
