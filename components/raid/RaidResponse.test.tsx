@@ -150,7 +150,7 @@ describe('RaidResponseControl character choice', () => {
     ] }));
     await render(); await choose('alt');
     expect(host.textContent).toContain('Character changed');
-    expect(host.textContent).toContain('Removed hard reserve on Blade: Already won.');
+    expect(host.textContent).toContain('Removed reserve on Blade: Already won.');
   });
 
   it('reverts and becomes read-only after a lock refusal', async () => {

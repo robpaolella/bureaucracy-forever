@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ session: null as null | { discordId: string; role: string }, raid: vi.fn(), user: vi.fn(), characters: vi.fn(), reserves: vi.fn(), roster: vi.fn() }));
+const mocks = vi.hoisted(() => ({ session: null as null | { discordId: string; role: string }, raid: vi.fn(), user: vi.fn(), characters: vi.fn(), reserves: vi.fn(), roster: vi.fn(), logReserves: vi.fn() }));
 class NotFound extends Error {}
 vi.mock('next/navigation', () => ({ notFound: () => { throw new NotFound(); }, useRouter: () => ({ refresh: vi.fn(), replace: vi.fn() }) }));
 vi.mock('@/components/time/useViewerTimeZone', () => ({ useViewerTimeZone: () => null }));
@@ -15,8 +15,8 @@ vi.mock('@/components/raid/RosterByRole', async (importOriginal) => {
     return <original.RosterByRole {...props} />;
   } };
 });
-vi.mock('@/lib/loot-data', () => ({ loadLootTable: async () => ({ items: {}, bosses: [], winLimits: {} }), loadActiveReserves: async () => [], loadReserveTargets: async () => null, loadAwards: async () => [], loadLootLogContext: async () => ({ candidates: [], raidAwards: [], hrAwards: [] }) }));
-vi.mock('@/components/loot/LootLog', () => ({ LootLog: () => <div>Loot log access</div> }));
+vi.mock('@/lib/loot-data', () => ({ loadLootTable: async () => ({ items: {}, bosses: [], winLimits: {} }), loadActiveReserves: async (_id: string, opts?: { stored?: boolean }) => (opts?.stored ? [{ userId: 'other-night' }, { userId: 'tonight' }] : [{ userId: 'tonight' }]), loadReserveTargets: async () => null, loadAwards: async () => [], loadLootLogContext: async () => ({ candidates: [], raidAwards: [], hrAwards: [] }) }));
+vi.mock('@/components/loot/LootLog', () => ({ LootLog: (props: { reserves: unknown }) => { mocks.logReserves(props.reserves); return <div>Loot log access</div>; } }));
 import RaidDetailPage, { generateMetadata } from './page';
 
 afterEach(() => vi.unstubAllEnvs());
@@ -64,6 +64,14 @@ it('gives a Raid Lead the planner controls, and removes them when the setting is
   expect(await render()).toContain('Manage sign-ups');
   vi.stubEnv('DISCORD_ROLE_RAID_LEAD', '');
   expect(await render()).not.toContain('Officer actions');
+});
+
+it('gives the loot log only this night\'s holders, not the officer\'s full stored list', async () => {
+  vi.stubEnv('LOOT_ENABLED', '1');
+  viewer(9, 'officer');
+  mocks.raid.mockResolvedValue(pageRaid({ templateId: 'tier' }));
+  await render();
+  expect(mocks.logReserves).toHaveBeenLastCalledWith([{ userId: 'tonight' }]);
 });
 
 it('shows the existing loot log for Raid Leads and officers, never for ordinary raiders', async () => {
@@ -313,7 +321,7 @@ describe('officers\' Remove lasts until the raid is marked done (#734)', () => {
     const paired = pageRaid({ followUp: { id: 'raid-2', name: 'Onyxia — Wed Jan 2', startsAt: new Date('2099-01-03T04:00:00Z'), durationMin: 180, cancelledAt: null }, signups: [signup(1)] });
     mocks.raid.mockResolvedValueOnce(paired).mockResolvedValueOnce(pageRaid({ id: 'raid-2', signups: [{ userId: 'u1', response: 'ACCEPT', user: { discordId: 'd1' } }], core: [{ userId: 'u2' }] }));
     await render();
-    expect(mocks.raid).toHaveBeenLastCalledWith({
+    expect(mocks.raid).toHaveBeenCalledWith({
       where: { id: 'raid-2' },
       select: {
         id: true, status: true, locksAt: true, startsAt: true, durationMin: true, cancelledAt: true,
@@ -327,7 +335,8 @@ describe('officers\' Remove lasts until the raid is marked done (#734)', () => {
     mocks.raid.mockClear();
     mocks.raid.mockResolvedValue(pageRaid({ signups: [signup(1)] }));
     await render();
-    expect(mocks.raid).toHaveBeenCalledOnce();
+    // The page read and the reserve pair read; an unlinked raid adds no partner read.
+    expect(mocks.raid).toHaveBeenCalledTimes(2);
   });
 
   // Ended (start plus 180 minutes is past), not yet marked done by the tick.

@@ -13,6 +13,7 @@ import type { WowClass } from '@/lib/design/class-colors';
 import { db } from '@/lib/db';
 import { encounterId } from '@/lib/encounter-ids';
 import { isStagingDeployment } from '@/lib/deploy-env';
+import { loadPair, pairLockAt, pairRaidIds } from '@/lib/reserve-pair';
 import { loadActiveReserves, loadLootTable } from '@/lib/loot-data';
 import { buildRaidRows, rosterLists, type RosterEntry } from '@/lib/raid-rows';
 import { MAIN_CHARACTER } from '@/lib/signup-character';
@@ -69,6 +70,8 @@ export type SnapshotInput = {
   officers?: string[];
   /** Non-voided HR/SR wins from other raids; this raid's own are the add-on's to subtract. */
   earlierWins: HrAward[];
+  /** A shared pair's lock, which counts from its first night that isn't cancelled; the raid's own start otherwise. */
+  lockAt?: Date;
   /** Every award on this raid, voided ones included, oldest first. */
   /** Present only when the roster is asked for. */
   people?: { roster: SnapshotPerson[]; standby: SnapshotPerson[] };
@@ -100,8 +103,13 @@ export function baselineAward(a: AwardRow): SnapshotAward {
 export function buildSnapshot(input: SnapshotInput): Snapshot {
   const { raid, env, now } = input;
   const reserves: Record<string, SnapshotHolder[]> = {};
+  const listed = new Set<string>();
   for (const r of input.reserves) {
-    const holder: SnapshotHolder = { user: r.userId, char: r.characterName, kind: r.kind, trial: r.onTrial };
+    // One entry per member per item: a legacy raid's HR and SR on the same item are one holder.
+    const key = `${r.userId}:${r.itemId}`;
+    if (listed.has(key)) continue;
+    listed.add(key);
+    const holder: SnapshotHolder = { user: r.userId, char: r.characterName, kind: 'HR', trial: r.onTrial };
     if (r.wowClass) holder.class = r.wowClass;
     if (hrBlocked(r.characterId, r.itemId, input.earlierWins, [], winLimitOf(r.itemId, input.winLimits))) holder.blocked = 'win-limit';
     (reserves[String(r.itemId)] ??= []).push(holder);
@@ -118,7 +126,7 @@ export function buildSnapshot(input: SnapshotInput): Snapshot {
     durationMin: raid.durationMin,
     ...(raid.instance ? { instance: raid.instance } : {}),
     generated: seconds(now),
-    reservesLockAt: seconds(reservesLockAt(raid.startsAt)),
+    reservesLockAt: seconds(input.lockAt ?? reservesLockAt(raid.startsAt)),
     addon: { ...(input.addon ?? ADDON_PLACEHOLDER) },
     bosses: input.bosses.map((b) => {
       const encounter = b.trash ? undefined : encounterId(raid.instance, b.name);
@@ -165,11 +173,14 @@ async function loadOfficerNames(): Promise<string[]> {
 export async function loadSnapshot(raidId: string, now: Date = new Date(), options: { roster?: boolean } = {}): Promise<Snapshot | null> {
   const raid = await db.raid.findUnique({ where: { id: raidId }, select: { id: true, name: true, startsAt: true, durationMin: true, templateId: true, template: { select: { instance: true } } } });
   if (!raid) return null;
+  const pair = await loadPair(raid.id);
+  // A shared pair is one raid for loot: the other night's awards ride in `awards`, so the add-on spends a pick won on either night.
+  const nightIds = pair ? pairRaidIds(pair) : [raid.id];
   const [table, reserves, awards, addon, people, officers] = await Promise.all([
     raid.templateId ? loadLootTable(raid.templateId, { allowEmpty: true }) : null,
-    loadActiveReserves(raid.id),
+    loadActiveReserves(raid.id, { pair }),
     db.lootAward.findMany({
-      where: { raidId },
+      where: { raidId: { in: nightIds } },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       select: { id: true, requestKey: true, bossId: true, itemId: true, characterName: true, userId: true, method: true, roll: true, voidedAt: true },
     }),
@@ -178,7 +189,7 @@ export async function loadSnapshot(raidId: string, now: Date = new Date(), optio
     loadOfficerNames(),
   ]);
   const wins = await db.lootAward.findMany({
-    where: { raidId: { not: raidId }, characterId: { in: [...new Set(reserves.map((r) => r.characterId))] }, method: { in: ['HR', 'SR'] }, voidedAt: null },
+    where: { raidId: { notIn: nightIds }, characterId: { in: [...new Set(reserves.map((r) => r.characterId))] }, method: { in: ['HR', 'SR'] }, voidedAt: null },
     select: { characterId: true, itemId: true },
   });
   return buildSnapshot({
@@ -191,6 +202,7 @@ export async function loadSnapshot(raidId: string, now: Date = new Date(), optio
     winLimits: table?.winLimits ?? {},
     earlierWins: wins.flatMap((w) => (w.characterId ? [{ characterId: w.characterId, itemId: w.itemId }] : [])),
     awards,
+    ...(pair ? { lockAt: pairLockAt(pair) } : {}),
     people,
     officers,
   });

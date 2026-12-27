@@ -33,6 +33,8 @@ vi.mock('@/lib/db', () => ({
   },
 }));
 beforeEach(() => mocks.table.mockResolvedValue(null));
+// Shared pairs are covered against Postgres in reserve-pair.integration.test.ts.
+vi.mock('@/lib/reserve-pair', async (original) => ({ ...(await original<typeof import('@/lib/reserve-pair')>()), loadPair: async () => null }));
 vi.mock('@/lib/loot-data', () => ({ loadActiveReserves: async () => [], loadLootTable: mocks.table }));
 
 // The example's tree, with `instance` left out (#293) and `addon` the placeholder (#280).
@@ -48,8 +50,8 @@ const expected = () => ({
   reserves: {
     '16805': [
       { user: 'u_ana', char: 'Ana Vale', kind: 'HR', trial: false },
-      { user: 'u_bo', char: 'Bo Marsh', kind: 'SR', trial: false },
-      { user: 'u_cy', char: 'Cy Orchard', kind: 'SR', trial: true },
+      { user: 'u_bo', char: 'Bo Marsh', kind: 'HR', trial: false },
+      { user: 'u_cy', char: 'Cy Orchard', kind: 'HR', trial: true },
     ],
     '16796': [{ user: 'u_bo', char: 'Bo Marsh', kind: 'HR', trial: false, blocked: 'win-limit' }],
   },

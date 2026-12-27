@@ -33,6 +33,20 @@ function WindowState() {
 }
 
 describe('ReserveList', () => {
+  it('shows one combined count and sorts by total holders', async () => {
+    const holders = reserveHolders([reserve(1, 'HR', 'a'), reserve(2, 'HR', 'b'), reserve(2, 'SR', 'c')]);
+    await act(async () => root.render(<ReserveList table={table} holders={holders} />));
+    const toggle = host.querySelector<HTMLButtonElement>('h3 button')!;
+    await act(async () => toggle.click());
+    const rows = [...host.querySelectorAll('ul > li')].filter((li) => li.querySelector('button'));
+    expect(rows.map((row) => row.textContent)).toEqual([
+      expect.stringContaining('Beta Ring'),
+      expect.stringContaining('Alpha Blade'),
+    ]);
+    expect(rows[0].textContent).toContain('2 reserved');
+    expect(rows[1].textContent).toContain('1 reserved');
+  });
+
   it('is collapsed by default, counting distinct items', () => {
     const html = render([reserve(1, 'HR', 'a'), reserve(1, 'SR', 'b'), reserve(2, 'SR', 'c')]);
     expect(html).toContain(RESERVES.showList(2));

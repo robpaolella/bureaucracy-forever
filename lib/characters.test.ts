@@ -87,7 +87,7 @@ it('does not swallow unexpected database failures', async () => {
 
 describe('member.classes.sync', () => {
   const tx = {
-    user: { findUnique: vi.fn(), findUniqueOrThrow: vi.fn() }, signup: { updateMany: vi.fn(), count: vi.fn() }, outboxJob: { create: vi.fn() }, $queryRaw: vi.fn(),
+    user: { findUnique: vi.fn(), findUniqueOrThrow: vi.fn() }, signup: { updateMany: vi.fn(), count: vi.fn() }, reserve: { updateMany: vi.fn() }, outboxJob: { create: vi.fn() }, $queryRaw: vi.fn(),
     character: { findUnique: vi.fn(), findFirst: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn(), count: vi.fn() },
   };
   const druidMain = { id: 'main', userId: 'member', name: 'Main Name', class: 'DRUID', isMain: true, raidRole: 'TANK' };
@@ -180,7 +180,11 @@ describe('member.classes.sync', () => {
     tx.character.delete.mockResolvedValue(druidMain);
     await removeCharacter('member', 'main');
     expect(tx.signup.updateMany).toHaveBeenCalledExactlyOnceWith({ where: { ...mine, chosenRole: { not: null } }, data: { chosenRole: null } });
+    // The character's picks are locked before the character is deleted, the order the first-night handoff takes them in.
+    expect(tx.$queryRaw).toHaveBeenCalledOnce();
+    expect(tx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(tx.character.delete.mock.invocationCallOrder[0]);
     tx.signup.updateMany.mockClear();
+    tx.$queryRaw.mockClear();
     mocks.settled.mockClear();
     // Druid tank to Warrior tank: Healer is no longer playable. No such choice stored: nothing cleared or settled.
     const unfit = { ...mine, chosenRole: { not: null, notIn: ['TANK', 'DPS'] } };
@@ -238,7 +242,7 @@ describe('member.classes.sync', () => {
 
 describe('level lookups (#569)', () => {
   const tx = {
-    user: { findUnique: vi.fn(), findUniqueOrThrow: vi.fn() }, signup: { updateMany: vi.fn(), count: vi.fn() }, outboxJob: { create: vi.fn() }, $queryRaw: vi.fn(),
+    user: { findUnique: vi.fn(), findUniqueOrThrow: vi.fn() }, signup: { updateMany: vi.fn(), count: vi.fn() }, reserve: { updateMany: vi.fn() }, outboxJob: { create: vi.fn() }, $queryRaw: vi.fn(),
     character: { findUnique: vi.fn(), findFirst: vi.fn(), create: vi.fn(), update: vi.fn() },
   };
   const main = { id: 'main', userId: 'member', name: 'Sample Name', class: 'PALADIN', spec: 'Protection', isMain: true, raidRole: 'TANK' };

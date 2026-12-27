@@ -6,6 +6,7 @@ import { COMPOSITION_ROLES, type CompositionRole, type Role, type WowClass } fro
 import { lootEnabled } from '@/lib/flags';
 import { blockedItemIds, lockReserveTier, winLimits } from '@/lib/loot-blocks';
 import { hrAwardsFor, signupAnswer } from '@/lib/loot-data';
+import { loadPair, pairRaidIds, reserveHomeId } from '@/lib/reserve-pair';
 import { hrBlocked, REASONS, winLimitOf, type Refusal, type ReserveKind } from '@/lib/loot-rules';
 import { enqueue } from '@/lib/outbox';
 import { cantPlay } from '@/lib/class-roles';
@@ -267,7 +268,8 @@ export type RemoveResult = { ok: true; removed: boolean } | { ok: false; status:
 /**
  * An officer's removal (SYNC-SPEC §7, Officers), until the raid is marked done: the member's
  * sign-up, their reserves and their core entry on this raid go (the series' list and other raids
- * are untouched), quietly. A slot they held stays open, and an occupying core
+ * are untouched), quietly. A shared pair's reserves are the pair's: they go only when the member has no
+ * sign-up left on the other night. A slot they held stays open, and an occupying core
  * hold gets the officers' `core_slot` post (`removed`). Nothing on the raid: `removed: false`.
  * Takes the member's sign-up lock, the reserve tier lock and the raid slot lock, in that order.
  */
@@ -285,7 +287,10 @@ export async function removeSignup(tx: Tx, input: { raidId: string; userId: stri
   const now = new Date();
   const { freed, ended } = await endOwnHold(tx, hold, row, 'removed', raid.lockedInAt !== null, now);
   if (row) await tx.signup.delete({ where: { id: row.id } });
-  await tx.reserve.deleteMany({ where: { raidId: raid.id, userId: input.userId } });
+  // A shared pair's picks are the pair's: they stay while the member is still signed up on the other night.
+  const pair = await loadPair(raid.id, tx);
+  const stillOn = pair?.shared ? await tx.signup.count({ where: { raidId: { in: pairRaidIds(pair).filter((id) => id !== raid.id) }, userId: input.userId } }) : 0;
+  if (stillOn === 0) await tx.reserve.deleteMany({ where: { raidId: pair?.homeId ?? raid.id, userId: input.userId } });
   const left = rows.filter((r) => r !== row);
   await fillSlots(tx, raid, left, [row && holdsSlot(row) ? row.role : null, freed], now, { ended: [ended], fill: false });
   if (raid.discordThreadId) await enqueue('raid.update', { raidId: raid.id }, tx);
@@ -521,7 +526,7 @@ async function bringCharacter(tx: Tx, input: SwitchInput, place: boolean) {
  * removing (and adding to `removed`) those it can't take. Call under the reserve tier lock.
  */
 async function moveReserves(tx: Tx, raid: { id: string; templateId: string | null }, userId: string, characterId: string, removed: RemovedReserve[]) {
-  const where = { raidId: raid.id, userId };
+  const where = { raidId: await reserveHomeId(raid.id, tx), userId };
   const reserves = await tx.reserve.findMany({ where, include: { item: { select: { name: true } } }, orderBy: { kind: 'asc' } });
   const hasTable = lootEnabled() && raid.templateId && reserves.length > 0
     && await tx.lootTableEntry.count({ where: { boss: { templateId: raid.templateId } } }) > 0;

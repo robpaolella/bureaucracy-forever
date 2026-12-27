@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-  raid: { findMany: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn(), create: vi.fn(), update: vi.fn() }, character: { findMany: vi.fn() }, outboxJob: { count: vi.fn() },
+  $queryRaw: vi.fn().mockResolvedValue([]), raid: { findMany: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn(), create: vi.fn(), update: vi.fn() }, character: { findMany: vi.fn() }, outboxJob: { count: vi.fn() },
   signup: { findMany: vi.fn(), createMany: vi.fn(), deleteMany: vi.fn() }, raidCore: { findMany: vi.fn(), count: vi.fn() }, reserve: { findMany: vi.fn() },
   user: { findMany: vi.fn() }, raidSeries: { findMany: vi.fn() },
   application: { findMany: vi.fn(), updateMany: vi.fn() }, interview: { findMany: vi.fn(), updateMany: vi.fn() }, botRequest: { findUnique: vi.fn(), create: vi.fn() },
@@ -40,6 +40,7 @@ beforeEach(() => {
     marked = true;
     return { count: 1 };
   });
+  mocks.raid.findUnique.mockResolvedValue({ ...raid, cancelledAt: null, templateId: 't1', reservesAllowed: true, reserveCount: 2, sharedReserves: false, firstNight: null, followUp: null });
   mocks.signup.findMany.mockResolvedValue([signup('a'), signup('b')]);
   mocks.reserve.findMany.mockResolvedValue([{ userId: 'b', kind: 'HR' }, { userId: 'b', kind: 'SR' }]);
 });

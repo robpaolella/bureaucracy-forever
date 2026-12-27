@@ -10,8 +10,8 @@ export type LoggedHr = HrAward & { id: string };
 export type LocalAward = LoggedAward & { characterId: string | null; method: LootMethod };
 
 /**
- * Server awards plus local ones it does not show yet, minus anything voided in this tab; and
- * the HR wins likewise, so a fresh HR win blocks at once and a voided one stops blocking.
+ * Merge pending awards and remove locally voided ones so both reserve-win methods
+ * affect the win limit immediately.
  */
 export function mergeAwards(
   server: readonly LoggedAward[],
@@ -26,7 +26,7 @@ export function mergeAwards(
     raidAwards: [...server.filter((a) => !voided.has(a.id)), ...fresh.filter((a) => !known.has(a.id))],
     hrAwards: [
       ...serverHr.filter((a) => !voided.has(a.id)),
-      ...fresh.flatMap((a) => (a.method === 'HR' && a.characterId && !knownHr.has(a.id) ? [{ id: a.id, characterId: a.characterId, itemId: a.itemId }] : [])),
+      ...fresh.flatMap((a) => ((a.method === 'HR' || a.method === 'SR') && a.characterId && !knownHr.has(a.id) ? [{ id: a.id, characterId: a.characterId, itemId: a.itemId }] : [])),
     ],
   };
 }

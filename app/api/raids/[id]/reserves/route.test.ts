@@ -31,11 +31,24 @@ vi.mock('@/lib/loot-data', async () => {
   const real = await vi.importActual<typeof import('@/lib/loot-data')>('@/lib/loot-data');
   return { signupAnswer: real.signupAnswer, tableItemIds: mocks.items, hrAwardsFor: mocks.awards, loadLootTable: mocks.table, loadActiveReserves: mocks.reserves, loadReserveTargets: mocks.targets };
 });
+// A single raid's pair, built from the raid row each test sets; pairs are exercised against Postgres in lib/reserve-pair.integration.test.ts.
+vi.mock('@/lib/reserve-pair', async () => {
+  const real = await vi.importActual<typeof import('@/lib/reserve-pair')>('@/lib/reserve-pair');
+  return {
+    ...real,
+    loadPair: async (id: string) => {
+      const raid = await mocks.raid(id);
+      if (!raid) return null;
+      const night = { id, startsAt: raid.startsAt, cancelledAt: raid.cancelledAt };
+      return { raidId: id, homeId: id, shared: false, nights: [night], lockNight: night, cancelled: raid.cancelledAt !== null, reserveCount: raid.reserveCount ?? 2, reservesAllowed: raid.reservesAllowed, templateId: raid.templateId, olderPair: false, other: null };
+    },
+  };
+});
 vi.mock('@/lib/db', () => ({
   db: {
     raid: { findUnique: mocks.raid },
     user: { findUnique: mocks.user },
-    signup: { findUnique: mocks.signup },
+    signup: { findMany: async () => { const signup = await mocks.signup(); return signup ? [{ raidId: 'r1', ...signup }] : []; } },
     reserve: { deleteMany: mocks.deleteMany, createMany: mocks.createMany, findMany: mocks.existing },
     // Blocks and win limits are separate reads of the same settings rows.
     lootReserveSetting: { findMany: (args: { where: object }) => ('winLimit' in args.where ? mocks.limits(args) : mocks.settings(args)) },
@@ -48,7 +61,7 @@ import { GET, PUT } from './route';
 
 const HOUR = 3600_000;
 const call = (body: unknown) => PUT(new Request('https://example.test', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }), { params: Promise.resolve({ id: 'r1' }) });
-const BODY = { characterId: 'c1', hr: 100, sr: 200 };
+const BODY = { characterId: 'c1', picks: [100, 200] };
 
 beforeEach(() => {
   vi.unstubAllEnvs();
@@ -71,6 +84,24 @@ beforeEach(() => {
 });
 
 describe('PUT /api/raids/[id]/reserves', () => {
+  // The captain's ask: how many reserves a member sets is chosen per raid.
+  it('saves three picks on a raid that allows three, as the first three slots, and refuses a fourth', async () => {
+    mocks.raid.mockResolvedValue({ startsAt: new Date(Date.now() + 24 * HOUR), cancelledAt: null, templateId: 't1', reservesAllowed: true, reserveCount: 3 });
+    mocks.items.mockResolvedValue(new Set([100, 200, 300, 400]));
+    const res = await call({ characterId: 'c1', picks: [100, 200, 300] });
+    expect(res.status).toBe(200);
+    expect(mocks.createMany.mock.calls[0][0].data.map((r: { itemId: number; kind: string }) => [r.itemId, r.kind])).toEqual([[100, 'HR'], [200, 'SR'], [300, 'SLOT_3']]);
+    mocks.createMany.mockClear();
+    const fourth = await call({ characterId: 'c1', picks: [100, 200, 300, 400] });
+    expect(fourth.status).toBe(409);
+    expect(await fourth.json()).toEqual({ error: 'This raid allows 3 reserves.' });
+    expect(mocks.createMany).not.toHaveBeenCalled();
+  });
+
+  it('refuses more picks than the app ever allows as a bad request', async () => {
+    expect((await call({ characterId: 'c1', picks: [1, 2, 3, 4, 5, 6] })).status).toBe(400);
+  });
+
   it('refuses a social with a message and saves nothing', async () => {
     mocks.session = { role: 'social', discordId: 'd1' };
     const res = await call(BODY);
@@ -242,13 +273,13 @@ describe('PUT /api/raids/[id]/reserves', () => {
   });
 
   it('refuses an item outside the table and a raid without a template', async () => {
-    expect(await (await call({ ...BODY, sr: 999 })).json()).toEqual({ error: "That item isn't in this raid's loot table." });
+    expect(await (await call({ ...BODY, picks: [100, 999] })).json()).toEqual({ error: "That item isn't in this raid's loot table." });
     mocks.raid.mockResolvedValue({ startsAt: new Date(Date.now() + 24 * HOUR), cancelledAt: null, templateId: null, reservesAllowed: true });
     expect(await (await call(BODY)).json()).toEqual({ error: 'This raid has no loot table yet.' });
   });
 
   it('refuses the same item twice, a character that is not theirs and a bad body', async () => {
-    expect((await call({ ...BODY, sr: 100 })).status).toBe(409);
+    expect((await call({ ...BODY, picks: [100, 100] })).status).toBe(409);
     expect((await call({ ...BODY, characterId: 'someone-else' })).status).toBe(403);
     expect((await call({ characterId: 'c1', hr: 'sword', sr: null })).status).toBe(400);
   });
@@ -267,7 +298,7 @@ describe('PUT /api/raids/[id]/reserves', () => {
     if (role === 'officer') mocks.raid.mockResolvedValue({ startsAt: new Date(Date.now() - HOUR), cancelledAt: null, templateId: 't1', reservesAllowed: true });
     mocks.settings.mockResolvedValue([{ itemId: 100 }]);
     mocks.existing.mockResolvedValue([{ id: 'kept', characterId: 'c1', kind: 'HR', itemId: 100 }]);
-    expect((await call({ ...BODY, sr: 300 })).status).toBe(200);
+    expect((await call({ ...BODY, picks: [100, 300] })).status).toBe(200);
     expect(mocks.deleteMany).toHaveBeenCalledWith({ where: { raidId: 'r1', userId: 'u1', id: { notIn: ['kept'] } } });
     expect(mocks.createMany).toHaveBeenCalledWith({ data: [{ kind: 'SR', itemId: 300, raidId: 'r1', userId: 'u1', characterId: 'c1', setById: null }] });
   });
@@ -350,7 +381,7 @@ describe('GET /api/raids/[id]/reserves', () => {
     mocks.raid.mockResolvedValue({ startsAt: new Date(Date.now() + HOUR), cancelledAt: null, templateId: 't1', reservesAllowed: true });
     mocks.user.mockImplementation(async (args: { select?: { rank?: boolean }; where: { id?: string } }) => (args.select?.rank ? { rank: 'RAID_LEAD', inGuild: true } : { id: args.where.id ?? 'u1', discordId: args.where.id ? 'd2' : 'd9', characters: [{ id: 'c1' }] }));
     expect(await (await get()).json()).toMatchObject({ locked: true });
-    expect(mocks.targets).toHaveBeenCalledWith('r1', 'd9', true);
+    expect(mocks.targets).toHaveBeenCalledWith('r1', 'd9', true, expect.objectContaining({ homeId: 'r1' }));
     expect((await call({ ...BODY, forUserId: 'u2' })).status).toBe(200);
     expect(mocks.createMany.mock.calls[0][0].data[0]).toMatchObject({ userId: 'u2', setById: 'officer-user' });
     expect((await call(BODY)).status).toBe(200);
@@ -365,7 +396,7 @@ describe('GET /api/raids/[id]/reserves', () => {
     expect(body).toMatchObject({ table: TABLE, reserves: [{ itemId: 100 }], targets: [{ userId: 'u1', self: true }], locked: false, cancelled: false, reservesAllowed: true });
     expect(Date.parse(body.lockAt)).toBeGreaterThan(Date.now());
     expect(mocks.table).toHaveBeenCalledWith('t1');
-    expect(mocks.targets).toHaveBeenCalledWith('r1', 'd1', false);
+    expect(mocks.targets).toHaveBeenCalledWith('r1', 'd1', false, expect.objectContaining({ homeId: 'r1' }));
   });
 
   it('reports reserves switched off, with what the loaders return for that raid', async () => {
@@ -380,7 +411,7 @@ describe('GET /api/raids/[id]/reserves', () => {
     mocks.session = { role: 'officer', discordId: 'd9' };
     mocks.raid.mockResolvedValue({ startsAt: new Date(Date.now() + HOUR), cancelledAt: null, templateId: 't1', reservesAllowed: true });
     expect(await (await get()).json()).toMatchObject({ locked: true });
-    expect(mocks.targets).toHaveBeenCalledWith('r1', 'd9', true);
+    expect(mocks.targets).toHaveBeenCalledWith('r1', 'd9', true, expect.objectContaining({ homeId: 'r1' }));
   });
 
   it.each([

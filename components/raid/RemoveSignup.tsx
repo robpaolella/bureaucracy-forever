@@ -18,6 +18,10 @@ export type RemoveInfo = {
   reserves: Record<string, number>;
   /** Members with a sign-up or active core entry on the paired night. */
   otherNightMembers?: Record<string, true>;
+  /** The two nights share one set of reserves, kept at the first night. */
+  sharedReserves?: boolean;
+  /** Members with a sign-up (any answer) on the other night: removing one night then leaves their shared reserves. */
+  otherNightSignups?: Record<string, true>;
 };
 
 type Props = {
@@ -52,7 +56,7 @@ export function removeBothNightsToast(name: string, results: BothNightResult[]) 
   return { tone: bothNightsTone(results), title, ...(detail ? { detail } : {}) };
 }
 
-export function removeLines(row: DetailRow, info: RemoveInfo): string[] {
+export function removeLines(row: DetailRow, info: RemoveInfo, bothNights = false): string[] {
   const role = row.role ? COMPOSITION_LABELS[row.role] : null;
   const slot = row.standing === 'ROSTER' && (row.held || row.response === 'accept' || row.response === 'tentative');
   const lines = [
@@ -64,7 +68,10 @@ export function removeLines(row: DetailRow, info: RemoveInfo): string[] {
   if (slot && role && !info.started) lines.push(REMOVE.movesUp(role));
   if (row.core && row.character) lines.push(REMOVE.core(row.character));
   const reserves = info.reserves[row.userId] ?? 0;
-  if (reserves > 0) lines.push(REMOVE.reserves(reserves));
+  if (reserves > 0) {
+    // A shared set stays while the member is still signed up on the other night, and goes with the last night they come off.
+    lines.push(!info.sharedReserves ? REMOVE.reserves(reserves) : info.otherNightSignups?.[row.userId] && !bothNights ? REMOVE.reservesStay(reserves) : REMOVE.reservesShared(reserves));
+  }
   lines.push(info.started ? REMOVE.quietStarted : REMOVE.quiet);
   return lines;
 }
@@ -140,7 +147,7 @@ export function RemoveSignup({ raidId, row, info, linked = null, startsAt, class
           {nights ? (
             <NightsChoice nights={nights} bothNights={bothNights} onChange={setBothNights} label={REMOVE.nights} />
           ) : linked && startsAt ? <p>{REMOVE.oneNightOnly(linked.startsAt)}</p> : null}
-          {removeLines(row, info).map((line) => <p key={line}>{line}</p>)}
+          {removeLines(row, info, !!nights && bothNights).map((line) => <p key={line}>{line}</p>)}
           {error && <p role="alert" className="text-sm text-stop">{error}</p>}
         </div>
       </Modal>

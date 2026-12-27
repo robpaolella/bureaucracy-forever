@@ -74,3 +74,11 @@ None affecting the approved scope. Preserve any deferred, out-of-scope questions
 Merged folder/revision is the feature authority; DESIGN.md/live site govern site-wide
 look. Reconcile issues and paused branches in prep before marking ready. Without a
 conductor, the design session owns that follow-up. Later revisions use new issues/PRs.
+
+## Equal loot reserves (2026-12-22)
+
+Robert approved the equal-reserves plan for issue #888. Loot reserves have equal standing. A sole eligible holder wins without a roll; multiple holders roll off or loot council decides.
+
+## Decided for Robert: sole reserve holder
+
+The loot log says “Reserved: this member takes it without a roll.” and labels the single choice “Reserve holder”. This clarifies the approved no-roll rule without changing the contended state.

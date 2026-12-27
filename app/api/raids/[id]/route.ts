@@ -1,6 +1,8 @@
 import { after, NextResponse } from 'next/server';
+import { Prisma } from '@/lib/generated/prisma/client';
 import { applySeriesCore, coreCandidates, coreListError, editCoreList, lockCoreRaids, overlapWarnings, overWarnings, sameCoreList, seriesRaidsAfter, type CoreCandidate, type CoreWarning } from '@/lib/core-list';
-import { setReservesAllowed } from '@/lib/loot-blocks';
+import { checkReserveSettings, writeReserveSettings, lockReserveTier, type ReserveSettingsResult } from '@/lib/loot-blocks';
+import { loadPair } from '@/lib/reserve-pair';
 import { enqueue } from '@/lib/outbox';
 import { queueLinkedPostUpdate } from '@/lib/raid-link-outbox';
 import { queueClosingPost } from '@/lib/officer-thread';
@@ -12,10 +14,12 @@ import { lockInError, lockMinutesFor, lockOffsetMinutes, locksAtFor, neededError
 import { instanceName, raidNameError, skippedDatesFor } from '@/lib/series';
 import { canAccessOfficerArea } from '@/lib/raid-lead';
 import { getSession } from '@/lib/session';
+import { characterBrought, MAIN_CHARACTER } from '@/lib/signup-character';
 
 const NO_STORE = { 'Cache-Control': 'private, no-store' };
 const STARTED = "This raid has already started, so its core list can't change.";
 class RaidStarted extends Error {}
+class ReserveSettingsRefused extends Error { constructor(readonly refusal: Extract<ReserveSettingsResult, { ok: false }>) { super(refusal.error); } }
 const LOOT_RECORDED = 'This raid has loot recorded. Cancel it instead.';
 
 /**
@@ -35,7 +39,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   if (!(await canAccessOfficerArea(session))) return NextResponse.json({ error: 'Officers and Raid Leads manage raids.' }, { status: 403, headers: NO_STORE });
 
   const { id } = await params;
-  const raid = await db.raid.findUnique({ where: { id }, select: { id: true, seriesId: true, startsAt: true, durationMin: true, cancelledAt: true, discordThreadId: true, locksAt: true, templateId: true, titleAddition: true, notes: true, requirements: true, lockInHours: true, reservesAllowed: true, standbyAllowed: true, template: { select: { name: true, size: true } }, ...LINKED_NIGHTS } });
+  const raid = await db.raid.findUnique({ where: { id }, select: { id: true, seriesId: true, startsAt: true, durationMin: true, cancelledAt: true, discordThreadId: true, locksAt: true, templateId: true, titleAddition: true, notes: true, requirements: true, lockInHours: true, reservesAllowed: true, reserveCount: true, standbyAllowed: true, template: { select: { name: true, size: true } }, ...LINKED_NIGHTS } });
   if (!raid) return NextResponse.json({ error: 'No such raid.' }, { status: 404, headers: NO_STORE });
   const body: unknown = await request.json().catch(() => null);
   const b = body && typeof body === 'object' ? (body as Record<string, unknown>) : {};
@@ -133,17 +137,23 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   const detach = fields.titleAddition !== raid.titleAddition || fields.templateId !== raid.templateId
     || fields.startsAt.getTime() !== raid.startsAt.getTime() || locksAt.getTime() !== raid.locksAt.getTime() || fields.durationMin !== raid.durationMin
     || JSON.stringify(fields.requirements) !== JSON.stringify(toComposition(raid.requirements)) || fields.notes !== raid.notes || lockInHours !== raid.lockInHours || fields.standbyAllowed !== raid.standbyAllowed
-    || (value.reservesAllowed !== undefined && value.reservesAllowed !== raid.reservesAllowed);
+    || (value.reservesAllowed !== undefined && value.reservesAllowed !== raid.reservesAllowed) || (value.reserveCount !== undefined && value.reserveCount !== raid.reserveCount);
   // A raised role number fills its new slots in the same transaction; a lowered one moves nobody (SYNC-SPEC §7). The core list
   // changes first, so that fill sees the slots it holds, and its messages commit with the edit (finding 9).
   let edited: CoreWarning[] = [];
   const updated = await db.$transaction(async (tx) => {
+    // The reserve settings are judged first, under the tier lock, and a refusal rolls back everything below; left out, the
+    // stored values stay. They are written last: the posting tick takes a slot lock before it writes a Raid row, so this
+    // edit must take its slot locks before any row write too.
+    const settings = { allowed: value.reservesAllowed, count: value.reserveCount };
+    const checked = value.reservesAllowed !== undefined || value.reserveCount !== undefined ? await checkReserveSettings(tx, raid.id, settings) : null;
+    if (checked && !checked.ok) throw new ReserveSettingsRefused(checked);
     // Lock this raid (and with "future" every later one) before changing any, slot locks then rows (lockRaidSlots),
     // and read each again: a raid that started or was cancelled while this request waited is not changed.
     const later = listChanges && scope === 'future' && raid.seriesId ? await seriesRaidsAfter(tx, raid.seriesId, raid.startsAt) : [];
     const open = listChanges ? await lockCoreRaids(tx, [raid.id, ...later]) : null;
     if (open && !open.delete(raid.id)) throw new RaidStarted();
-    return editRoleNumbers(tx, raid.id, value.requirements, async () => {
+    const result = await editRoleNumbers(tx, raid.id, value.requirements, async () => {
       const before = await tx.raid.findUniqueOrThrow({ where: { id: raid.id }, select: { name: true, startsAt: true, durationMin: true, locksAt: true } });
       const saved = await tx.raid.update({
         where: { id: raid.id },
@@ -164,15 +174,15 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       if (core && open && scope === 'future' && raid.seriesId) edited = [...edited, ...await applySeriesCore(tx, raid.seriesId, open, core)];
       return saved;
     });
+    if (checked?.ok) await writeReserveSettings(tx, checked.pair, settings);
+    return result;
   }, { isolationLevel: 'ReadCommitted' }).catch((error) => {
     if (error instanceof RaidStarted) return null;
+    if (error instanceof ReserveSettingsRefused) return error;
     throw error;
   });
   if (!updated) return NextResponse.json({ error: STARTED }, { status: 409, headers: NO_STORE });
-  // Through the setter, which takes the reserve lock so a save in flight commits first or is refused. Left out, the stored value stays.
-  if (value.reservesAllowed !== undefined && !(await setReservesAllowed(raid.id, value.reservesAllowed))) {
-    return NextResponse.json({ error: 'No such raid.' }, { status: 404, headers: NO_STORE });
-  }
+  if (updated instanceof ReserveSettingsRefused) return NextResponse.json({ error: updated.refusal.error }, { status: updated.refusal.status, headers: NO_STORE });
   if (updated.discordThreadId) after(() => enqueue('raid.update', { raidId: raid.id }));
   // Left out, the stored list is still warned about against the new time and numbers.
   const listed = core ?? await coreCandidates(db, (await db.raidCore.findMany({ where: { raidId: raid.id }, select: { characterId: true } })).map((c) => c.characterId));
@@ -191,7 +201,7 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
   if (!(await canAccessOfficerArea(session))) return NextResponse.json({ error: 'Officers and Raid Leads manage raids.' }, { status: 403, headers: NO_STORE });
 
   const { id } = await params;
-  const raid = await db.raid.findUnique({ where: { id }, select: { id: true, name: true, startsAt: true, seriesId: true } });
+  const raid = await db.raid.findUnique({ where: { id }, select: { id: true, name: true, startsAt: true, seriesId: true, templateId: true, firstNightId: true, sharedReserves: true } });
   if (!raid) return NextResponse.json({ error: 'No such raid.' }, { status: 404, headers: NO_STORE });
   // Loot records are never deleted, so neither is their raid (the foreign key restricts it too).
   if ((await db.lootAward.count({ where: { raidId: raid.id } })) > 0) return NextResponse.json({ error: LOOT_RECORDED }, { status: 409, headers: NO_STORE });
@@ -209,6 +219,36 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
       // the ack path (lib/outbox.ts): a late raid.post takes its post down again, and any
       // other raid job that fails against the missing raid is closed rather than retried.
       await tx.outboxJob.updateMany({ where: { status: 'PENDING', type: { startsWith: 'raid.' }, payload: { path: ['raidId'], equals: raid.id } }, data: { status: 'DONE', lastError: 'raid deleted' } });
+      // A shared pair keeps its picks on the first night. Deleting that night hands them to the follow-up in the same transaction, so nobody loses a reserve.
+      // Deleting the follow-up leaves them on the first night, which is alone from then on and counts them for the character brought to it.
+      // The pair is read under the reserve lock: a request queued behind the other night's deletion sees it gone and hands nothing to a vanished night.
+      // An older pair keeps one set per night, so there is nothing to hand over and its deletion stays independent of reserve work in the tier.
+      const linked = raid.sharedReserves && (!!raid.firstNightId || (await tx.raid.count({ where: { firstNightId: raid.id } })) > 0);
+      if (linked && raid.templateId) await lockReserveTier(tx, raid.templateId);
+      const pair = linked ? await loadPair(raid.id, tx) : null;
+      const next = pair?.shared ? pair.nights.find((n) => n.id !== raid.id) ?? null : null;
+      const homeId = pair?.homeId ?? raid.id;
+      const deletingFirst = homeId === raid.id;
+      if (next) {
+        // The link is gone after the delete, so each pick is its own night's: it moves as the same row and names the character brought to the surviving night now, a blocked pick included, since the loot log and win limit count it for that character.
+        // Locks are taken in the order removeCharacter takes them: the picks first, then the characters. The picks are read after their lock, so a removal that rehomed them first is seen.
+        const moved = await tx.$queryRaw<{ id: string; userId: string; characterId: string }[]>`SELECT "id", "userId", "characterId" FROM "Reserve" WHERE "raidId" = ${homeId} ORDER BY "id" FOR UPDATE`;
+        const signups = await tx.signup.findMany({ where: { raidId: next.id, userId: { in: [...new Set(moved.map((r) => r.userId))] } }, select: { userId: true, character: { select: { id: true } }, user: { select: { characters: MAIN_CHARACTER } } } });
+        const candidates = new Map(signups.map((s) => [s.userId, [characterBrought(s)?.id, s.user.characters[0]?.id].filter((id): id is string => !!id)]));
+        const wanted = [...new Set([...candidates.values()].flat())].sort();
+        // A key-share lock keeps a character from being removed before the write, and one already gone is skipped; a pick with no such character keeps the one it has.
+        const alive = new Set(wanted.length ? (await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "Character" WHERE "id" IN (${Prisma.join(wanted)}) ORDER BY "id" FOR KEY SHARE`).map((c) => c.id) : []);
+        const rebinds = new Map<string, string[]>();
+        const unchanged: string[] = [];
+        for (const r of moved) {
+          const target = (candidates.get(r.userId) ?? []).find((id) => alive.has(id));
+          if (!target || target === r.characterId) unchanged.push(r.id);
+          else rebinds.set(target, [...(rebinds.get(target) ?? []), r.id]);
+        }
+        // Picks already on the surviving night and already under the right character are left alone, so their timestamps and the tier lock's hold time stay as they were.
+        if (deletingFirst && unchanged.length) await tx.reserve.updateMany({ where: { id: { in: unchanged } }, data: { raidId: next.id } });
+        for (const [characterId, ids] of rebinds) await tx.reserve.updateMany({ where: { id: { in: ids } }, data: deletingFirst ? { raidId: next.id, characterId } : { characterId } });
+      }
       await queueLinkedPostUpdate(tx, raid.id);
       // The ids as deleted, not as first read: an ack that stored one in between is kept.
       const gone = await tx.raid.delete({ where: { id: raid.id }, select: { discordThreadId: true, discordMessageId: true, officerThreadId: true } });

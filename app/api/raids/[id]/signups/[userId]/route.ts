@@ -34,7 +34,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
 
 /**
  * DELETE /api/raids/:id/signups/:userId — officers take a member off the raid until it is marked
- * done (SYNC-SPEC §7): their sign-up, reserves and core entry on it go, and nobody is told.
+ * done (SYNC-SPEC §7): their sign-up and core entry on it go, and nobody is told. Their reserves go with it, except a shared pair's, which stay while the member is signed up on the other night.
  * Nothing to remove is `{ removed: false }`, so a stale page or a second click is no error.
  */
 export async function DELETE(request: Request, { params }: { params: Promise<{ id: string; userId: string }> }) {

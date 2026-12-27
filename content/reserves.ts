@@ -1,12 +1,42 @@
 /** Copy for the reserves section of the raid detail page. */
 import { REASONS } from '@/lib/loot-rules';
 
+/** The reserve lock's gap before the first night, in words; nothing when reserves stay open until the start. */
+const gapBefore = (minutes: number) => (minutes <= 0 ? 'when the first night started' : `${minutes === 120 ? 'two hours' : minutes % 60 === 0 ? `${minutes / 60} hours` : `${minutes} minutes`} before the first night`);
+
+const pickUpTo = (count: number) => `Pick up to ${count === 1 ? '1 item' : `${count} different items`}.`;
+
 export const RESERVES = {
   heading: 'Loot reserves',
   reserve: 'Reserve loot',
-  /** Followed by the lock time and a full stop. */
-  lede: 'You may select one hard and one soft reserve per raid, on different items. Reserves for this raid will lock at',
+  /**
+   * The section's first line, followed by the lock time and `ledeTail`. `nights` names both nights of a shared pair
+   * ("Tuesday, Dec 15 and Thursday, Dec 17"); `older` is a pair scheduled before reserves were shared.
+   */
+  lede: (count: number, nights: string | null, older = false) => `${pickUpTo(count)} All your picks are equal. ${nights ? `Your picks cover both nights, ${nights}. Reserves lock at` : older ? 'Reserves for this night lock at' : 'Reserves for this raid will lock at'}`,
+  /** After the lock time: the follow-up night's page also says why the lock is early. */
+  ledeTail: (sharedFollowUp: boolean, lockGap: number) => (sharedFollowUp ? `, ${gapBefore(lockGap).replace('started', 'starts')}.` : '.'),
   locked: 'Reserves are locked. Please contact an officer to request a change.',
+  /** Locked on a shared pair: the lock counted from the first night. */
+  lockedPair: (lockGap: number) => `Reserves are locked. They locked ${gapBefore(lockGap)}. Please contact an officer to request a change.`,
+  /** Locked, a shared pair, and the member holds none: they joined after the first night's lock. */
+  lockedLate: (lockGap: number) => `Reserves are locked. They locked ${gapBefore(lockGap)}. Please contact an officer to add yours.`,
+  thisNight: 'this night',
+  firstCancelledTitle: 'The first night was cancelled.',
+  /** `night` is the night the lock now counts from, named on either night's page. */
+  firstCancelled: (night: string) => `Your picks now count for ${night} only, and reserves lock at`,
+  olderPair: (other: string) => `This pair was scheduled before reserves were shared. Your reserves for this night are separate from ${other}'s.`,
+  sharedBadge: 'both nights',
+  pickedOf: (picked: number, count: number) => `${picked} of ${count} picked`,
+  /** Every number is filled: a new item is refused until the member removes one. */
+  atLimit: (count: number) => `This raid allows ${count} reserve${count === 1 ? '' : 's'}. Remove one to add another.`,
+  add: 'Add',
+  allowed: (count: number) => `This raid allows ${count} reserve${count === 1 ? '' : 's'} per member.`,
+  officerLede: 'Officers see every member’s picks for both nights.',
+  byMember: 'By member',
+  byItem: 'By item',
+  groupList: 'Group the list',
+  member: 'Member',
   lockedOfficer: 'Reserves are locked. As an officer, you can still change them.',
   cancelled: 'This raid was cancelled.',
   /** Officers switched reserves off for this raid. */
@@ -19,8 +49,7 @@ export const RESERVES = {
   you: (name: string) => `${name} (you)`,
   character: 'Which character?',
   singleCharacter: 'Character',
-  hr: 'Hard reserve',
-  sr: 'Soft reserve',
+  slot: (index: number) => `Reserve ${index + 1}`,
   /** Previously won by this character, not an officer's block (that is `notOpen`). */
   blocked: 'Previously won',
   /** An officer closed this item to reserves; the same words the reserve route refuses with. */
@@ -39,11 +68,11 @@ export const RESERVES = {
   trash: 'Trash',
   shared: 'Shared',
   dropsFrom: (names: string) => `Drops from ${names}`,
-  choose: (kind: 'HR' | 'SR') => `Choose as ${kind === 'HR' ? 'hard' : 'soft'} reserve`,
-  picked: (kind: 'HR' | 'SR') => `Picked as ${kind}`,
-  pickedDetails: (kind: 'HR' | 'SR', name: string | null) => `Picked as ${name === null ? 'your' : `${name}'s`} ${kind === 'HR' ? 'hard' : 'soft'} reserve`,
+  choose: (slot: number) => `Choose as reserve ${slot + 1}`,
+  picked: (slot: number) => `Picked as reserve ${slot + 1}`,
+  pickedDetails: (slot: number, name: string | null) => `Picked as ${name === null ? 'your' : `${name}'s`} reserve ${slot + 1}`,
   /** `name` is null when choosing for yourself. */
-  otherSlot: (kind: 'HR' | 'SR', name: string | null) => `${name === null ? 'Your' : `${name}'s`} ${kind === 'HR' ? 'hard' : 'soft'} reserve`,
+  otherSlot: (name: string | null) => `${name === null ? 'Your' : `${name}'s`} other reserve`,
   ineligible: 'This item is ineligible to be reserved for this raid.',
   remove: 'Remove',
   yours: 'yours',
@@ -59,8 +88,9 @@ export const RESERVES = {
   /** The reserves window. */
   title: 'Pick your reserves',
   titleFor: (name: string) => `Pick reserves for ${name}`,
-  /** Followed by the lock time and a full stop. */
-  windowLede: 'Please select one hard and one soft reserve item. They must be separate items. You can change your selection until',
+  /** Followed by the lock time and `ledeTail`. */
+  windowLede: (count: number, nights: string | null) => `Please select up to ${count === 1 ? '1 item' : `${count} different items`}. ${count === 1 ? '' : 'They are all equal. '}${nights ? `Your picks count on both nights, ${nights}. ` : ''}You can change your selection until`,
+  followUpNote: (firstNight: string) => `You are on the follow-up night. These are the same reserves you see on ${firstNight}.`,
   notNow: 'Not now',
   cancel: 'Cancel',
   undo: 'Undo',
@@ -68,18 +98,20 @@ export const RESERVES = {
   savedFor: (name: string) => `Saved ${name}'s reserves`,
   cleared: 'Reserves cleared',
   switchFailed: (reason: string) => `Reserves cleared. Character not changed. ${reason}`,
+  /** The member removed some picks and switched character: the removal is saved, the other picks were left alone. */
+  removalSwitchFailed: (reason: string) => `Your removal is saved. Character not changed. ${reason}`,
+  removalSwitchUnconfirmed: "Your removal is saved. Couldn't confirm the character change. Reload the page to check before trying again.",
   switchUnconfirmed: "Reserves cleared. Couldn't confirm the character change. Reload the page to check before trying again.",
-  removed: (kind: 'HR' | 'SR', item: string, reason: string) => `Removed ${kind === 'HR' ? 'hard' : 'soft'} reserve on ${item}: ${reason}`,
-  sameItem: 'Pick two different items.',
+  removed: (_kind: string, item: string, reason: string) => `Removed reserve on ${item}: ${reason}`,
+  sameItem: REASONS.sameItem,
   reservedForRaid: 'reserved for this raid',
+  count: (n: number) => `${n} reserved`,
   reservedBy: 'Currently reserved by',
   noOne: 'No one has reserved this yet.',
-  /** Read after the visible "HR 4" on a count pill. */
-  showNames: (kind: 'HR' | 'SR', count: number, item: string) => ` ${kind === 'HR' ? 'hard' : 'soft'} reserve${count === 1 ? '' : 's'} for ${item}: show names`,
+  /** Screen-reader label for opening the list of holders. */
+  showNames: (item: string) => ` for ${item}: show names`,
   listHeading: 'Who reserved what',
   showList: (count: number) => `Show who reserved what · ${count} ${count === 1 ? 'item' : 'items'}`,
   hideList: 'Hide who reserved what',
   listEmpty: 'No reserves yet.',
-  hrShort: 'HR',
-  srShort: 'SR',
 };

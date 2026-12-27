@@ -5,10 +5,11 @@ import { Prisma } from '@/lib/generated/prisma/client';
 import { lockRaidSlots } from '@/lib/character-switch';
 import { coreCandidates, coreListError, editCoreList, overlapWarnings, overWarnings, sameCoreList, type CoreWarning } from '@/lib/core-list';
 import { lockReserveTier } from '@/lib/loot-blocks';
+import { membersOverCount, overCountMessage } from '@/lib/reserve-pair';
 import { enqueue } from '@/lib/outbox';
 import { editRoleNumbers } from '@/lib/raid-edit';
 import { LINKED_NIGHTS, linkedNight, raidLinkEditError } from '@/lib/raid-link';
-import { lockInError, lockMinutesFor, lockOffsetMinutes, locksAtFor, neededError, parseRaidInput, toComposition } from '@/lib/raids';
+import { raidDate, lockInError, lockMinutesFor, lockOffsetMinutes, locksAtFor, neededError, parseRaidInput, toComposition } from '@/lib/raids';
 import { instanceName, raidNameError } from '@/lib/series';
 import { GUILD_TIMEZONE } from '@/lib/config';
 
@@ -19,7 +20,7 @@ export type EditNightResult = {
 };
 const NIGHT = {
   id: true, name: true, templateId: true, titleAddition: true, startsAt: true, durationMin: true,
-  locksAt: true, lockInHours: true, notes: true, requirements: true, reservesAllowed: true, standbyAllowed: true,
+  locksAt: true, lockInHours: true, notes: true, requirements: true, reservesAllowed: true, reserveCount: true, sharedReserves: true, standbyAllowed: true,
   cancelledAt: true, status: true, discordThreadId: true, template: { select: { name: true, size: true } }, ...LINKED_NIGHTS,
 } as const;
 type Night = Prisma.RaidGetPayload<{ select: typeof NIGHT }>;
@@ -66,12 +67,15 @@ export async function editLinkedNights(raidId: string, body: Record<string, unkn
       const coreError = core && coreListError(value.core!, core);
       if (coreError) throw new EditRefusal(coreError);
       const storedCore = await tx.raidCore.findMany({ where: { raidId }, select: { characterId: true } });
+      // A shared pair's reserve switch and count belong to the pair: saving either never asks "both nights or this one", and a "this night" save still sets both.
+      const pairWide = !!other && current.sharedReserves;
       const touched = {
         titleAddition: value.titleAddition !== undefined && value.titleAddition !== current.titleAddition,
         durationMin: value.durationMin !== current.durationMin,
         requirements: JSON.stringify(value.requirements) !== JSON.stringify(toComposition(current.requirements)),
         notes: (value.notes || null) !== current.notes,
-        reservesAllowed: value.reservesAllowed !== undefined && value.reservesAllowed !== current.reservesAllowed,
+        reservesAllowed: !pairWide && value.reservesAllowed !== undefined && value.reservesAllowed !== current.reservesAllowed,
+        reserveCount: !pairWide && value.reserveCount !== undefined && value.reserveCount !== current.reserveCount,
         standbyAllowed: value.standbyAllowed !== undefined && value.standbyAllowed !== current.standbyAllowed,
         closeBeforeStart: value.closeBeforeStart !== undefined && value.closeBeforeStart !== (current.locksAt.getTime() !== current.startsAt.getTime()),
         lockInHours: value.lockInHours !== undefined && value.lockInHours !== current.lockInHours,
@@ -80,6 +84,12 @@ export async function editLinkedNights(raidId: string, body: Record<string, unkn
       const shared = Object.values(touched).some(Boolean);
       if (other && shared && body.scope !== 'both' && body.scope !== 'this') throw new EditRefusal('Choose whether to change both nights or this night only.');
       if (body.scope !== undefined && body.scope !== 'both' && body.scope !== 'this') throw new EditRefusal('Choose whether to change both nights or this night only.');
+      const pairAllowed = pairWide && value.reservesAllowed !== undefined && value.reservesAllowed !== current.reservesAllowed ? value.reservesAllowed : undefined;
+      const pairCount = pairWide && value.reserveCount !== undefined && value.reserveCount !== current.reserveCount ? value.reserveCount : undefined;
+      if (pairCount !== undefined && pairCount < current.reserveCount) {
+        const over = await membersOverCount(tx, [nights[0].id], pairCount);
+        if (over.length > 0) throw new EditRefusal(overCountMessage(over, pairCount), 409);
+      }
       const targets = body.scope === 'both' && shared ? nights : [current];
       const proposals = targets.map((night) => {
         const startsAt = night.id === raidId ? parsed.startsAt : night.startsAt;
@@ -93,6 +103,7 @@ export async function editLinkedNights(raidId: string, body: Record<string, unkn
           startsAt, durationMin, requirements, locksAt, lockInHours,
           notes: touched.notes ? value.notes || null : night.notes,
           reservesAllowed: touched.reservesAllowed ? value.reservesAllowed! : night.reservesAllowed,
+          reserveCount: touched.reserveCount ? value.reserveCount! : night.reserveCount,
           standbyAllowed: touched.standbyAllowed ? value.standbyAllowed! : night.standbyAllowed,
         };
         const closed = night.cancelledAt !== null || night.status === 'CANCELLED' || night.status === 'DONE' || night.startsAt.getTime() + night.durationMin * 60_000 < Date.now();
@@ -102,7 +113,7 @@ export async function editLinkedNights(raidId: string, body: Record<string, unkn
         const changed = fields.name !== night.name || fields.titleAddition !== night.titleAddition || startsAt.getTime() !== night.startsAt.getTime()
           || durationMin !== night.durationMin || JSON.stringify(requirements) !== JSON.stringify(toComposition(night.requirements))
           || locksAt.getTime() !== night.locksAt.getTime() || lockInHours !== night.lockInHours || fields.notes !== night.notes
-          || fields.reservesAllowed !== night.reservesAllowed || fields.standbyAllowed !== night.standbyAllowed;
+          || fields.reservesAllowed !== night.reservesAllowed || fields.reserveCount !== night.reserveCount || fields.standbyAllowed !== night.standbyAllowed;
         return { night, fields, refusal, closed, changed };
       });
       const effective = (night: Night) => proposals.find((p) => p.night.id === night.id && !p.refusal)?.fields ?? night;
@@ -122,6 +133,16 @@ export async function editLinkedNights(raidId: string, body: Record<string, unkn
         const ended = current.startsAt.getTime() + current.durationMin * 60_000 < Date.now();
         throw new EditRefusal(proposals[0].closed ? (!ended && current.cancelledAt ? 'Restore the raid before editing it.' : 'This raid has already happened.') : proposals[0].refusal, proposals[0].closed ? 409 : 400);
       }
+      // Older pairs keep one set per night, so each night judges its own picks against its own old and new limit.
+      for (const p of proposals) {
+        if (pairWide || p.refusal || p.fields.reserveCount >= p.night.reserveCount) continue;
+        const over = await membersOverCount(tx, [p.night.id], p.fields.reserveCount);
+        if (over.length > 0) throw new EditRefusal(overCountMessage(over, p.fields.reserveCount, raidDate(p.night.startsAt.toISOString())), 409);
+      }
+      // The pair's shared settings follow the edit only when the requested night's own edit stands; a skipped night writes none.
+      const requested = proposals.find((p) => p.night.id === raidId);
+      const pairData = requested?.refusal ? {} : { ...(pairAllowed === undefined ? {} : { reservesAllowed: pairAllowed }), ...(pairCount === undefined ? {} : { reserveCount: pairCount }) };
+      const pairChanged = Object.keys(pairData).length > 0;
       const results: EditNightResult[] = [];
       // One refresh per posted night: it changed itself, or its partner did (SYNC-SPEC §5).
       const refresh = new Set<string>();
@@ -132,7 +153,7 @@ export async function editLinkedNights(raidId: string, body: Record<string, unkn
           const stored = await tx.raidCore.findMany({ where: { raidId: night.id }, select: { characterId: true } });
           listChanges = !sameCoreList(value.core!, stored.map((c) => c.characterId));
         }
-        if (!refusal && (changed || listChanges)) {
+                if (!refusal && (changed || listChanges)) {
           await editRoleNumbers(tx, night.id, fields.requirements, async () => {
             await tx.raid.update({ where: { id: night.id }, data: fields });
             if (fields.locksAt.getTime() > Date.now()) await tx.raid.updateMany({ where: { id: night.id, status: 'LOCKED' }, data: { status: 'SCHEDULED', lockedAt: null } });
@@ -147,10 +168,14 @@ export async function editLinkedNights(raidId: string, body: Record<string, unkn
         const day = new Intl.DateTimeFormat('en-US', { timeZone: GUILD_TIMEZONE, weekday: 'long' }).format(night.startsAt);
         results.push({
           raidId: night.id, name: refusal ? night.name : fields.name, startsAt: (refusal ? night.startsAt : fields.startsAt).toISOString(),
-          outcome: refusal ? 'skipped' : changed || listChanges ? 'saved' : 'unchanged', reason: refusal ? closed ? 'closed' : 'refused' : null,
+          outcome: refusal ? 'skipped' : changed || listChanges || pairChanged ? 'saved' : 'unchanged', reason: refusal ? closed ? 'closed' : 'refused' : null,
           message: refusal ? `${day} wasn't changed: ${refusal.charAt(0).toLowerCase()}${refusal.slice(1)}` : null, warnings,
         });
       }
+      // Written once, after every night's own edit, so a night's stale copy of a pair setting can never put the old value back.
+      if (pairChanged) await tx.raid.updateMany({ where: { id: { in: nights.map((n) => n.id) } }, data: pairData });
+      // A pair-wide setting redraws both posts, whichever night the scope reached.
+      if (pairChanged) for (const n of nights) if (n.discordThreadId) refresh.add(n.id);
       for (const id of [...refresh].sort()) await enqueue('raid.update', { raidId: id }, tx);
       results.sort((a, b) => a.startsAt.localeCompare(b.startsAt) || a.raidId.localeCompare(b.raidId));
       const own = results.find((r) => r.raidId === raidId)!;

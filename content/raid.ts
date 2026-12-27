@@ -213,6 +213,10 @@ export const REMOVE = {
   movesUp: (role: string) => `If that frees a ${role} slot, it stays open. Nobody moves in from stand-by.`,
   core: (character: string) => `Their core slot with ${character} ends for this raid only. They stay core for later raids.`,
   reserves: (n: number) => (n === 1 ? 'Their loot reserve for this raid is deleted.' : `Their ${n} loot reserves for this raid are deleted.`),
+  /** A shared pair: removing one night leaves the other sign-up, so the reserves stay. */
+  reservesStay: (n: number) => (n === 1 ? 'Their loot reserve stays: they are still signed up for the other night.' : `Their ${n} loot reserves stay: they are still signed up for the other night.`),
+  /** A shared pair with no other sign-up left to keep them: they cover both nights and are deleted. */
+  reservesShared: (n: number) => (n === 1 ? 'Their loot reserve covers both nights and is deleted.' : `Their ${n} loot reserves cover both nights and are deleted.`),
   quiet: "They aren't told. They can answer again, or you can add them back with Add someone.",
   quietStarted: "They aren't told.",
   nights: 'Remove them from',
