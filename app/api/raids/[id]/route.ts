@@ -222,7 +222,8 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
       // A shared pair keeps its picks on the first night. Deleting that night hands them to the follow-up in the same transaction, so nobody loses a reserve.
       // Deleting the follow-up leaves them on the first night, which is alone from then on and counts them for the character brought to it.
       // The pair is read under the reserve lock: a request queued behind the other night's deletion sees it gone and hands nothing to a vanished night.
-      const linked = !!raid.firstNightId || (await tx.raid.count({ where: { firstNightId: raid.id } })) > 0;
+      // An older pair keeps one set per night, so there is nothing to hand over and its deletion stays independent of reserve work in the tier.
+      const linked = raid.sharedReserves && (!!raid.firstNightId || (await tx.raid.count({ where: { firstNightId: raid.id } })) > 0);
       if (linked && raid.templateId) await lockReserveTier(tx, raid.templateId);
       const pair = linked ? await loadPair(raid.id, tx) : null;
       const next = pair?.shared ? pair.nights.find((n) => n.id !== raid.id) ?? null : null;

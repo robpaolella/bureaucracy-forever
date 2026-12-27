@@ -662,6 +662,23 @@ describe.skipIf(process.env.RESERVE_PAIR_INTEGRATION !== '1')('per-raid reserve 
     expect(await db.reserve.count({ where: { raidId: 'night1', userId: 'ana' } })).toBe(2);
   });
 
+  it.each(['night1', 'night2'])('an older pair night is deleted while the tier is held, leaving the other night\'s picks as they were: %s', async (id) => {
+    await seed({ shared: false, count: 2 });
+    await put('night1', { characterId: 'ana-main', picks: [1, 2] });
+    await put('night2', { characterId: 'ana-main', picks: [3] });
+    const other = id === 'night1' ? 'night2' : 'night1';
+    const picksBefore = await db.reserve.findMany({ where: { raidId: other }, orderBy: { id: 'asc' } });
+    as('officer');
+    const hold = await holdTier();
+    const outcome = await Promise.race([
+      track(DELETE(new Request('http://localhost', { method: 'DELETE' }), ctx(id))).then((r) => r.status),
+      new Promise<string>((r) => setTimeout(() => r('waited on the tier lock'), 3_000)),
+    ]);
+    hold.release(); await hold.done;
+    expect(outcome).toBe(200);
+    expect(await db.reserve.findMany({ where: { raidId: other }, orderBy: { id: 'asc' } })).toEqual(picksBefore);
+  });
+
   // Both deletions are queued on the tier lock; the one that runs second reads the pair after the first and must not hand picks to a night that is gone.
   it.each([['follow-up first', 'night2', 'night1'], ['first night first', 'night1', 'night2']])('both nights deleted together, %s: both succeed with no false recorded-loot refusal', async (_name, firstId, secondId) => {
     await seed();
