@@ -56,6 +56,7 @@ describe('DELETE /api/raids/[id]', () => {
 
   // A shared pair keeps its picks on the first night; deleting that night must hand them over, not drop them.
   it('hands a deleted first night\'s picks to its follow-up before deleting it', async () => {
+    mocks.findUnique.mockResolvedValue({ ...RAID, sharedReserves: true });
     mocks.followUp.mockResolvedValue(1);
     mocks.loadPair.mockResolvedValue({ shared: true, homeId: 'r1', nights: [{ id: 'r1' }, { id: 'r2' }] });
     mocks.pickRows.mockResolvedValueOnce([{ id: 'p1', userId: 'u1', characterId: 'c1' }]);
